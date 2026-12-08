@@ -67,7 +67,7 @@ const nodeCheck = f => new Promise(ok => execFile(process.execPath, ['--check', 
 async function probar(dir) {
   const env = {}; for (const k of ['SystemRoot', 'windir', 'PATH', 'Path', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'ProgramData']) if (E[k]) env[k] = E[k];
   // Sin claves, sin padre, con carpetas de prueba: la copia de prueba no toca listas, musica ni descargas
-  Object.assign(env, { TV_ROOT: dir, TV_PORT: String(PUERTO_PRUEBA), TV_LISTAS: path.join(dir, 'listas'), TV_MUSIC: path.join(dir, 'music'), TV_PRUEBA: '1' });
+  Object.assign(env, { TV_ROOT: dir, TV_PORT: String(PUERTO_PRUEBA), TV_LISTAS: path.join(dir, 'listas'), TV_MUSIC: path.join(dir, 'music'), TV_PRUEBA: '1', TV_HOST: '127.0.0.1' });
   const hijo = spawn(process.execPath, [path.join(dir, 'servidor.js')], { cwd: dir, env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
   let err = ''; hijo.stderr.on('data', c => { err = (err + c).slice(-600) });
   let salio = null; hijo.on('exit', c => { salio = c });

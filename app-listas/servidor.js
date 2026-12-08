@@ -233,9 +233,11 @@ const srv = http.createServer((req, res) => {
 srv.requestTimeout = 30e3; srv.headersTimeout = 15e3; srv.keepAliveTimeout = 5e3;
 let intentos = 0;
 srv.on('error', e => {
-  if (e.code === 'EADDRINUSE' && ++intentos <= 20) { log(`Puerto ${PORT} ocupado, reintento (${intentos})`); setTimeout(() => srv.listen(PORT), 1500); return }
+  if (e.code === 'EADDRINUSE' && ++intentos <= 20) { log(`Puerto ${PORT} ocupado, reintento (${intentos})`); setTimeout(() => srv.listen(PORT, HOST), 1500); return }
   log('SERVIDOR DETENIDO: ' + e.message); process.exit(1); });
-srv.listen(PORT, () => log(`Servidor iniciado en el puerto ${PORT} (Node ${process.version})`));
+// La copia de prueba del boton Actualizar (TV_PRUEBA=1) escucha solo en 127.0.0.1: asi Windows no pregunta por el firewall.
+const HOST = E.TV_HOST || (E.TV_PRUEBA === '1' ? '127.0.0.1' : undefined);
+srv.listen(PORT, HOST, () => log(`Servidor iniciado en el puerto ${PORT} (Node ${process.version})`));
 
 // Un error inesperado se anota y el servidor sigue; servidor.ps1 lo vuelve a abrir si de verdad se cae.
 process.on('uncaughtException', e => log('Error inesperado: ' + (e && e.stack || e)));

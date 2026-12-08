@@ -728,7 +728,7 @@ $('#oir').onclick=async e=>{if(e.target.id=='oir'){$('#oirListo').click();return
    El servidor vuelve a revisar cada archivo antes de moverlo, nunca sobrescribe y nada se borra. "Deshacer" lo devuelve. */
 let ORD=null, ORDSEL=new Set(), ORDVER=new Set(), ORDCONF=false;
 const ORDGRUPOS=[['pelicula','Películas'],['serie','Series'],['album','Álbumes'],['sencillo','Sencillos'],['nuevo','Música para revisar (va a Music\\_Nuevos)'],['biblioteca','Arreglos en la biblioteca (portadas y etiquetas)'],['duplicado','Duplicados y versiones con menos calidad (van a _Duplicados, no se borran)']];
-const SECUND=['subtitulo','portada','portada-web','portada-dentro','etiquetas','reemplazo'];
+const SECUND=['subtitulo','portada','portada-web','portada-dentro','etiquetas','reemplazo','resto'];
 const CAMPO={TITLE:'Título',ARTIST:'Artista',ALBUMARTIST:'Artista del álbum',ALBUM:'Álbum',DATE:'Año',TRACKNUMBER:'Pista',DISCNUMBER:'Disco',COMPILATION:'Recopilación'};
 let ORDPORT={};
 const gb=b=>b>=1073741824?(b/1073741824).toFixed(1)+' GB':mb(b);
@@ -738,7 +738,7 @@ function ordLotes(){const m=new Map();for(const it of ORD.items){if(!m.has(it.lo
   return [...m.values()]}
 function ordExtras(l){const c=t=>l.items.filter(x=>x.tipo==t).length,pl=(n,a,b)=>n?`${n} ${n==1?a:b}`:'';
   return [pl(c('portada')+c('portada-web')+c('portada-dentro'),'portada','portadas'),pl(c('etiquetas'),'canción con etiquetas para arreglar','canciones con etiquetas para arreglar'),
-    pl(c('subtitulo'),'subtítulo','subtítulos'),pl(c('reemplazo'),'versión peor que se aparta','versiones peores que se apartan')].filter(Boolean)}
+    pl(c('subtitulo'),'subtítulo','subtítulos'),pl(c('reemplazo'),'versión peor que se aparta','versiones peores que se apartan'),pl(c('resto'),'resto que no es canción (a _Duplicados)','restos que no son canciones (a _Duplicados)')].filter(Boolean)}
 function ordDet(x){
   if(x.cambios)return `<div>${esc(x.aC.split('\\').pop())} · <span class="a">${esc(x.deC)}</span><br>${Object.entries(x.cambios).map(([k,v])=>`<span class="cam">${esc(CAMPO[k]||k)}: <s>${esc(v[0]||'(vacío)')}</s> → <b>${esc(v[1]==null?'(quitar)':v[1])}</b></span>`).join('<br>')}</div>`;
   return `<div>${esc(x.deC)}<br>→ <b>${esc(x.aC)}</b>${x.nota&&x.tipo=='reemplazo'?`<br><span class="nota">${esc(x.nota)}</span>`:''}</div>`}

@@ -6,7 +6,7 @@
 // - Revisa Descargas (menos Movies y Series) y Soulseek Downloads (NUNCA "incomplete"). Las carpetas de
 //   qBittorrent, aMule y AirDC++ estan dentro de Descargas; sus incompletas no se tocan.
 // - Peliculas: Descargas\Movies\Titulo (Ano).mkv, sueltas. Series: Descargas\Series\Serie (Ano)\Season 01\Serie S01E01.mkv.
-// - Musica: SOLO FLAC (lo demas queda en "Para revisar"). Music\Artista\Album (Ano)\NN - Titulo.flac + cover.jpg; sencillos en Music\Artista\Sencillos\Titulo.flac.
+// - Musica: SOLO FLAC y WAV (lo demas queda en "Para revisar"). Music\Artista\Album (Ano)\NN - Titulo.flac + cover.jpg; sencillos en Music\Artista\Sencillos\Titulo.flac.
 //   Si no trae etiquetas suficientes, va a Music\_Nuevos tal como viene, para revisarla despues.
 // - Todo queda en C: (D: esta casi lleno). Nunca sobrescribe. Nunca borra archivos: solo carpetas que quedaron VACIAS.
 // - Duplicados: solo si son identicos bit a bit (SHA256), y se MUEVEN a _Duplicados (no se borran).
@@ -497,8 +497,8 @@ async function armarPlan() {
   for (const [dir, fs_] of porDir) {
     const aud = fs_.filter(f => AUD.has(f.ext)); if (!aud.length) continue;
     if (dirsConVideo.has(lc(dir))) { revisar.push(`Audio junto a un video (no se tocó): ${corto(dir)}`); continue }
-    // Hernan quiere solo FLAC en la biblioteca: lo demas (MP3, M4A, WAV...) no se mueve y queda en "Para revisar"
-    for (const f of aud) { if (f.ext !== '.flac') { revisar.push(`No es FLAC (${f.ext.slice(1).toUpperCase()}), no se pasa a la biblioteca: ${corto(f.ruta)}`); continue }
+    // Hernan quiere solo FLAC y WAV (sin perdida) en la biblioteca: lo demas (MP3, M4A...) no se mueve y queda en "Para revisar"
+    for (const f of aud) { if (f.ext !== '.flac' && f.ext !== '.wav') { revisar.push(`No es FLAC ni WAV (${f.ext.slice(1).toUpperCase()}), no se pasa a la biblioteca: ${corto(f.ruta)}`); continue }
       canciones.push({ f, t: await etiquetas(f.ruta), suelto: esFija(dir) }) } }
   // ---- ETIQUETAS: comparar con iTunes/Deezer (solo FLAC, que es lo que se puede reescribir sin tocar el audio) ----
   let consultas = 0;
@@ -604,7 +604,7 @@ async function armarPlan() {
   for (const art of await subcarpetas(MUSIC)) { if (/^_/.test(art)) continue;
     for (const alb of await subcarpetas(path.join(MUSIC, art))) {
       const d = path.join(MUSIC, art, alb), ns = await archivosDe(d);
-      noFlac += ns.filter(n => AUD.has(lc(path.extname(n))) && lc(path.extname(n)) !== '.flac').length;
+      noFlac += ns.filter(n => AUD.has(lc(path.extname(n))) && !['.flac', '.wav'].includes(lc(path.extname(n)))).length;
       // Etiquetas de la biblioteca: arreglos seguros sin internet (ver arreglosLocales)
       for (const n of ns) if (lc(path.extname(n)) === '.flac' && !apartadas.has(lc(path.join(d, n))) && !items.some(x => x.tipo === 'etiquetas' && mismo(x.a, path.join(d, n)))) {
         const t = await etiquetas(path.join(d, n)), cam = arreglosLocales(t, art, /^sencillos$/i.test(alb));
@@ -617,7 +617,7 @@ async function armarPlan() {
         continue; }
       if (!ns.some(n => AUD.has(lc(path.extname(n)))) || ns.some(n => /^(cover|folder|front)\.(jpe?g|png)$/i.test(n)) || yaWeb.has(lc(d))) continue;
       porWeb.push({ carpeta: d, artista: art, album: alb.replace(/\s*\((19|20)\d{2}\)\s*$/, ''), lote: `Music\\${art}\\${alb}`, bib: true }) } }
-  if (noFlac) revisar.push(`En la biblioteca hay ${noFlac} canción${noFlac == 1 ? '' : 'es'} que no ${noFlac == 1 ? 'es' : 'son'} FLAC (no se tocan; búsquelas en FLAC si las quiere cambiar).`);
+  if (noFlac) revisar.push(`En la biblioteca hay ${noFlac} canción${noFlac == 1 ? '' : 'es'} que no ${noFlac == 1 ? 'es' : 'son'} FLAC ni WAV (no se tocan; búsquelas en FLAC si las quiere cambiar).`);
   // Buscar en iTunes y Deezer (4 a la vez); lo nuevo primero
   const tareas = porWeb.map(x => ({ x, web: true })).concat(porDentro.map(x => ({ x, web: false }))).sort((a, b) => (a.x.bib ? 1 : 0) - (b.x.bib ? 1 : 0));
   if (tareas.length > MAX_BUSQ) revisar.push(`Faltan ${tareas.length} portadas; ahora se buscaron ${MAX_BUSQ}. Después de ponerlas, revise de nuevo para seguir.`);

@@ -44,7 +44,7 @@ Hace lo mismo que la skill `ordenar-descargas-ticovibes`, pero desde el celular.
 
 Qué revisa: `Downloads` (menos `Movies` y `Series`, y menos `qBittorrent\incompleto`) y `Documents\Soulseek Downloads` (nunca `incomplete`). No toca lo que cambió en los últimos 2 minutos, archivos a medias (`.!qB`, `.part`, `.dctmp`…) ni torrents que qBittorrent todavía está bajando.
 
-Dónde pone cada cosa (todo en C:, porque D: está casi lleno). **Solo FLAC entra a la biblioteca**: MP3, M4A, WAV y demás no se mueven y salen en "Para revisar". En Buscar, el filtro es "Solo FLAC" (en torrents y carpetas, los que dicen FLAC en el nombre).
+Dónde pone cada cosa (todo en C:, porque D: está casi lleno). **Solo FLAC y WAV entran a la biblioteca** (los WAV van a `_Nuevos` porque no se les leen etiquetas): MP3, M4A y demás no se mueven y salen en "Para revisar". En Buscar, el filtro es "Solo FLAC y WAV" (en torrents y carpetas, los que lo dicen en el nombre) y los resultados van del de mejor calidad al peor.
 | Tipo | Destino |
 |---|---|
 | Película | `Downloads\Movies\Título (Año).mkv`, suelta. Si ya está en `D:\Movies`, no se toca |

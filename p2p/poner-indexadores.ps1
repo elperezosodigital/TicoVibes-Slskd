@@ -41,7 +41,6 @@ foreach ($n in $quiero) {
   if (-not $d) { Write-Host "  - $n : no existe en esta version de Prowlarr" -ForegroundColor DarkGray; continue }
   $esta = $ya | ? { $_.name -eq $d.name -or ($d.definitionName -and $_.definitionName -eq $d.definitionName) } | select -First 1
   if ($esta) { Write-Host "  = $n : ya estaba" -ForegroundColor Green; $nuevos += $esta; continue }
-  if ($d.privacy -and $d.privacy -ne 'public') { Write-Host "  - $n : pide cuenta, se salta" -ForegroundColor DarkGray; continue }
   Poner $d 'enable' $true; Poner $d 'appProfileId' $perfil; Poner $d 'priority' 25
   $d.PSObject.Properties.Remove('id')
   foreach ($f in @($d.fields)) { if ($f.name -eq 'baseUrl' -and -not $f.value -and @($d.indexerUrls).Count) { Poner $f 'value' (@($d.indexerUrls)[0]) } }

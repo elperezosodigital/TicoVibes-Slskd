@@ -15,7 +15,11 @@
 :root{--bg:#0e212b;--card:#17303c;--card2:#1f3a47;--campo:#27414d;--line:rgba(255,255,255,.09);--txt:#ffffff;--mut:#9db0b8;--acc:#f07470;--ok:#5fc4a0;--warn:#e8b45a;--r:20px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--txt);font:17px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(env(safe-area-inset-top) + 8px) 20px 10px}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(env(safe-area-inset-top) + 4px) 20px 6px}
+header .top{min-height:36px;justify-content:flex-start;gap:8px}
+header h1{font-size:22px;margin:0;flex:1;letter-spacing:-.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header .atras{display:none;font-size:26px;line-height:1;padding:0 4px 2px 0}header .atras.on{display:block}
+header .avatar,header .avatar i{width:34px;height:34px}header .avatar svg{width:19px;height:19px}
 .top{display:flex;align-items:center;justify-content:space-between;min-height:48px}
 .atras{visibility:hidden;background:none;padding:6px 0;color:var(--acc);font-size:17px;font-weight:600}.atras.on{visibility:visible}
 .avatar{display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:50%;background:none;border:0;padding:0}
@@ -147,7 +151,7 @@ nav svg{width:28px;height:28px}
 </style>
 </head>
 <body>
-<header><div class="top"><button class="atras" id="atras">‹ Listas</button><button class="avatar" id="btnAjustes" aria-label="Estado y temas"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></i></button></div><h1 id="titulo">Listas</h1></header>
+<header><div class="top"><button class="atras" id="atras">‹</button><h1 id="titulo">Listas</h1><button class="avatar" id="btnAjustes" aria-label="Estado y temas"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></i></button></div></header>
 <main>
   <!-- LISTAS -->
   <section id="s-listas" class="sec on">
@@ -286,7 +290,7 @@ function go(s,push=true){if(s==CUR)return;
   if(CUR=='listas')LSCROLL=window.scrollY; PREV=CUR; CUR=s;
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.s==s));
   document.querySelectorAll('.sec').forEach(x=>x.classList.toggle('on',x.id=='s-'+s));$('#titulo').textContent=TIT[s];
-  const back=s!='listas'; $('#atras').classList.toggle('on',back); $('#atras').textContent='‹ '+TIT[PREV&&PREV!=s?PREV:'listas'];
+  const back=s!='listas'; $('#atras').classList.toggle('on',back); $('#atras').textContent='‹'; $('#atras').setAttribute('aria-label','Volver a '+TIT[PREV&&PREV!=s?PREV:'listas']);
   if(push)try{history.pushState({s},'')}catch(e){}
   if(s=='desc')cargarDescargas();
   if(s=='ordenar')ordUltimo();

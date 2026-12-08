@@ -300,7 +300,7 @@ $('#lista').onclick=async e=>{
     if(o.ok[j])return; if(o.conf!==j){o.conf=j;pintarLista();setTimeout(()=>{if(OPEN[i]&&o.conf===j){o.conf=null;pintarLista()}},4000);return}
     o.conf=null;bd.disabled=true;bd.textContent='Pidiendo…';
     try{await pedirDescarga(r,LIST[i]);o.ok[j]=1;o.open=false;delete ACK[keyOf(LIST[i])];store('tv-ack',ACK);toast('Agregada a descargas')}catch(err){toast('No se pudo pedir la descarga')} pintarLista();return}
-  const ba=e.target.closest('button[data-all]'); if(ba){const i=+ba.dataset.all;const o=OPEN[i];fromSong=LIST[i];$('#q').value=qDe(LIST[i]);RES=o.res;go('buscar');pintarRes();$('#estadoBusq').textContent=`${RES.length} archivos encontrados`;return}
+  const ba=e.target.closest('button[data-all]'); if(ba){if(RED!='slsk'){RED='slsk';TODAS=null;pintarRedes()}const i=+ba.dataset.all;const o=OPEN[i];fromSong=LIST[i];$('#q').value=qDe(LIST[i]);RES=o.res;go('buscar');pintarRes();$('#estadoBusq').textContent=`${RES.length} archivos encontrados`;return}
   if(e.target.closest('.inl'))return;
   const it=e.target.closest('.item');if(!it)return;const s=LIST[+it.dataset.i];if(estado(s)[0]=='ok'){toast('Esa ya está en la biblioteca');return}
   fromSong=s; const a=s.a.split(/,|&/)[0].trim(); $('#q').value=`${a} ${s.t.replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]/ig,'')}`; go('buscar'); buscar()};
@@ -329,7 +329,7 @@ function porCalidad(a,b){const pa=puntosNombre(a),pb=puntosNombre(b);
 const esFlac=r=>r.ext=='flac'||r.ext=='wav'||(!r.ext&&/\b(flac|wav)\b/i.test((r.n||r.fn||'')+' '+(r.dir||'')));
 const esFlacSolo=r=>r.ext=='flac'||(!r.ext&&/\bflac\b/i.test((r.n||r.fn||'')+' '+(r.dir||'')));
 let soloLL=true, busq=null, RES=[];
-$('#soloLL').onclick=()=>{soloLL=!soloLL;$('#soloLL').classList.toggle('on',soloLL);pintarRes()};
+$('#soloLL').onclick=()=>{soloLL=!soloLL;$('#soloLL').classList.toggle('on',soloLL);pintarRes();if(RED=='todas')estadoTodas()};
 $('#btnBuscar').onclick=()=>{fromSong=null;buscar()}; $('#q').onkeydown=e=>{if(e.key=='Enter'){fromSong=null;buscar()}};
 const OPEN={};
 const qDe=s=>`${s.a.split(/,|&/)[0].trim()} ${s.t.replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]/ig,'')}`.trim();
@@ -384,6 +384,8 @@ async function buscarAqui(i){const s=LIST[i];const id=uuid();const o={res:[],msg
   catch(e){o.msg=e.status==404?'La búsqueda se perdió; toque para buscar de nuevo':'No se pudo buscar (¿slskd está encendido?)'}
   o.vivo=false;o.done=true; if(OPEN[i]===o){if(!o.res.length&&!/No se pudo|perdió/.test(o.msg))o.msg='No se encontró nada';pintarLista()}}
 async function buscar(){
+  if(RED=='todas')return buscarTodas();
+  TODAS=null;
   if(RED!='slsk')return buscarP2P();
   P2P=null; const q=$('#q').value.trim(); if(!q)return; const id=uuid(); busq=id; RES=[]; pintarRes(); store('tv-busq',{id,q,song:fromSong});
   $('#estadoBusq').textContent='Buscando en Soulseek…';
@@ -396,7 +398,7 @@ function aplanar(rs){const out=[];for(const r of arr(rs))for(const f of r.files|
   out.push({u:r.username,free:r.hasFreeUploadSlot,spd:r.uploadSpeed||0,ql:r.queueLength||0,fn:f.filename,size:f.size,ext,bd:f.bitDepth||0,sr:f.sampleRate||0,br:f.bitRate||0,len:f.length||0,ll:LL.includes(ext)})}
   out.sort(porCalidad);return out}
 const mb=b=>(b/1048576).toFixed(1)+' MB', mm=s=>s?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'';
-function pintarRes(){if(RED!='slsk')return pintarP2P();const rs=RES.filter(r=>!soloLL||esFlac(r)).slice(0,80);
+function pintarRes(){if(RED=='todas')return pintarTodas();if(RED!='slsk')return pintarP2P();const rs=RES.filter(r=>!soloLL||esFlac(r)).slice(0,80);
   $('#resultados').innerHTML=rs.map((r,i)=>{const leaf=r.fn.split(/[\\/]/).pop();const dir=r.fn.split(/[\\/]/).slice(-2,-1)[0]||'';
     const q=r.ll?`${r.ext.toUpperCase()}${r.bd?' '+r.bd+'-bit':''}${r.sr?' / '+(r.sr/1000)+' kHz':''}`:`${r.ext.toUpperCase()}${r.br?' '+r.br+' kbps':''}`;
     return `<div class="res"><div class="t">${esc(leaf)}</div><div class="a">${esc(dir)}</div>
@@ -404,7 +406,7 @@ function pintarRes(){if(RED!='slsk')return pintarP2P();const rs=RES.filter(r=>!s
     <span class="q">${r.free?'Libre':'En cola: '+r.ql}</span><span class="q">${r.spd?Math.round(r.spd/1024)+' KB/s':''}</span></div>
     <div class="row"><span class="a" style="flex:1">de ${esc(r.u)}</span><button data-r="${RES.indexOf(r)}">Descargar</button></div></div>`}).join('')
     ||(busq?'':'<div class="empty">Busque una canción o tóquela en la lista.</div>')}
-$('#resultados').onclick=async e=>{if(await clicP2P(e))return;const b=e.target.closest('button[data-r]');if(!b)return;const r=RES[+b.dataset.r];
+$('#resultados').onclick=async e=>{if(await clicTodas(e))return;if(await clicP2P(e))return;const b=e.target.closest('button[data-r]');if(!b)return;const r=RES[+b.dataset.r];
   if(!b.dataset.ok){b.dataset.ok=1;b.textContent='¿Bajar esta?';b.classList.add('pri');setTimeout(()=>{if(b.isConnected&&!b.disabled){delete b.dataset.ok;b.textContent='Descargar';b.classList.remove('pri')}},4000);return}
   b.disabled=true;b.textContent='Pidiendo…';
   try{await api('/api/v0/transfers/downloads/'+encodeURIComponent(r.u),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([{filename:r.fn,size:r.size}])});
@@ -437,16 +439,16 @@ setInterval(async()=>{try{await cargarLib();if($('#s-listas').classList.contains
 
 /* ---------- otras redes: AirDC++ (Direct Connect), qBittorrent (Torrents) y aMule (eMule) ----------
    El servidor las pone en fila igual que Soulseek. Nada se descarga solo: hay que tocar Descargar dos veces. */
-let RED='slsk', REDES=[], P2P=null;
-const NOMRED={slsk:'Soulseek',airdc:'DC++',qbt:'Torrents',amule:'eMule',prowlarr:'Prowlarr'};
+let RED=store('tv-red')||'todas', REDES=[], P2P=null;
+const NOMRED={todas:'Todas',slsk:'Soulseek',airdc:'DC++',qbt:'Torrents',amule:'eMule',prowlarr:'Prowlarr'};
 const TORR=r=>r=='qbt'||r=='prowlarr';
 const msgErr=e=>{try{return JSON.parse(e.message).error||''}catch(x){return ''}};
 async function cargarRedes(){try{REDES=arr(await api('/api/p2p/redes'))}catch(e){REDES=[]}pintarRedes()}
 function pintarRedes(){const el=$('#redes');
   if(!REDES.some(r=>r.instalado)){el.style.display='none';if(RED!='slsk'){RED='slsk';pintarRes()}return}
   el.style.display='';
-  el.innerHTML=`<span class="chip ${RED=='slsk'?'on':''}" data-red="slsk">Soulseek</span>`+REDES.filter(r=>r.instalado).map(r=>`<span class="chip ${RED==r.id?'on':''} ${r.ok?'':'apagada'}" data-red="${esc(r.id)}">${esc(r.nombre)}</span>`).join('')}
-$('#redes').onclick=e=>{const c=e.target.closest('.chip');if(!c||c.dataset.red==RED)return;RED=c.dataset.red;pintarRedes();
+  el.innerHTML=`<span class="chip ${RED=='todas'?'on':''}" data-red="todas">Todas</span><span class="chip ${RED=='slsk'?'on':''}" data-red="slsk">Soulseek</span>`+REDES.filter(r=>r.instalado).map(r=>`<span class="chip ${RED==r.id?'on':''} ${r.ok?'':'apagada'}" data-red="${esc(r.id)}">${esc(r.nombre)}</span>`).join('')}
+$('#redes').onclick=e=>{const c=e.target.closest('.chip');if(!c||c.dataset.red==RED)return;RED=c.dataset.red;store('tv-red',RED);TODAS=null;pintarRedes();
   const info=REDES.find(x=>x.id==RED);if(info&&!info.ok)toast(info.nota||'Esa red no está lista');
   if(RED=='slsk'){$('#estadoBusq').textContent='';busq=null;RES=[]}
   if($('#q').value.trim())buscar();else{$('#estadoBusq').textContent='';pintarRes()}};
@@ -475,6 +477,52 @@ async function clicP2P(e){const b=e.target.closest('button[data-p]');if(!b)retur
   if(o.conf!==k){o.conf=k;pintarRes();setTimeout(()=>{if(P2P===o&&o.conf===k){o.conf=null;pintarRes()}},4000);return true}
   o.conf=null;b.disabled=true;b.textContent='Pidiendo…';
   try{await api(`/api/p2p/busquedas/${o.id}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k})});o.ok[k]=1;toast('Agregada a descargas')}
+  catch(err){toast(msgErr(err)||'No se pudo pedir la descarga')}
+  pintarRes();return true}
+/* ---------- Todas las redes a la vez: una sola lista, ordenada por calidad (la mejor primero) ----------
+   Cada red busca por su lado y su resultado se suma apenas llega (no se espera a la más lenta).
+   Soulseek sigue pasando por su fila del servidor. Descargar sigue siendo tocar dos veces. */
+let TODAS=null;
+async function buscarTodas(){const q=$('#q').value.trim();if(!q)return;const tok={};
+  P2P=null;RES=[];const id=uuid();busq=id;store('tv-busq',{id,q,song:fromSong});
+  const redes=REDES.filter(r=>r.instalado&&r.ok);
+  TODAS={tok,q,ok:{},conf:null,est:{slsk:{n:0,txt:'buscando…'}},slsk:[],p2p:{}};for(const r of redes)TODAS.est[r.id]={n:0,txt:'en espera…'};
+  const vivo=()=>TODAS&&TODAS.tok===tok;pintarRes();estadoTodas();
+  const sl=hacerBusqueda(q,(res,done,pos)=>{if(!vivo())return;TODAS.slsk=res;TODAS.est.slsk={n:res.length,txt:done?'listo':pos?'en fila…':'buscando…'};pintarRes();estadoTodas()},()=>vivo()&&busq==id,id,true)
+    .catch(()=>{if(vivo()){TODAS.est.slsk={n:0,txt:'no responde'};estadoTodas()}}).then(()=>{if(vivo()&&TODAS.est.slsk.txt!='no responde'){TODAS.est.slsk.txt='listo';estadoTodas()}});
+  await Promise.all([sl,...redes.map(r=>buscarUnaRed(r.id,q,vivo))])}
+async function buscarUnaRed(red,q,vivo){const E=TODAS.est;let id;
+  try{for(let k=0;;k++){try{id=(await api(`/api/p2p/${red}/busquedas`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q})})).id;break}
+    catch(e){if(e.status!=429||k>=20)throw e;await dormir(5000);if(!vivo())return}}}
+  catch(e){if(vivo()){E[red]={n:0,txt:'no responde'};estadoTodas()}return}
+  for(const t0=Date.now();vivo()&&Date.now()-t0<20*60e3;){let v;
+    try{v=await api('/api/p2p/busquedas/'+id)}catch(e){if(e.status==404)break;await dormir(3000);continue}
+    if(!vivo())return;TODAS.p2p[red]={id,res:arr(v.res)};
+    E[red]={n:arr(v.res).length,txt:v.estado=='cola'?'en fila…':v.estado=='error'?'no responde':v.estado=='lista'?'listo':'buscando…'};pintarRes();estadoTodas();
+    if(v.estado=='lista'||v.estado=='error')return;await dormir(2500)}}
+function listaTodas(){const o=TODAS,out=[];
+  for(const r of o.slsk)out.push(Object.assign({},r,{red:'slsk',key:'slsk|'+r.u+'|'+r.fn,n:r.fn.split(/[\\/]/).pop(),dir:r.fn.split(/[\\/]/).slice(-2,-1)[0]||'',fuentes:1,libre:r.free}));
+  for(const red in o.p2p){const b=o.p2p[red];for(const r of b.res)out.push(Object.assign({},r,{red,sid:b.id,key:red+'|'+r.k}))}
+  return out.filter(r=>!soloLL||esFlac(r)).sort(porCalidad)}
+function estadoTodas(){if(!TODAS)return;const L=listaTodas().length;
+  $('#estadoBusq').textContent=`${L} resultado${L==1?'':'s'}${soloLL?' en FLAC/WAV':''} · `+Object.entries(TODAS.est).map(([r,e])=>`${NOMRED[r]||r}: ${e.txt=='listo'||e.n?e.n:''}${e.txt=='listo'?'':(e.n?' ':'')+e.txt}`).join(' · ')}
+function pintarTodas(){const o=TODAS;if(!o){$('#resultados').innerHTML='<div class="empty">Busque una canción o tóquela en la lista.</div>';return}
+  const rs=listaTodas().slice(0,100);
+  $('#resultados').innerHTML=rs.map(r=>{const ok=o.ok[r.key],conf=o.conf===r.key;
+    const tipo=r.red=='slsk'||!r.carpeta?calidad(Object.assign({bd:0,sr:0,br:0},r,{ext:r.ext||''})):(TORR(r.red)?'Torrent':'Carpeta')+(esFlac(r)?' · FLAC/WAV':'');
+    return `<div class="res"><div class="t">${esc(r.n)}</div>${r.dir?`<div class="a">${esc(r.dir)}</div>`:''}
+    <div class="meta"><span class="q ${r.ll?'ll':''}">${esc(tipo)}</span>${r.size?`<span class="q">${mb(r.size)}</span>`:''}${r.len?`<span class="q">${mm(r.len)}</span>`:''}
+    ${r.red=='slsk'?`<span class="q">${r.free?'Libre':'En cola: '+r.ql}</span>`:`<span class="q">${r.fuentes} ${TORR(r.red)?'semillas':'fuentes'}</span>`}</div>
+    <div class="row"><span class="a" style="flex:1">${esc(NOMRED[r.red]||r.red)}${r.red=='slsk'?' · de '+esc(r.u):''}</span><button data-t="${esc(r.key)}" class="${conf?'pri':''}" ${ok?'disabled':''}>${ok?'En descargas ✓':conf?'¿Bajar esta?':'Descargar'}</button></div></div>`}).join('')
+    ||(Object.values(o.est).every(e=>/listo|no responde/.test(e.txt))?'<div class="empty">Nada que mostrar aquí.</div>':'')}
+async function clicTodas(e){const b=e.target.closest('button[data-t]');if(!b)return false;const o=TODAS;if(!o)return true;const k=b.dataset.t;
+  if(o.ok[k])return true;
+  if(o.conf!==k){o.conf=k;pintarRes();setTimeout(()=>{if(TODAS===o&&o.conf===k){o.conf=null;pintarRes()}},4000);return true}
+  const r=listaTodas().find(x=>x.key===k);if(!r)return true;
+  o.conf=null;b.disabled=true;b.textContent='Pidiendo…';
+  try{if(r.red=='slsk')await pedirDescarga({u:r.u,fn:r.fn,size:r.size},fromSong);
+    else await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});
+    o.ok[k]=1;toast('Agregada a descargas')}
   catch(err){toast(msgErr(err)||'No se pudo pedir la descarga')}
   pintarRes();return true}
 async function traerP2PDL(){if(!REDES.some(r=>r.instalado))return[];try{return arr(await api('/api/p2p/descargas'))}catch(e){return[]}}
@@ -558,7 +606,7 @@ $('#ordUltimo').onclick=async e=>{const b=e.target.closest('#btnDeshacer');if(!b
     toast(`Se devolvieron ${r.devueltos}`+(arr(r.errores).length?`; ${arr(r.errores).length} con problema`:''));await ordUltimo();try{await cargarLib()}catch(x){}}
   catch(err){toast(msgErr(err)||'No se pudo deshacer');pintarUltimo(ULT)}};
 
-async function retomarBusqueda(){const b=store('tv-busq');if(!b||!b.id)return;const id=b.id;
+async function retomarBusqueda(){const b=store('tv-busq');if(!b||!b.id||RED!='slsk')return;const id=b.id;
   try{const st=await api(`/api/v0/searches/${id}`);busq=id;$('#q').value=b.q;fromSong=b.song||null;
     RES=aplanar(await api(`/api/v0/searches/${id}/responses`));pintarRes();
     $('#estadoBusq').textContent=`${RES.length} archivos encontrados (última búsqueda)`;

@@ -42,7 +42,6 @@ button{font:inherit;font-weight:600;white-space:nowrap;border:0;border-radius:12
 button:active{opacity:.7}
 button.pri{background:var(--acc);color:#fff}
 button:disabled{opacity:.5}
-#btnNueva{border-radius:999px;background:color-mix(in srgb,var(--campo) 75%,transparent);border:1px solid rgba(255,255,255,.1)}
 .chips{display:flex;gap:8px;margin:14px 0;overflow-x:auto;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
 .chip{flex:none;padding:9px 16px;border-radius:999px;background:var(--card);color:var(--txt);font-size:15px;font-weight:600}
 .chip.on{background:var(--acc);color:#fff}
@@ -52,6 +51,10 @@ button:disabled{opacity:.5}
 .stats{margin:14px 0 6px}
 .hero{position:relative;border-radius:var(--r);padding:16px 18px;background:linear-gradient(100deg,var(--card) 0%,color-mix(in srgb,var(--acc) 24%,var(--card)) 100%)}
 .hero .lbl{color:var(--mut);font-size:15px}
+.hero .nomLista{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:4px 0;margin:-4px 0 0;color:var(--mut);font-size:15px;max-width:calc(100% - 44px);text-align:left}
+.nomLista span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nomLista svg{flex:none;width:14px;height:14px}
+.listo.mas{margin-right:auto;width:48px;height:48px;padding:0;font-size:28px;line-height:1;display:flex;align-items:center;justify-content:center}
+.fila.lst{cursor:pointer}
 .hero .big{font-size:21px;font-weight:600;margin:4px 0 2px}
 .hero .tres{display:flex;gap:18px;margin-top:12px;font-size:15px;color:var(--mut)}
 .hero .tres b{font-weight:700;margin-right:4px}
@@ -154,7 +157,7 @@ nav svg{width:28px;height:28px}
 select,input:not([type=checkbox]):not([type=radio]):not([type=range]){height:34px;padding-top:0;padding-bottom:0;font-size:15px}
 select{padding-left:14px;padding-right:36px;background-size:15px;background-position:right 12px center}
 input[type=search]{padding-left:38px;background-position:13px center;background-size:15px}
-#btnNueva,#btnBuscar{height:34px;padding:0 14px;font-size:15px;display:flex;align-items:center;justify-content:center}
+#btnBuscar{height:34px;padding:0 14px;font-size:15px;display:flex;align-items:center;justify-content:center}
 nav{height:39px;padding:0 3px;align-items:center}  /* 15 % más alta que el buscador (34 px) */
 nav button{flex-direction:row;gap:5px;height:33px;width:auto;padding:0 10px;font-size:12.5px}
 nav svg{width:18px;height:18px}
@@ -168,8 +171,7 @@ nav svg{width:18px;height:18px}
 <main>
   <!-- LISTAS -->
   <section id="s-listas" class="sec on">
-    <div class="row"><select id="selLista"></select><button id="btnNueva">+ Nueva</button></div>
-    <div class="stats" id="stats" style="margin-top:14px;margin-bottom:12px"></div>
+    <div class="stats" id="stats" style="margin-bottom:12px"></div>
     <div class="chips" id="chips">
       <span class="chip on" data-f="faltan">Faltan</span><span class="chip" data-f="todas">Todas</span>
       <span class="chip" data-f="ok">Ya están</span><span class="chip" data-f="dl">Descargando</span>
@@ -213,7 +215,13 @@ nav svg{width:18px;height:18px}
   <input id="nNombre" placeholder="Nombre (ej. Fiesta diciembre)">
   <div class="hint">Una canción por línea: <b>Artista - Canción</b></div>
   <textarea id="nTexto" placeholder="KAROL G - Provenza&#10;Yuridia - Cobarde"></textarea>
+  <button id="nExcel" class="link" style="padding:12px 0 2px">Importar desde Excel</button><input type="file" id="nArchivo" accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain" hidden>
   <div class="row" style="margin-top:12px"><button id="nCancelar" style="flex:1">Cancelar</button><button class="pri" id="nGuardar" style="flex:1">Guardar</button></div>
+</div></div>
+<div class="panel" id="lpanel"><div class="hoja">
+  <div class="top"><button class="listo mas" id="lpMas" aria-label="Nueva lista">+</button><button class="listo" id="lpListo">Listo</button></div>
+  <h1 style="margin-top:4px">Tus listas</h1>
+  <div class="grupo" id="lpGrupo" style="margin-top:18px"></div>
 </div></div>
 <div class="panel" id="panel"><div class="hoja">
   <div class="top"><button class="listo" id="panelListo">Listo</button></div>
@@ -331,10 +339,10 @@ function estado(s){
       return['dl',/InProgress/.test(x.state)?Math.round(x.percentComplete||0)+'%':'En cola']}
     return['dl','Pedida']}
   return['falta','Falta']}
-async function cargarListas(){const ns=arr(await api('/listas'));const sel=$('#selLista');const prev=store('tv-lista');
-  sel.innerHTML=ns.map(n=>`<option>${esc(n)}</option>`).join('')||'<option value="">(sin listas)</option>';
-  if(prev&&ns.includes(prev))sel.value=prev; await abrirLista()}
-async function abrirLista(){for(const k in OPEN)delete OPEN[k];const n=$('#selLista').value;store('tv-lista',n);LIST=n?arr(await api('/listas/'+encodeURIComponent(n))):[];pintarLista();retomarLupas()}
+let LISTAS=[],LISTA='';
+async function cargarListas(){LISTAS=arr(await api('/listas'));const prev=store('tv-lista');
+  LISTA=prev&&LISTAS.includes(prev)?prev:(LISTAS[0]||''); await abrirLista()}
+async function abrirLista(){for(const k in OPEN)delete OPEN[k];const n=LISTA;store('tv-lista',n);LIST=n?arr(await api('/listas/'+encodeURIComponent(n))):[];pintarLista();retomarLupas()}
 function pintarLista(){
   const q=norm($('#filtro').value); let c={ok:0,falta:0,dl:0}; const rows=[];
   for(const s of LIST){const [cl0,tx]=estado(s);const k=keyOf(s);
@@ -352,9 +360,10 @@ function pintarLista(){
       else btn=`<button class="mini vacio" data-b="${i}" aria-label="Sin resultados, buscar de nuevo">${LUPA}</button>`}
     rows.push(`<div class="item" data-i="${i}">${cover(s.a,s.t,cl0=='ok')}<div class="tx"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div></div><span class="badge ${pend?'dl':cl}">${esc(pend?tx:tx)}</span>${btn}</div>${o&&o.open&&!pend?panelHTML(i):''}`)}
   {const T=LIST.length||1,p=x=>(x/T*100).toFixed(1)+'%';
-  $('#stats').innerHTML=LIST.length?`<div class="hero"><button class="comparar${COMPARANDO?' gira':''}" id="btnComparar" aria-label="Comparar con la biblioteca" title="Comparar con la biblioteca">↻</button><div class="big">${c.ok} de ${LIST.length} ya están en TicoVibes</div>
+  const NOM=`<button class="nomLista" id="btnListas" aria-label="Cambiar de lista"><span>${esc(LISTA||'Sin listas')}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>`;
+  $('#stats').innerHTML=!LIST.length?`<div class="hero">${NOM}<div class="big">${LISTA?'Esta lista está vacía':'Toque arriba para crear su primera lista'}</div></div>`:`<div class="hero"><button class="comparar${COMPARANDO?' gira':''}" id="btnComparar" aria-label="Comparar con la biblioteca" title="Comparar con la biblioteca">↻</button>${NOM}<div class="big">${c.ok} de ${LIST.length} ya están en TicoVibes</div>
     <div class="prog"><i style="width:${p(c.ok)};background:var(--ok)"></i><i style="width:${p(c.dl)};background:var(--warn)"></i></div>
-    <div class="tres"><span><b style="color:var(--ok)">${Math.round(c.ok/T*100)}%</b>listo</span><span><b style="color:var(--warn)">${c.dl}</b>bajando</span><span><b style="color:var(--acc)">${c.falta}</b>faltan</span></div></div>`:''}
+    <div class="tres"><span><b style="color:var(--ok)">${Math.round(c.ok/T*100)}%</b>listo</span><span><b style="color:var(--warn)">${c.dl}</b>bajando</span><span><b style="color:var(--acc)">${c.falta}</b>faltan</span></div></div>`}
   $('#lista').innerHTML=rows.join('')||'<div class="empty">Nada que mostrar aquí.</div>';
   observarPortadas();
 }
@@ -375,11 +384,70 @@ $('#lista').onclick=async e=>{
   if(e.target.closest('.inl'))return;
   const it=e.target.closest('.item');if(!it)return;const s=LIST[+it.dataset.i];if(estado(s)[0]=='ok'){fromSong=s;ALBUM=null;TODAS=null;$('#q').value='';$('#resultados').innerHTML='';$('#estadoBusq').textContent='';go('buscar');pintarAlbumBox();toast('Esa ya está en la biblioteca; aquí puede buscar su álbum completo');return}
   fromSong=s; const a=s.a.split(/,|&/)[0].trim(); $('#q').value=`${a} ${s.t.replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]/ig,'')}`; go('buscar'); buscar()};
-$('#selLista').onchange=abrirLista; $('#filtro').oninput=pintarLista;
+$('#filtro').oninput=pintarLista;
 $('#chips').onclick=e=>{const c=e.target.closest('.chip');if(!c)return;FILT=c.dataset.f;document.querySelectorAll('#chips .chip').forEach(x=>x.classList.toggle('on',x==c));pintarLista()};
 
 /* nueva lista */
-$('#btnNueva').onclick=()=>$('#sheet').classList.add('on'); $('#nCancelar').onclick=()=>$('#sheet').classList.remove('on');
+/* Panel "Tus listas": se abre tocando el nombre de la lista en la tarjeta */
+function pintarListasPanel(){const g=$('#lpGrupo');
+  g.innerHTML=LISTAS.map(n=>`<div class="fila lst" data-l="${esc(n)}"><div class="tx"><div class="t">${esc(n)}</div></div><div class="check">${n==LISTA?'✓':''}</div></div>`).join('')||'<div class="fila"><div class="tx"><div class="a">Todavía no hay listas. Toque + para crear una.</div></div></div>'}
+function abrirPanelListas(){pintarListasPanel();$('#lpanel').classList.add('on')}
+const cerrarPanelListas=()=>$('#lpanel').classList.remove('on');
+$('#lpListo').onclick=cerrarPanelListas; $('#lpanel').onclick=e=>{if(e.target.id=='lpanel')cerrarPanelListas()};
+$('#lpGrupo').onclick=e=>{const f=e.target.closest('[data-l]');if(!f)return;LISTA=f.dataset.l;pintarListasPanel();cerrarPanelListas();abrirLista()};
+$('#lpMas').onclick=()=>{cerrarPanelListas();$('#nNombre').value='';$('#nTexto').value='';$('#sheet').classList.add('on')};
+$('#stats').addEventListener('click',e=>{if(e.target.closest('#btnListas'))abrirPanelListas()});
+$('#nCancelar').onclick=()=>$('#sheet').classList.remove('on');
+/* Importar desde Excel (.xlsx) o CSV: solo llena el cuadro de texto; usted revisa y toca Guardar. No pide ni baja nada. */
+async function zipLeer(buf){const d=new DataView(buf),u=new Uint8Array(buf);let e=-1;
+  for(let i=u.length-22;i>=Math.max(0,u.length-70000);i--)if(d.getUint32(i,true)==0x06054b50){e=i;break}
+  if(e<0)throw new Error('no es un Excel (.xlsx)');
+  const n=d.getUint16(e+10,true);let o=d.getUint32(e+16,true);const out={},td=new TextDecoder();
+  for(let k=0;k<n;k++){const met=d.getUint16(o+10,true),cs=d.getUint32(o+20,true),nl=d.getUint16(o+28,true),xl=d.getUint16(o+30,true),cl=d.getUint16(o+32,true),lo=d.getUint32(o+42,true);
+    const name=td.decode(u.subarray(o+46,o+46+nl));o+=46+nl+xl+cl;
+    out[name]=async()=>{const ln=d.getUint16(lo+26,true),lx=d.getUint16(lo+28,true);const raw=u.subarray(lo+30+ln+lx,lo+30+ln+lx+cs);
+      if(met==0)return td.decode(raw); if(met!=8)throw new Error('formato no soportado');
+      return await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()}}
+  return out}
+const xmlDe=t=>new DOMParser().parseFromString(t,'application/xml');
+const porTag=(n,t)=>Array.from(n.getElementsByTagNameNS('*',t));
+async function filasXlsx(buf){const z=await zipLeer(buf);
+  let hoja='xl/worksheets/sheet1.xml';
+  try{const wb=xmlDe(await z['xl/workbook.xml']()),rels=xmlDe(await z['xl/_rels/workbook.xml.rels']());const s0=porTag(wb,'sheet')[0];
+    const rid=s0&&(s0.getAttribute('r:id')||s0.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id'));
+    const r=porTag(rels,'Relationship').find(x=>x.getAttribute('Id')==rid);
+    if(r){const t=r.getAttribute('Target');hoja=t.startsWith('/')?t.slice(1):'xl/'+t.replace(/^\.\//,'')}}catch(e){}
+  if(!z[hoja])hoja=Object.keys(z).filter(k=>/^xl\/worksheets\/[^/]+\.xml$/.test(k)).sort()[0];
+  if(!hoja)throw new Error('el Excel no tiene hojas');
+  const ss=z['xl/sharedStrings.xml']?porTag(xmlDe(await z['xl/sharedStrings.xml']()),'si').map(si=>porTag(si,'t').map(t=>t.textContent).join('')):[];
+  const col=ref=>{let n=0;for(const ch of (ref.match(/^[A-Z]+/)||['A'])[0])n=n*26+ch.charCodeAt(0)-64;return n-1};
+  return porTag(xmlDe(await z[hoja]()),'row').map(r=>{const f=[];porTag(r,'c').forEach((c,i)=>{const t=c.getAttribute('t'),v=porTag(c,'v')[0];
+    let x=t=='s'?ss[+(v&&v.textContent)]:t=='inlineStr'?porTag(c,'t').map(n=>n.textContent).join(''):(v?v.textContent:'');
+    const ref=c.getAttribute('r');f[ref?col(ref):i]=String(x??'').trim()});return Array.from(f,x=>x||'')})}
+function filasCsv(t){t=t.replace(/^﻿/,'');const sep=(t.split('\n')[0].match(/;/g)||[]).length>(t.split('\n')[0].match(/,/g)||[]).length?';':t.includes('\t')?'\t':',';
+  const rows=[];let r=[],c='',q=false;
+  for(let i=0;i<t.length;i++){const ch=t[i];
+    if(q){if(ch=='"'){if(t[i+1]=='"'){c+='"';i++}else q=false}else c+=ch}
+    else if(ch=='"')q=true; else if(ch==sep){r.push(c.trim());c=''} else if(ch=='\n'){r.push(c.trim());rows.push(r);r=[];c=''} else if(ch!='\r')c+=ch}
+  if(c||r.length){r.push(c.trim());rows.push(r)} return rows}
+function cancionesDe(rows){rows=rows.filter(r=>r.some(x=>x));if(!rows.length)return[];
+  const n=s=>norm(s);const esA=s=>/artist|artista|interprete|cantante|autor|grupo|banda/.test(n(s))&&!/album/.test(n(s));
+  const esT=s=>/cancion|titulo|title|track|song|tema|nombre/.test(n(s))&&!/album|artist|lista|playlist/.test(n(s));
+  let ia=-1,it=-1,h=-1;
+  for(let k=0;k<Math.min(5,rows.length)&&h<0;k++){const a=rows[k].findIndex(esA),t=rows[k].findIndex(esT);if(t>=0){ia=a;it=t;h=k}}
+  const datos=h>=0?rows.slice(h+1):rows;
+  if(h<0){const anchas=datos.filter(r=>r.filter(Boolean).length>=2).length;
+    if(anchas<datos.length/2)return datos.map(r=>r.find(Boolean)).map(l=>{const i=l.indexOf(' - ');return i>0?{a:l.slice(0,i).trim(),t:l.slice(i+3).trim()}:{a:'',t:l}});
+    ia=0;it=1}
+  return datos.map(r=>({a:ia>=0?(r[ia]||'').trim():'',t:(r[it]||'').trim()})).filter(x=>x.t)}
+$('#nExcel').onclick=()=>$('#nArchivo').click();
+$('#nArchivo').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{const buf=await f.arrayBuffer();const xl=/\.xlsx$/i.test(f.name)||new Uint8Array(buf,0,2).join()=='80,75';
+    const can=cancionesDe(xl?await filasXlsx(buf):filasCsv(new TextDecoder().decode(buf)));
+    if(!can.length){toast('No encontré canciones en ese archivo');return}
+    $('#nTexto').value=can.map(x=>x.a?`${x.a} - ${x.t}`:x.t).join('\n');
+    if(!$('#nNombre').value.trim())$('#nNombre').value=f.name.replace(/\.[^.]+$/,'').replace(/[^\p{L}\p{N} _-]/gu,' ').replace(/\s+/g,' ').trim().slice(0,60);
+    toast(`${can.length} canciones listas. Revise y toque Guardar`)}catch(err){toast('No pude leer el archivo: '+(err.message||err))}};
 $('#nGuardar').onclick=async()=>{const n=$('#nNombre').value.trim();if(!/^[\p{L}\p{N} _-]{1,60}$/u.test(n)){toast('Ponga un nombre con letras y números');return}
   const items=$('#nTexto').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const i=l.indexOf(' - ');return i>0?{a:l.slice(0,i).trim(),t:l.slice(i+3).trim()}:{a:'',t:l}});
   if(!items.length){toast('La lista está vacía');return}

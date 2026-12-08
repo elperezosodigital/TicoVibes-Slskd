@@ -25,7 +25,10 @@ const AUD = new Set(['.flac', '.wav', '.mp3', '.m4a', '.aac', '.ogg', '.opus', '
 const TIPOS = { '.flac': 'audio/flac', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.aiff': 'audio/aiff', '.alac': 'audio/mp4' };
 const MAX_ARCHIVOS = 30000, MAX_RES = 60;
 
-let log = () => {}, etiquetas = async () => ({});
+let log = () => {}, etiquetas = async () => ({}), origenesAhora = async () => ({ extra: [], fuera: [] });
+const RAICES_BASE = [...RAICES], FUERA_BASE = [...FUERA];
+// Carpetas de descarga que AirDC++/qBittorrent/aMule tengan fuera de Descargas (las mismas que revisa Ordenar)
+async function actualizarRaices() { try { const o = await origenesAhora(); RAICES.length = 0; RAICES.push(...RAICES_BASE, ...o.extra); FUERA.length = 0; FUERA.push(...FUERA_BASE, ...o.fuera.filter(f => !RAICES_BASE.some(r => mismo(r, f)))) } catch {} }
 const lc = s => String(s).toLowerCase();
 const mismo = (a, b) => lc(path.resolve(a)) === lc(path.resolve(b));
 const dentro = (hijo, padre) => { const h = lc(path.resolve(hijo)), p = lc(path.resolve(padre)); return h === p || h.startsWith(p.endsWith(path.sep) ? p : p + path.sep) };
@@ -50,7 +53,7 @@ async function recorrer(dir, out, prof) {
     else if (e.isFile() && AUD.has(lc(path.extname(e.name)))) out.push({ dir: false, p }); } }
 async function traerIndice() {
   if (indice && Date.now() - indiceT < 20e3) return indice;
-  if (!armando) armando = (async () => { const out = []; for (const r of RAICES) await recorrer(r, out, 0); indice = out; indiceT = Date.now(); return out })().finally(() => { armando = null });
+  if (!armando) armando = (async () => { await actualizarRaices(); const out = []; for (const r of RAICES) await recorrer(r, out, 0); indice = out; indiceT = Date.now(); return out })().finally(() => { armando = null });
   return armando; }
 
 /* ---------- datos del audio: duracion, bits, kHz (solo lectura) ---------- */
@@ -222,4 +225,4 @@ async function atender(req, res, u) {
     return enviarJson(res, 404, { error: 'no existe' });
   } catch (e) { log('Escuchar, error: ' + (e && e.stack || e)); return enviarJson(res, 500, { error: 'error interno: ' + (e && e.message) }) } }
 
-module.exports = function (o) { if (o && o.log) log = o.log; if (o && o.etiquetas) etiquetas = o.etiquetas; return { atender, NOERA }; };
+module.exports = function (o) { if (o && o.log) log = o.log; if (o && o.etiquetas) etiquetas = o.etiquetas; if (o && o.origenes) origenesAhora = o.origenes; return { atender, NOERA }; };

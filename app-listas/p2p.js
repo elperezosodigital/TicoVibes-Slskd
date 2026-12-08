@@ -88,6 +88,10 @@ const airdc = {
     return bs.map(x => ({ red: this.id, id: String(x.id), n: x.name, size: x.size || 0, pct: x.size ? Math.round(100 * (x.downloaded_bytes || 0) / x.size) : 0,
       estado: x.status && (x.status.completed || x.status.downloaded) ? 'listo' : x.status && x.status.failed ? 'fallo' : (x.speed > 0 ? 'bajando' : 'cola'),
       txt: x.status && x.status.str || '' })); },
+  // Carpeta donde AirDC++ deja lo terminado (y la de lo que va a medias, que no se toca)
+  async carpetas() { const o = await this.api('POST', '/settings/get', { keys: ['download_directory', 'temp_download_directory'] }) || {};
+    const v = k => Array.isArray(o) ? (o.find(x => x && x.key === k) || {}).value : (o[k] && typeof o[k] === 'object' ? o[k].value : o[k]);
+    return { listas: [v('download_directory')], temp: [v('temp_download_directory')] } },
   // Quita el paquete de la fila de AirDC++ (lo ya terminado se queda en disco)
   async cancelar(id) { if (!/^\d+$/.test(id)) throw new ErrorRed('descarga no valida', 400); await this.api('POST', `/queue/bundles/${id}/remove`, { remove_finished: false }) },
 };
@@ -146,6 +150,8 @@ const qbt = {
     const ts = (await this.api('GET', `/torrents/info?${form({ category: this.cat })}`)) || [];
     return ts.map(x => ({ red: this.id, id: x.hash, n: x.name, size: x.size || 0, pct: Math.round(100 * (x.progress || 0)),
       estado: x.progress >= 1 ? 'listo' : /error|missingFiles/i.test(x.state) ? 'fallo' : /^(downloading|forcedDL)$/.test(x.state) ? 'bajando' : 'cola', txt: x.state || '' })); },
+  async carpetas() { const p = await this.api('GET', '/app/preferences') || {}; let cats = {}; try { cats = await this.api('GET', '/torrents/categories') || {} } catch {}
+    return { listas: [p.save_path, ...Object.values(cats).map(c => c && c.savePath)], temp: [p.temp_path_enabled ? p.temp_path : ''] } },
   // Quita el torrent de qBittorrent SIN borrar archivos (lo bajado a medias queda en Downloads\qBittorrent\incompleto)
   async cancelar(id) { if (!/^[0-9a-f]{40,64}$/i.test(id)) throw new ErrorRed('descarga no valida', 400);
     await this.api('POST', '/torrents/delete', { body: form({ hashes: id, deleteFiles: 'false' }), tipo: 'application/x-www-form-urlencoded', crudo: true }) },
@@ -207,6 +213,8 @@ const amule = {
     const o = (await this.api('GET', '/downloads?status=all')) || {};
     return (o.downloads || []).map(x => ({ red: this.id, id: String(x.hash || '').toLowerCase(), n: x.name, size: x.size_bytes || 0, pct: x.size_bytes ? Math.min(100, Math.round(100 * (x.completed_bytes || 0) / x.size_bytes)) : Math.round((x.progress && x.progress.percent) || 0),
       estado: x.status === 'completed' ? 'listo' : /erroneous|insufficient_disk/.test(x.status) ? 'fallo' : x.status === 'downloading' ? 'bajando' : 'cola', txt: x.status || '' })); },
+  async carpetas() { const p = await this.api('GET', '/preferences') || {}, d = p.directories || {}; let cats = {}; try { cats = await this.api('GET', '/categories') || {} } catch {}
+    return { listas: [d.incoming_path, ...(cats.categories || []).map(c => c && c.save_path)], temp: [d.temp_path] } },
   // Cancela una descarga que NO ha terminado (aMule borra sus .part a medias; lo terminado no se toca)
   async cancelar(id) { if (!/^[0-9a-f]{32}$/i.test(id)) throw new ErrorRed('descarga no valida', 400);
     const o = (await this.api('GET', '/downloads?status=all')) || {}; const x = (o.downloads || []).find(d => String(d.hash || '').toLowerCase() === id.toLowerCase());
@@ -341,6 +349,18 @@ async function atender(req, res, u) {
     catch (e) { log(`Descarga en ${red.programa} fallo: ${e && e.message} (${r.n})`); return enviar(res, 502, { error: e instanceof ErrorRed ? e.message : 'no se pudo pedir la descarga' }) } }
   return enviar(res, 404, { error: 'no existe' }); }
 
-module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, REDES }; };
+/* Carpetas reales de descarga de cada programa (las que usted haya puesto en su configuracion), para Ordenar y Escuchar.
+   Solo lee la configuracion; se recuerda 5 minutos. */
+let carpetasCache = null, carpetasT = 0;
+async function carpetas() {
+  if (carpetasCache && Date.now() - carpetasT < 300e3) return carpetasCache;
+  const r = { listas: [], temp: [] };
+  for (const red of Object.values(REDES)) {
+    if (!red.carpetas || !red.configurado()) continue;
+    try { const c = await red.carpetas(); for (const k of ['listas', 'temp']) for (const x of c[k] || []) if (typeof x === 'string' && /^[a-z]:[\\/]|^\//i.test(x.trim())) r[k].push({ red: red.programa, dir: x.trim() }) }
+    catch (e) { /* si el programa esta apagado, se usan las carpetas de siempre */ } }
+  carpetasCache = r; carpetasT = Date.now(); return r; }
+
+module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, REDES, carpetas }; };
 // Las claves ya se leyeron: se borran del ambiente para que no las vea ningun otro proceso.
 delete E.TV_AIRDC_PASS; delete E.TV_AMULE_PASS; delete E.TV_QBT_PASS; delete E.TV_PROWLARR_KEY;

@@ -66,6 +66,27 @@ const lc = s => String(s).toLowerCase();
 const mismo = (a, b) => lc(path.resolve(a)) === lc(path.resolve(b));
 const dentro = (hijo, padre) => { const h = lc(path.resolve(hijo)), p = lc(path.resolve(padre)); return h === p || h.startsWith(p.endsWith(path.sep) ? p : p + path.sep) };
 const esFija = d => FIJAS.some(f => mismo(f, d));
+/* Carpetas de descarga que cada programa tenga configuradas (AirDC++, qBittorrent, aMule).
+   Si alguna esta fuera de Descargas, tambien se revisa; sus carpetas "a medias" nunca se tocan. */
+let carpetasRedes = async () => ({ listas: [], temp: [] });
+const ORIGENES_BASE = [...ORIGENES], FUERA_BASE = [...FUERA], FIJAS_BASE = [...FIJAS];
+const PROHIBIDAS = () => [MUSIC, DUPS, PELIS, SERIES, PELIS_D, SERIES_D, RESPALDO, ROOT];
+async function actualizarOrigenes() {
+  let c = { listas: [], temp: [] }; try { c = await carpetasRedes() } catch {}
+  const extra = [], temp = [];
+  for (const { dir } of c.temp || []) temp.push(path.resolve(dir));
+  for (const { dir } of c.listas || []) {
+    const d = path.resolve(dir);
+    if (path.parse(d).root === d || mismo(d, HOME) || mismo(d, path.dirname(HOME))) continue;          // nunca un disco entero ni la carpeta del usuario
+    if (PROHIBIDAS().some(x => dentro(d, x) || dentro(x, d))) continue;                                // ni la biblioteca, ni peliculas/series
+    if (temp.some(t => dentro(d, t))) continue;
+    if ([...ORIGENES_BASE, ...extra].some(o => dentro(d, o))) continue;                                  // ya se revisa (esta dentro de Descargas)
+    if (ORIGENES_BASE.some(o => dentro(o, d))) continue;
+    if (await existe(d)) extra.push(d); }
+  ORIGENES.length = 0; ORIGENES.push(...ORIGENES_BASE, ...extra);
+  FUERA.length = 0; FUERA.push(...FUERA_BASE, ...temp);
+  FIJAS.length = 0; FIJAS.push(...FIJAS_BASE, ...extra, ...temp);
+  return extra; }
 const existe = async p => { try { await fsp.lstat(p); return true } catch { return false } };
 
 /* ---------- nombres ---------- */
@@ -423,6 +444,7 @@ function corto(p) {
 async function armarPlan() {
   const t0 = Date.now();
   const items = [], revisar = [], usados = new Set();
+  const extra = await actualizarOrigenes();
   const origenes = []; for (const o of ORIGENES) if (await existe(o)) origenes.push(o);
   // qBittorrent: lo que no termino no se toca; lo terminado se puede mover, pero deja de compartirse
   const saltar = [], compartiendo = [];
@@ -676,7 +698,7 @@ async function aplicar(id, elegidos, escogidas) {
   const lista = plan.items.filter(x => set.has(x.i)).sort((a, b) => orden(a) - orden(b) || a.i - b.i);
   plan = null; // un plan se usa una sola vez
   const esc = escogidas && typeof escogidas === 'object' ? escogidas : {};
-  const reg = { fecha: new Date().toISOString(), movidos: [], creados: [], incrustadas: [], errores: [], quedan: [] };
+  const reg = { fecha: new Date().toISOString(), origenes: [...ORIGENES], movidos: [], creados: [], incrustadas: [], errores: [], quedan: [] };
   const fallaron = new Set(); // si no se pudo mover una cancion, no se le cambia nada adentro
   for (const it of lista) {
     try {
@@ -730,7 +752,7 @@ async function deshacer(archivo) {
     } catch (e) { r.errores.push({ de: corto(m.archivo), error: e.message }) } }
   for (const m of [...reg.movidos].reverse()) {
     try {
-      if (!(ORIGENES.some(o => dentro(m.de, o)) || (m.tipo === 'reemplazo' && dentro(m.de, MUSIC))) || !DESTINOS.some(d => dentro(m.a, d))) throw new Error('ruta fuera de lugar');
+      if (!([...ORIGENES, ...(reg.origenes || [])].some(o => dentro(m.de, o)) || (m.tipo === 'reemplazo' && dentro(m.de, MUSIC))) || !DESTINOS.some(d => dentro(m.a, d))) throw new Error('ruta fuera de lugar');
       if (!(await existe(m.a))) throw new Error('ya no está en ' + corto(m.a));
       if (await existe(m.de)) throw new Error('ya hay algo en ' + corto(m.de));
       await fsp.mkdir(path.dirname(m.de), { recursive: true }); await fsp.rename(m.a, m.de); r.devueltos++;
@@ -767,4 +789,5 @@ async function atender(req, res, u) {
     return enviarJson(res, 404, { error: 'no existe' });
   } catch (e) { log('Ordenar, error: ' + (e && e.stack || e)); return enviarJson(res, 500, { error: 'error interno: ' + (e && e.message) }) } }
 
-module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, etiquetas, jsonWeb }; };
+module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; if (opciones && opciones.carpetas) carpetasRedes = opciones.carpetas;
+  return { atender, etiquetas, jsonWeb, origenesAhora: async () => { const extra = await actualizarOrigenes(); return { extra, fuera: [...FUERA] } } }; };

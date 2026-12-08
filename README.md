@@ -33,6 +33,12 @@ Reglas:
 - **Prowlarr** (3.1.0, servicio de Windows en `C:\ProgramData\Prowlarr`) solo busca en los indexadores que Hernán agregue; lo que él escoge se manda a qBittorrent (categoría TicoVibes). Su clave de API se guarda cifrada en `prowlarr-cred.xml`. No se conecta a Lidarr ni a nada automático. `p2p/poner-indexadores.ps1` agrega los indexadores públicos (sin cuenta) que pasan la prueba de Prowlarr y los buscadores oficiales de qBittorrent. `p2p/instalar-flaresolverr.ps1` instala FlareSolverr 3.5.2 en `C:\FlareSolverr` (tarea al encender, solo 127.0.0.1:8191) y lo pone en Prowlarr como proxy con la etiqueta `flaresolverr` para los indexadores con Cloudflare.
 - Para evitar la caché de GitHub, el bloque que se pega pone `$env:TV_RAMA` con el commit exacto y `bajar-p2p.ps1` baja todo de ese commit.
 
+## Escuchar y "No era esta" (pestaña Descargas)
+
+- En cada descarga terminada (Soulseek y otras redes) hay **▶ Escuchar**: el servidor (`app-listas/escuchar.js`, `/api/escuchar/`) busca el archivo ya bajado en Soulseek Downloads\complete y Descargas, y la página lo toca y muestra etiquetas, portada, duración, bits y kHz, junto a la canción que se buscaba.
+- **No era esta**: muestra la lista de archivos y pide confirmar; los mueve a `Descargas\_No era esta` (nunca borra ni sobrescribe), quita la descarga de la lista y la canción vuelve a Faltan. Ordenar no entra a esa carpeta.
+- La página nunca manda rutas: solo ids que el servidor dio, y solo dentro de las carpetas de descargas.
+
 ## Ordenar descargas (pestaña "Ordenar")
 
 Hace lo mismo que la skill `ordenar-descargas-ticovibes`, pero desde el celular. Todo vive en `app-listas/ordenar.js` (rutas `/api/ordenar/...`).

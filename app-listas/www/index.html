@@ -103,6 +103,14 @@ nav svg{width:28px;height:28px}
 .panel .hoja{width:100%;max-height:calc(100% - env(safe-area-inset-top) - 10px);overflow-y:auto;background:color-mix(in srgb,var(--bg) 80%,#000);border-radius:30px 30px 0 0;padding:18px 20px calc(env(safe-area-inset-bottom) + 30px);animation:sube .25s ease}
 @keyframes sube{from{transform:translateY(60px);opacity:.4}to{transform:none;opacity:1}}
 .panel .top{min-height:56px;justify-content:flex-end}
+.busc{background:var(--card);border-radius:18px;padding:12px 16px;margin:10px 0 4px;font-size:15px}.busc b{display:block;font-size:17px;margin-top:2px}
+.arch{background:var(--card);border-radius:22px;padding:14px 16px;margin:12px 0}
+.arch .cab{display:flex;gap:12px;align-items:center}.arch img{width:64px;height:64px;border-radius:10px;object-fit:cover;flex:none;background:var(--card2)}
+.arch .cab .t{font-size:17px;font-weight:700;word-break:break-word}.arch>.t{white-space:normal;font-weight:700}.arch .cab .a{white-space:normal}
+.arch audio{width:100%;margin:12px 0 4px}
+.arch .det1{border-radius:12px;margin-top:8px}
+.noera{background:#e5484d;color:#fff;width:100%;margin-top:14px}
+.oirbtn{display:flex;gap:8px;margin-top:10px}.oirbtn button{flex:1;padding:9px 10px;font-size:15px}
 .listo{border-radius:999px;background:color-mix(in srgb,var(--campo) 75%,transparent);border:1px solid rgba(255,255,255,.1);font-size:19px;padding:12px 22px}
 .grupo{background:var(--card);border-radius:24px;padding:4px 20px;margin:0 0 6px}
 .gt{color:var(--mut);font-size:17px;font-weight:600;margin:24px 22px 10px}
@@ -192,6 +200,11 @@ nav svg{width:28px;height:28px}
   <h1 style="margin-top:4px">Estado y temas</h1>
   <div class="gt">Redes</div><div class="grupo" id="estadoRedes"></div>
   <div class="gt">Tu tema</div><div class="grupo" id="temas"></div>
+</div></div>
+<div class="panel" id="oir"><div class="hoja">
+  <div class="top"><button class="listo" id="oirListo">Listo</button></div>
+  <h1 style="margin-top:4px">¿Es la que quería?</h1>
+  <div id="oirCuerpo"></div>
 </div></div>
 <div class="toast" id="toast"></div>
 
@@ -426,13 +439,16 @@ $('#resultados').onclick=async e=>{if(await clicTodas(e))return;if(await clicP2P
 async function traerXfers(){try{const us=await api('/api/v0/transfers/downloads');XFERS=[];for(const u of us||[])for(const d of u.directories||[])for(const f of d.files||[])XFERS.push({id:f.id,username:u.username,filename:f.filename,state:f.state||'',percentComplete:f.percentComplete||0,size:f.size})}catch(e){}}
 function txEstado(s){if(/Succeeded/.test(s))return'Listo';if(/InProgress/.test(s))return'Bajando';if(/Queued/.test(s))return'En cola';if(/Initializing|Requested/.test(s))return'Iniciando';if(/Errored|Rejected|Failed|TimedOut/.test(s))return'Falló';if(/Cancelled/.test(s))return'Cancelada';return s}
 const FALLO=/Errored|Rejected|Failed|TimedOut|Cancelled/;
-async function cargarDescargas(){const pd=(await Promise.all([traerXfers(),traerP2PDL()]))[1];const xs=[...XFERS].reverse();
+async function cargarDescargas(){let pd=(await Promise.all([traerXfers(),traerP2PDL()]))[1];const xs=[...XFERS].reverse().filter(x=>!NOERA[clave('s',x)]);PDL=pd.filter(x=>!NOERA[clave('p',x)]);pd=PDL;
   const slsk=xs.map(x=>{const k=XFERS.indexOf(x);const mal=FALLO.test(x.state);
     return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}
-    ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>`:''}</div>`}).join('');
+    ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>`:''}
+    ${/Succeeded/.test(x.state)?`<div class="oirbtn"><button data-oir="s${k}">▶ Escuchar</button><button data-noera="s${k}">No era esta</button></div>`:''}</div>`}).join('');
   $('#descargas').innerHTML=htmlP2PDL(pd)+(pd.length&&slsk?'<div class="sub">Soulseek</div>':'')+(slsk||(pd.length?'':'<div class="empty">No hay descargas.</div>'))}
 function cancionDe(x){for(const s of LIST){const m=MINE[keyOf(s)];if(m&&m.filename==x.filename&&m.username==x.username)return s}return null}
 $('#descargas').onclick=async e=>{
+  const bo=e.target.closest('button[data-oir]'); if(bo){abrirOir(bo.dataset.oir,false);return}
+  const bn=e.target.closest('button[data-noera]'); if(bn){abrirOir(bn.dataset.noera,true);return}
   const re=e.target.closest('button[data-re]'); if(re){const x=XFERS[+re.dataset.re];if(!x)return;re.disabled=true;re.textContent='Pidiendo…';
     try{if(x.id)await api(`/api/v0/transfers/downloads/${encodeURIComponent(x.username)}/${x.id}`,{method:'DELETE'})}catch(err){}
     try{await pedirDescarga({u:x.username,fn:x.filename,size:x.size},cancionDe(x));toast('Se pidió de nuevo')}catch(err){toast('No se pudo reintentar; pruebe Buscar otra')}
@@ -546,14 +562,68 @@ async function clicTodas(e){const b=e.target.closest('button[data-t]');
   const r=listaTodas().find(x=>x.key===k);if(!r)return true;
   o.conf=null;b.disabled=true;b.textContent='Pidiendo…';
   try{if(r.red=='slsk')await pedirDescarga({u:r.u,fn:r.fn,size:r.size},fromSong);
-    else await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});
+    else{await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});
+      if(fromSong){MINE[keyOf(fromSong)]={red:r.red,n:r.n};store('tv-mine',MINE)}}
     o.ok[k]=1;toast('Agregada a descargas')}
   catch(err){toast(msgErr(err)||'No se pudo pedir la descarga')}
   pintarRes();return true}
 async function traerP2PDL(){if(!REDES.some(r=>r.instalado))return[];try{return arr(await api('/api/p2p/descargas'))}catch(e){return[]}}
-function htmlP2PDL(pd){if(!pd.length)return'';const TX={listo:'Listo',fallo:'Falló',bajando:'Bajando',cola:'En cola'};
-  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${x.estado=='bajando'&&x.pct<100?x.pct+'% de ':''}${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}</div>`).join('')}
+function htmlP2PDL(pd){if(!pd.length)return'';const oir=x=>x.estado=='listo'?`<div class="oirbtn"><button data-oir="p${PDL.indexOf(x)}">▶ Escuchar</button><button data-noera="p${PDL.indexOf(x)}">No era esta</button></div>`:'';const TX={listo:'Listo',fallo:'Falló',bajando:'Bajando',cola:'En cola'};
+  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${x.estado=='bajando'&&x.pct<100?x.pct+'% de ':''}${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}${oir(x)}</div>`).join('')}
 setInterval(()=>{if($('#s-buscar').classList.contains('on')||$('#s-desc').classList.contains('on'))cargarRedes()},60000);
+
+/* ---------- Escuchar lo bajado y "No era esta" ----------
+   Escuchar: el servidor busca el archivo ya bajado y la pagina lo toca, con sus etiquetas, duracion, bits y kHz.
+   No era esta: muestra la lista de archivos y pide confirmar; el servidor los mueve a Descargas\_No era esta
+   (no borra nada) y la cancion vuelve a Faltan en su lista para escoger otra. */
+let PDL=[], OIR=null; const NOERA=store('tv-noera')||{};
+const clave=(t,x)=>t=='s'?'s|'+x.username+'|'+x.filename:'p|'+x.red+'|'+x.n;
+const nn=s=>norm(String(s||'').replace(/\.[^.]+$/,''));
+function cancionP2P(x){for(const s of LIST){const m=MINE[keyOf(s)];if(m&&m.n&&(m.red==x.red||TORR(m.red)&&TORR(x.red))&&nn(m.n)==nn(x.n))return s}return null}
+function itemDe(cod){const t=cod[0],i=+cod.slice(1);if(t=='s'){const x=XFERS[i];return x&&{t,x,n:x.filename.split(/[\\/]/).pop(),size:x.size||0,tipo:'archivo',red:'Soulseek',song:cancionDe(x)}}
+  const x=PDL[i];return x&&{t,x,n:x.n,size:0,tipo:'nombre',red:NOMRED[x.red]||x.red,song:cancionP2P(x)}}
+async function abrirOir(cod,noera){const it=itemDe(cod);if(!it)return;OIR={it,arch:null,conf:false,noera:!!noera,hecho:null};$('#oir').classList.add('on');pintarOir();
+  try{const r=await api(`/api/escuchar/buscar?tipo=${it.tipo}&n=${encodeURIComponent(it.n)}&size=${it.size}`);if(OIR&&OIR.it===it){OIR.arch=arr(r&&r.archivos);pintarOir()}}
+  catch(e){if(OIR&&OIR.it===it){OIR.arch=[];OIR.err=1;pintarOir()}}}
+function detArch(a){const fil=[];const add=(k,v)=>{if(v!==undefined&&v!==null&&v!==''&&v!==0)fil.push([k,v])};
+  add('Título',a.titulo);add('Artista',a.artista);add('Artista del álbum',a.albumartista);add('Álbum',a.album);add('Año',a.anio);add('Pista',a.pista);add('Disco',a.disco);
+  add('Duración',a.dur?(a.aprox?'~':'')+mm(a.dur):'');add('Formato',(a.ext||'').toUpperCase());add('Bits',a.bits?a.bits+'-bit':'');add('Frecuencia',a.khz?a.khz+' kHz':'');
+  add('Canales',a.canales==1?'Mono':a.canales==2?'Estéreo':a.canales);add('Bitrate',a.kbps?a.kbps+' kbps':'');
+  add('Tamaño',(a.size>=1073741824?(a.size/1073741824).toFixed(2)+' GB':mb(a.size))+' ('+a.size.toLocaleString('es-CR')+' bytes)');
+  add('Archivo',a.nombre);add('Carpeta',a.carpeta);add('Bajado',new Date(a.fecha).toLocaleString('es-CR',{dateStyle:'medium',timeStyle:'short'}));
+  if(!a.titulo&&!a.artista)add('Etiquetas','No trae (los WAV casi nunca traen)');
+  return `<div class="det1">${fil.map(([k,v])=>`<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>`}
+function pintarOir(){const o=OIR,el=$('#oirCuerpo');if(!o){el.innerHTML='';return}const it=o.it;
+  let h=it.song?`<div class="busc">Usted buscaba<b>${esc(it.song.a)} – ${esc(it.song.t)}</b></div>`:`<div class="busc">Bajado de ${esc(it.red)}<b>${esc(it.n)}</b></div>`;
+  if(o.hecho){const r=o.hecho;h+=`<div class="arch"><div class="t">${r.movidos.length} archivo${r.movidos.length==1?'':'s'} apartado${r.movidos.length==1?'':'s'} en Descargas\\_No era esta</div>
+    ${r.errores.length?`<div class="det">${r.errores.map(x=>`<div>${esc(x.archivo)}<br><b>${esc(x.error)}</b></div>`).join('')}</div>`:''}
+    <div class="a" style="white-space:normal;margin-top:6px">${it.song?'La canción volvió a Faltan en su lista.':'No sé de qué canción de la lista era; búsquela de nuevo si quiere.'} No se borró nada: puede vaciar esa carpeta cuando quiera.</div></div>
+    <button class="pri" id="oirOtra" style="width:100%">Buscar otra versión</button>`;el.innerHTML=h;return}
+  if(!o.arch){el.innerHTML=h+'<div class="empty"><span class="spin"></span> Buscando el archivo…</div>';return}
+  if(!o.arch.length){el.innerHTML=h+`<div class="empty">${o.err?'No pude preguntarle al servidor.':'No encontré el archivo en Descargas ni en Soulseek. Puede que ya lo haya movido Ordenar.'}</div>`;return}
+  h+=o.arch.map(a=>`<div class="arch"><div class="cab">${a.portada?`<img src="/api/escuchar/portada/${a.id}" alt="">`:''}<div style="min-width:0"><div class="t">${esc(a.titulo||a.nombre)}</div>
+    <div class="a">${esc(a.artista||'Sin artista en las etiquetas')}${a.dur?' · '+(a.aprox?'~':'')+mm(a.dur):''}${a.bits?' · '+a.bits+'/'+a.khz:''}</div></div></div>
+    <audio controls preload="none" src="/api/escuchar/audio/${a.id}"></audio>${detArch(a)}</div>`).join('');
+  const n=o.arch.length;
+  h+=o.conf?`<div class="busc">Se va${n==1?' a mover este archivo':'n a mover estos '+n+' archivos'} a <b>Descargas\\_No era esta</b>${o.arch.map(a=>`<div class="a" style="white-space:normal">• ${esc(a.carpeta+'\\'+a.nombre)}</div>`).join('')}<div class="a" style="white-space:normal;margin-top:6px">No se borra nada.${it.song?' La canción vuelve a Faltan.':''}</div></div>
+    <button class="noera" id="oirSi">Sí, no era esta: apartar ${n==1?'el archivo':'los '+n}</button><button id="oirNo" style="width:100%;margin-top:8px">Cancelar</button>`
+    :`<button class="noera" id="oirNoEra">No era esta</button>`;
+  el.innerHTML=h;
+  if(o.noera&&!o.conf){o.conf=true;o.noera=false;pintarOir()}}
+$('#oirListo').onclick=()=>{$('#oir').classList.remove('on');document.querySelectorAll('#oir audio').forEach(a=>a.pause());OIR=null};
+$('#oir').onclick=async e=>{if(e.target.id=='oir'){$('#oirListo').click();return}const o=OIR;if(!o)return;
+  if(e.target.id=='oirNoEra'){o.conf=true;pintarOir();return}
+  if(e.target.id=='oirNo'){o.conf=false;pintarOir();return}
+  if(e.target.id=='oirOtra'){const s=o.it.song;fromSong=s;$('#q').value=s?qDe(s):o.it.n.replace(/\.[^.]+$/,'').replace(/^\d{1,3}[\s.\-_]+/,'').replace(/[_]+/g,' ');$('#oirListo').click();go('buscar');buscarTodas();return}
+  if(e.target.id=='oirSi'){e.target.disabled=true;e.target.textContent='Apartando…';document.querySelectorAll('#oir audio').forEach(a=>a.pause());
+    let r;try{r=await api('/api/escuchar/noera',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:o.arch.map(a=>a.id)})})}
+    catch(err){toast(msgErr(err)||'No se pudo apartar');e.target.disabled=false;e.target.textContent='Probar otra vez';return}
+    const it=o.it;
+    if(r.movidos.length){if(it.song){const k=keyOf(it.song);delete MINE[k];delete ACK[k];store('tv-mine',MINE);store('tv-ack',ACK)}
+      NOERA[clave(it.t,it.x)]=Date.now();store('tv-noera',NOERA);
+      if(it.t=='s'&&it.x.id){try{await api(`/api/v0/transfers/downloads/${encodeURIComponent(it.x.username)}/${it.x.id}`,{method:'DELETE'})}catch(err){}}
+      toast('Apartado'+(it.song?': la canción volvió a Faltan':''))}
+    o.hecho=r;o.conf=false;pintarOir();cargarDescargas();if(LIST.length)pintarLista();return}};
 
 /* ---------- ordenar descargas (como la skill ordenar-descargas-ticovibes) ----------
    1) "Revisar descargas" solo mira y arma el plan. 2) Usted quita lo que no quiera. 3) "Mover" dos veces.

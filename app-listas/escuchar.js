@@ -1,0 +1,184 @@
+// TicoVibes Listas - escuchar lo que ya se bajo y apartar lo que no era (sin paquetes, solo Node).
+// - GET  /api/escuchar/buscar?n=<nombre>&size=<bytes>&tipo=archivo|nombre
+//        busca el archivo bajado en Soulseek Downloads\complete y en Descargas (aMule, qBittorrent, AirDC++...)
+//        y devuelve sus datos: etiquetas, duracion, bits, kHz. No cambia nada.
+// - GET  /api/escuchar/audio/<id>     el audio para el reproductor de la pagina (con Range, para adelantar)
+// - GET  /api/escuchar/portada/<id>   la portada que viene adentro del archivo, si tiene
+// - POST /api/escuchar/noera {ids}    mueve esos archivos a Descargas\_No era esta. Nunca borra ni sobrescribe.
+'use strict';
+const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), crypto = require('crypto');
+
+const E = process.env;
+const HOME = E.USERPROFILE || os.homedir();
+const DESCARGAS = E.TV_DESCARGAS || path.join(HOME, 'Downloads');
+const SOULSEEK = E.TV_SOULSEEK || path.join(HOME, 'Documents', 'Soulseek Downloads');
+const NOERA = path.join(DESCARGAS, '_No era esta');
+const RAICES = [path.join(SOULSEEK, 'complete'), DESCARGAS];
+// Nunca se entra aqui: peliculas, series, lo que todavia baja, y lo que ya se aparto
+const FUERA = [path.join(DESCARGAS, 'Movies'), path.join(DESCARGAS, 'Series'), path.join(DESCARGAS, 'qBittorrent', 'incompleto'), path.join(SOULSEEK, 'incomplete'), NOERA];
+// Carpetas que nunca se borran aunque queden vacias
+const FIJAS = [DESCARGAS, SOULSEEK, path.join(SOULSEEK, 'complete'), path.join(DESCARGAS, 'qBittorrent'), path.join(DESCARGAS, 'aMule'), path.join(DESCARGAS, 'AirDC++')];
+const AUD = new Set(['.flac', '.wav', '.mp3', '.m4a', '.aac', '.ogg', '.opus', '.aiff', '.alac']);
+const TIPOS = { '.flac': 'audio/flac', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.aiff': 'audio/aiff', '.alac': 'audio/mp4' };
+const MAX_ARCHIVOS = 30000, MAX_RES = 60;
+
+let log = () => {}, etiquetas = async () => ({});
+const lc = s => String(s).toLowerCase();
+const mismo = (a, b) => lc(path.resolve(a)) === lc(path.resolve(b));
+const dentro = (hijo, padre) => { const h = lc(path.resolve(hijo)), p = lc(path.resolve(padre)); return h === p || h.startsWith(p.endsWith(path.sep) ? p : p + path.sep) };
+const permitido = p => RAICES.some(r => dentro(p, r)) && !FUERA.some(f => dentro(p, f));
+const existe = async p => { try { await fsp.lstat(p); return true } catch { return false } };
+const sinTilde = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+function corto(p) {
+  for (const [r, n] of [[NOERA, 'Descargas\\_No era esta'], [path.join(SOULSEEK, 'complete'), 'Soulseek'], [DESCARGAS, 'Descargas']])
+    if (dentro(p, r)) { const rel = path.relative(r, p); return rel ? n + '\\' + rel.split(path.sep).join('\\') : n }
+  return p; }
+
+/* ---------- indice de lo bajado (se rehace cada 20 s como mucho) ---------- */
+let indice = null, indiceT = 0, armando = null;
+async function recorrer(dir, out, prof) {
+  if (out.length >= MAX_ARCHIVOS || prof > 8 || FUERA.some(f => dentro(dir, f))) return;
+  let es; try { es = await fsp.readdir(dir, { withFileTypes: true }) } catch { return }
+  for (const e of es) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) { out.push({ dir: true, p }); await recorrer(p, out, prof + 1) }
+    else if (e.isFile() && AUD.has(lc(path.extname(e.name)))) out.push({ dir: false, p }); } }
+async function traerIndice() {
+  if (indice && Date.now() - indiceT < 20e3) return indice;
+  if (!armando) armando = (async () => { const out = []; for (const r of RAICES) await recorrer(r, out, 0); indice = out; indiceT = Date.now(); return out })().finally(() => { armando = null });
+  return armando; }
+
+/* ---------- datos del audio: duracion, bits, kHz (solo lectura) ---------- */
+async function leer(fd, pos, n) { const b = Buffer.alloc(n); const { bytesRead } = await fd.read(b, 0, n, pos); return b.subarray(0, bytesRead) }
+async function infoAudio(ruta) {
+  const ext = lc(path.extname(ruta)), o = {}; let fd;
+  try {
+    fd = await fsp.open(ruta, 'r');
+    if (ext === '.flac') {
+      let ini = 0; const h = await leer(fd, 0, 10);
+      if (h.toString('latin1', 0, 3) === 'ID3') ini = 10 + ((h[6] << 21) | (h[7] << 14) | (h[8] << 7) | h[9]);
+      const b = await leer(fd, ini, 42);
+      if (b.toString('latin1', 0, 4) === 'fLaC' && (b[4] & 0x7f) === 0) {
+        const s = b.subarray(8); // STREAMINFO
+        const sr = (s[10] << 12) | (s[11] << 4) | (s[12] >> 4), bps = (((s[12] & 1) << 4) | (s[13] >> 4)) + 1, ch = ((s[12] >> 1) & 7) + 1;
+        const tot = (s[13] & 0x0f) * 2 ** 32 + s.readUInt32BE(14);
+        o.khz = sr / 1000; o.bits = bps; o.canales = ch; if (sr && tot) o.dur = Math.round(tot / sr); } }
+    else if (ext === '.wav') {
+      const b = await leer(fd, 0, 12);
+      if (b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WAVE') {
+        let pos = 12, byteRate = 0;
+        for (let i = 0; i < 40; i++) {
+          const c = await leer(fd, pos, 8); if (c.length < 8) break;
+          const id = c.toString('latin1', 0, 4), n = c.readUInt32LE(4);
+          if (id === 'fmt ') { const f = await leer(fd, pos + 8, 16); o.canales = f.readUInt16LE(2); o.khz = f.readUInt32LE(4) / 1000; byteRate = f.readUInt32LE(8); o.bits = f.readUInt16LE(14) }
+          else if (id === 'data') { if (byteRate) o.dur = Math.round(n / byteRate); break }
+          pos += 8 + n + (n & 1); } } }
+    else if (ext === '.mp3') {
+      // aproximada: tamano / bitrate del primer cuadro
+      let ini = 0; const h = await leer(fd, 0, 10);
+      if (h.toString('latin1', 0, 3) === 'ID3') ini = 10 + ((h[6] << 21) | (h[7] << 14) | (h[8] << 7) | h[9]);
+      const b = await leer(fd, ini, 4096);
+      for (let i = 0; i + 4 <= b.length; i++) if (b[i] === 0xff && (b[i + 1] & 0xe0) === 0xe0) {
+        const ver = (b[i + 1] >> 3) & 3, capa = (b[i + 1] >> 1) & 3, bi = b[i + 2] >> 4;
+        const T1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], T2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+        if (capa === 1 && bi > 0 && bi < 15) { const kb = ver === 3 ? T1[bi] : T2[bi]; o.kbps = kb; const st = await fd.stat(); o.dur = Math.round((st.size - ini) * 8 / (kb * 1000)); o.aprox = true }
+        break; } }
+  } catch {} finally { if (fd) await fd.close().catch(() => {}) }
+  return o; }
+
+/* ---------- ids: la pagina nunca manda rutas, solo estos ids ---------- */
+const IDS = new Map(); // id -> { p, t }
+function idDe(p) { for (const [k, v] of IDS) if (v.p === p) { v.t = Date.now(); return k } const k = crypto.randomBytes(9).toString('hex'); IDS.set(k, { p, t: Date.now() }); return k }
+setInterval(() => { for (const [k, v] of IDS) if (Date.now() - v.t > 6 * 3600e3) IDS.delete(k) }, 600e3).unref();
+const rutaDe = id => { const v = IDS.get(String(id || '')); return v && permitido(v.p) ? v.p : null };
+
+async function datos(p) {
+  const st = await fsp.stat(p), [t, a] = await Promise.all([etiquetas(p).catch(() => ({})), infoAudio(p)]);
+  return { id: idDe(p), nombre: path.basename(p), carpeta: corto(path.dirname(p)), size: st.size, fecha: st.mtime.toISOString(), ext: lc(path.extname(p)).slice(1),
+    titulo: t.title || '', artista: t.artist || '', albumartista: t.albumartist || '', album: t.album || '', anio: t.year || '', pista: t.track || '', disco: t.disc || '',
+    portada: !!(t.foto && t.foto.len > 0), dur: a.dur || 0, aprox: !!a.aprox, bits: a.bits || 0, khz: a.khz || 0, canales: a.canales || 0, kbps: a.kbps || 0 }; }
+
+async function buscar(n, size, tipo) {
+  const nn = sinTilde(n); if (!nn) return [];
+  const ix = await traerIndice();
+  const base = s => sinTilde(path.basename(s)), tronco = s => base(s).replace(/\.[^.]+$/, '');
+  const nt = nn.replace(/\.[^.]+$/, '');
+  let hall = [];
+  // slskd agrega "_<numeros>" si ya habia un archivo con ese nombre
+  const igual = x => !x.dir && (base(x.p) === nn || (tronco(x.p).startsWith(nt + '_') && /^_\d{6,}$/.test(tronco(x.p).slice(nt.length))));
+  hall = ix.filter(igual).map(x => x.p);
+  if (!hall.length && tipo !== 'archivo') {
+    const d = ix.find(x => x.dir && base(x.p) === nn);
+    if (d) hall = ix.filter(x => !x.dir && dentro(x.p, d.p)).map(x => x.p);
+    else hall = ix.filter(x => !x.dir && tronco(x.p) === nt).map(x => x.p); }
+  let lista = await Promise.all(hall.slice(0, 400).map(async p => { try { return { p, st: await fsp.stat(p) } } catch { return null } }));
+  lista = lista.filter(Boolean);
+  if (size > 0 && lista.some(x => x.st.size === size)) lista = lista.filter(x => x.st.size === size);
+  if (tipo === 'archivo') lista.sort((a, b) => b.st.mtimeMs - a.st.mtimeMs), lista = lista.slice(0, 1);
+  else lista.sort((a, b) => a.p.localeCompare(b.p, 'es', { numeric: true }));
+  return Promise.all(lista.slice(0, MAX_RES).map(x => datos(x.p))); }
+
+/* ---------- "No era esta": apartar (nunca borrar) ---------- */
+async function libre(dest) { if (!(await existe(dest))) return dest; const e = path.extname(dest), b = dest.slice(0, -e.length || undefined);
+  for (let i = 2; i < 1000; i++) { const x = `${b} (${i})${e}`; if (!(await existe(x))) return x } throw new Error('demasiados con ese nombre') }
+async function apartar(ids) {
+  const r = { movidos: [], errores: [] }; const padres = new Set();
+  for (const id of ids.slice(0, MAX_RES)) {
+    const p = rutaDe(id); if (!p) { r.errores.push({ archivo: '?', error: 'ese archivo ya no está en la lista; toque Escuchar de nuevo' }); continue }
+    try {
+      if (!(await existe(p))) throw new Error('ya no está ahí');
+      // se conserva la carpeta del album o torrent (si venia en una), para que no se mezclen
+      const padre = path.dirname(p), fija = FIJAS.some(f => mismo(f, padre)) || RAICES.some(f => mismo(f, padre));
+      const dir = fija ? NOERA : path.join(NOERA, path.basename(padre));
+      await fsp.mkdir(dir, { recursive: true });
+      const dest = await libre(path.join(dir, path.basename(p)));
+      try { await fsp.rename(p, dest) }
+      catch (e) { if (e.code !== 'EXDEV') throw e; await fsp.copyFile(p, dest, fs.constants.COPYFILE_EXCL); await fsp.unlink(p) }
+      IDS.delete(id); padres.add(path.dirname(p)); r.movidos.push({ de: corto(p), a: corto(dest) });
+      log(`No era esta: ${p} -> ${dest}`);
+    } catch (e) { r.errores.push({ archivo: corto(p), error: e.message }) } }
+  // Solo se quitan carpetas que quedaron completamente vacias (nunca las fijas)
+  for (let d of [...padres].sort((a, b) => b.length - a.length)) {
+    while (permitido(d) && !FIJAS.some(f => mismo(f, d)) && !RAICES.some(f => mismo(f, d))) {
+      try { if ((await fsp.readdir(d)).length) break; await fsp.rmdir(d) } catch { break }
+      d = path.dirname(d); } }
+  indice = null; return r; }
+
+/* ---------- rutas ---------- */
+function enviarJson(res, code, obj) { if (res.headersSent || res.destroyed) return; const b = Buffer.from(JSON.stringify(obj));
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': b.length }); res.end(b) }
+function cuerpo(req) { return new Promise(ok => { const ch = []; let n = 0; req.on('data', c => { n += c.length; if (n > 64 * 1024) req.destroy(); else ch.push(c) });
+  req.on('end', () => { try { ok(JSON.parse(Buffer.concat(ch).toString('utf8'))) } catch { ok(null) } }); req.on('error', () => ok(null)) }) }
+async function audio(req, res, p) {
+  const st = await fsp.stat(p), tipo = TIPOS[lc(path.extname(p))] || 'application/octet-stream';
+  let ini = 0, fin = st.size - 1, code = 200; const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (m && (m[1] || m[2])) {
+    if (m[1]) { ini = +m[1]; if (m[2]) fin = Math.min(+m[2], fin) } else { ini = Math.max(0, st.size - +m[2]) }
+    if (ini > fin || ini >= st.size) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end() }
+    code = 206; }
+  const h = { 'Content-Type': tipo, 'Accept-Ranges': 'bytes', 'Content-Length': fin - ini + 1, 'Cache-Control': 'no-store' };
+  if (code === 206) h['Content-Range'] = `bytes ${ini}-${fin}/${st.size}`;
+  res.writeHead(code, h); if (req.method === 'HEAD') return res.end();
+  const s = fs.createReadStream(p, { start: ini, end: fin }); s.on('error', () => res.destroy()); res.on('close', () => s.destroy()); s.pipe(res); }
+async function atender(req, res, u) {
+  const p = u.pathname, m = req.method; let mm;
+  try {
+    if (p === '/api/escuchar/buscar' && m === 'GET') {
+      const n = String(u.searchParams.get('n') || '').slice(0, 400), size = +u.searchParams.get('size') || 0, tipo = u.searchParams.get('tipo') === 'archivo' ? 'archivo' : 'nombre';
+      return enviarJson(res, 200, { archivos: await buscar(n, size, tipo) }); }
+    if ((mm = p.match(/^\/api\/escuchar\/audio\/([0-9a-f]{18})$/)) && (m === 'GET' || m === 'HEAD')) {
+      const r = rutaDe(mm[1]); if (!r || !(await existe(r))) return enviarJson(res, 404, { error: 'ese archivo ya no está' });
+      return audio(req, res, r); }
+    if ((mm = p.match(/^\/api\/escuchar\/portada\/([0-9a-f]{18})$/)) && m === 'GET') {
+      const r = rutaDe(mm[1]); if (!r) return enviarJson(res, 404, { error: 'no existe' });
+      const t = await etiquetas(r).catch(() => ({})); if (!t.foto || !(t.foto.len > 0) || t.foto.len > 16 * 1048576) return enviarJson(res, 404, { error: 'sin portada' });
+      const fd = await fsp.open(r, 'r'); let b; try { b = await leer(fd, t.foto.pos, t.foto.len) } finally { await fd.close() }
+      res.writeHead(200, { 'Content-Type': t.foto.mime || 'image/jpeg', 'Content-Length': b.length, 'Cache-Control': 'no-store' }); return res.end(b); }
+    if (p === '/api/escuchar/noera' && m === 'POST') {
+      const b = await cuerpo(req) || {}; const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
+      if (!ids.length) return enviarJson(res, 400, { error: 'no escogió ningún archivo' });
+      return enviarJson(res, 200, await apartar(ids)); }
+    return enviarJson(res, 404, { error: 'no existe' });
+  } catch (e) { log('Escuchar, error: ' + (e && e.stack || e)); return enviarJson(res, 500, { error: 'error interno: ' + (e && e.message) }) } }
+
+module.exports = function (o) { if (o && o.log) log = o.log; if (o && o.etiquetas) etiquetas = o.etiquetas; return { atender, NOERA }; };

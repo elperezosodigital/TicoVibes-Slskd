@@ -43,7 +43,8 @@ const MAX_BUSQ = 40;               // portadas que se buscan en internet por cad
 
 const ORIGENES = [DESCARGAS, SOULSEEK];
 // Nunca se entra a estas carpetas
-const FUERA = [PELIS, SERIES, path.join(SOULSEEK, 'incomplete'), path.join(DESCARGAS, 'qBittorrent', 'incompleto'), MUSIC, DUPS];
+const FUERA = [PELIS, SERIES, path.join(SOULSEEK, 'incomplete'), path.join(DESCARGAS, 'qBittorrent', 'incompleto'), MUSIC, DUPS,
+  path.join(DESCARGAS, '_No era esta')]; // lo que se aparto con "No era esta" en Descargas
 // Nunca se borran (aunque queden vacias)
 const FIJAS = [DESCARGAS, SOULSEEK, path.join(SOULSEEK, 'complete'), path.join(SOULSEEK, 'incomplete'), PELIS, SERIES,
   path.join(DESCARGAS, 'qBittorrent'), path.join(DESCARGAS, 'qBittorrent', 'incompleto'), path.join(DESCARGAS, 'aMule'), path.join(DESCARGAS, 'AirDC++')];
@@ -766,4 +767,4 @@ async function atender(req, res, u) {
     return enviarJson(res, 404, { error: 'no existe' });
   } catch (e) { log('Ordenar, error: ' + (e && e.stack || e)); return enviarJson(res, 500, { error: 'error interno: ' + (e && e.message) }) } }
 
-module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender }; };
+module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, etiquetas }; };

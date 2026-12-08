@@ -1,4 +1,4 @@
 {
  "nota": "Archivos que el boton Actualizar del engranaje (actualizar.js) cambia en el server. Solo *.js y www/*. Un modulo nuevo se agrega aqui y en $pagina de p2p/bajar-p2p.ps1 y app-listas/actualizar-pagina.ps1.",
- "archivos": ["servidor.js", "p2p.js", "ordenar.js", "escuchar.js", "portadas.js", "actualizar.js", "www/index.html"]
+ "archivos": ["servidor.js", "p2p.js", "ordenar.js", "escuchar.js", "verificar.js", "portadas.js", "actualizar.js", "www/index.html"]
 }

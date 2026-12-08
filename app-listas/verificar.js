@@ -1,0 +1,339 @@
+// TicoVibes Listas - revision automatica de lo bajado (sin paquetes, solo Node). Solo mira: nunca mueve ni borra nada.
+// - Falso FLAC/WAV: lee pedazos del audio (al 20 %, 50 % y 80 %), saca el espectro y busca el "corte".
+//   Un FLAC hecho de un MP3/AAC tiene un corte seco en 16-20 kHz; un "hi-res" hecho de un CD corta en 22 kHz.
+// - Cancion equivocada: compara la duracion con la de iTunes y Deezer para ese artista y titulo (de las etiquetas o del nombre).
+// - Las descargas nuevas se revisan solas cada 10 minutos; la biblioteca solo cuando se pide.
+// - Lo que esta claro (falso FLAC, falso hi-res, o la duracion no es la de esa cancion) y esta en Descargas se aparta SOLO
+//   a Descargas\_No era esta (nunca se borra) y queda anotado para avisar en Buscar. Lo dudoso solo se avisa.
+//   En la biblioteca nunca se mueve nada: solo se avisa.
+// - GET  /api/verificar/estado              avance, lo apartado solo y lo dudoso
+// - POST /api/verificar/revisar {donde}     donde = 'descargas' | 'biblioteca'
+// - POST /api/verificar/devolver {i}        devuelve a su lugar algo que se aparto solo (y deja de marcarlo)
+'use strict';
+const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os');
+const { Worker, isMainThread, parentPort } = require('worker_threads');
+
+/* =================== Decodificar FLAC (solo lo necesario para el espectro) =================== */
+class Bits {
+  constructor(b, pos) { this.b = b; this.p = pos * 8 }
+  u(n) { let v = 0; while (n > 0) { const byte = this.b[this.p >> 3]; if (byte === undefined) throw new Error('fin');
+      const off = this.p & 7, toma = Math.min(n, 8 - off); v = v * (1 << toma) + ((byte >> (8 - off - toma)) & ((1 << toma) - 1)); this.p += toma; n -= toma } return v }
+  s(n) { if (!n) return 0; const v = this.u(n); return v >= 2 ** (n - 1) ? v - 2 ** n : v }
+  unario() { let n = 0; for (;;) { const byte = this.b[this.p >> 3]; if (byte === undefined) throw new Error('fin');
+      if ((this.p & 7) === 0 && byte === 0) { n += 8; this.p += 8; continue } if (this.u(1)) return n; n++ } }
+  alinear() { this.p = (this.p + 7) & ~7 }
+}
+const CRC8 = new Uint8Array(256), CRC16 = new Uint16Array(256);
+for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 0x80 ? ((c << 1) ^ 0x07) & 0xff : (c << 1) & 0xff; CRC8[i] = c;
+  let d = i << 8; for (let k = 0; k < 8; k++) d = d & 0x8000 ? ((d << 1) ^ 0x8005) & 0xffff : (d << 1) & 0xffff; CRC16[i] = d }
+const crc8 = (b, a, z) => { let c = 0; for (let i = a; i < z; i++) c = CRC8[c ^ b[i]]; return c };
+const crc16 = (b, a, z) => { let c = 0; for (let i = a; i < z; i++) c = ((c << 8) & 0xffff) ^ CRC16[(c >> 8) ^ b[i]]; return c };
+
+function residuo(r, n, orden, out) {
+  const metodo = r.u(2); if (metodo > 1) throw new Error('residuo');
+  const pb = metodo ? 5 : 4, esc = metodo ? 31 : 15, po = r.u(4), parts = 1 << po;
+  let i = orden;
+  for (let k = 0; k < parts; k++) {
+    const cuantos = (n >> po) - (k === 0 ? orden : 0); if (cuantos < 0) throw new Error('particion');
+    const param = r.u(pb);
+    if (param === esc) { const nb = r.u(5); for (let j = 0; j < cuantos; j++) out[i++] = r.s(nb) }
+    else for (let j = 0; j < cuantos; j++) { const q = r.unario(), v = q * (1 << param) + (param ? r.u(param) : 0); out[i++] = (v % 2) ? -(v + 1) / 2 : v / 2 } }
+}
+const FIJOS = [[], [1], [2, -1], [3, -3, 1], [4, -6, 4, -1]];
+function subframe(r, n, bps) {
+  if (r.u(1)) throw new Error('relleno');
+  const tipo = r.u(6); let perdidos = 0;
+  if (r.u(1)) perdidos = r.unario() + 1;
+  bps -= perdidos; const s = new Float64Array(n);
+  if (tipo === 0) { const v = r.s(bps); s.fill(v) }
+  else if (tipo === 1) { for (let i = 0; i < n; i++) s[i] = r.s(bps) }
+  else if (tipo >= 8 && tipo <= 12) { const o = tipo & 7; if (o > 4) throw new Error('fijo');
+    for (let i = 0; i < o; i++) s[i] = r.s(bps); residuo(r, n, o, s); const c = FIJOS[o];
+    for (let i = o; i < n; i++) { let p = 0; for (let j = 0; j < o; j++) p += c[j] * s[i - j - 1]; s[i] += p } }
+  else if (tipo >= 32) { const o = (tipo & 31) + 1;
+    for (let i = 0; i < o; i++) s[i] = r.s(bps);
+    const prec = r.u(4) + 1; if (prec === 16) throw new Error('lpc'); const sh = r.s(5), c = new Float64Array(o);
+    for (let j = 0; j < o; j++) c[j] = r.s(prec);
+    residuo(r, n, o, s); const div = 2 ** Math.max(sh, 0);
+    for (let i = o; i < n; i++) { let p = 0; for (let j = 0; j < o; j++) p += c[j] * s[i - j - 1]; s[i] += Math.floor(p / div) } }
+  else throw new Error('tipo');
+  if (perdidos) for (let i = 0; i < n; i++) s[i] *= 2 ** perdidos;
+  return s;
+}
+// Lee un cuadro que empieza en b[pos]; devuelve {mono, fin} o null si no es un cuadro valido
+function cuadro(b, pos, info) {
+  if (b[pos] !== 0xff || (b[pos + 1] & 0xfe) !== 0xf8) return null;
+  const r = new Bits(b, pos + 2);
+  const bsc = r.u(4), src = r.u(4), cha = r.u(4), ssc = r.u(3); if (r.u(1) || bsc === 0 || src === 15 || cha > 10 || ssc === 3 || ssc === 7) return null;
+  let x = r.u(8), extra = 0; if (x >= 0x80) { if (x >= 0xfe) return null; extra = x >= 0xfc ? 5 : x >= 0xf8 ? 4 : x >= 0xf0 ? 3 : x >= 0xe0 ? 2 : x >= 0xc0 ? 1 : -1; if (extra < 0) return null;
+    for (let i = 0; i < extra; i++) if ((r.u(8) & 0xc0) !== 0x80) return null }
+  let n = bsc === 1 ? 192 : bsc <= 5 ? 576 << (bsc - 2) : bsc === 6 ? r.u(8) + 1 : bsc === 7 ? r.u(16) + 1 : 256 << (bsc - 8);
+  if (src === 12) r.u(8); else if (src === 13 || src === 14) r.u(16);
+  const hdrFin = r.p >> 3; if (b.length < hdrFin + 1 || crc8(b, pos, hdrFin) !== b[hdrFin]) return null;
+  r.p += 8;
+  const bps = ssc === 0 ? info.bits : [0, 8, 12, 0, 16, 20, 24, 32][ssc];
+  const nch = cha < 8 ? cha + 1 : 2; if (nch !== info.canales) return null;
+  const ch = [];
+  for (let c = 0; c < nch; c++) { const lado = (cha === 8 && c === 1) || (cha === 9 && c === 0) || (cha === 10 && c === 1); ch.push(subframe(r, n, bps + (lado ? 1 : 0))) }
+  r.alinear(); const fin = (r.p >> 3) + 2; if (fin > b.length || crc16(b, pos, fin - 2) !== b.readUInt16BE(fin - 2)) return null;
+  const mono = new Float64Array(n), esc = 1 / (2 ** (bps - 1)) / nch;
+  if (cha === 8) for (let i = 0; i < n; i++) { const L = ch[0][i], R = L - ch[1][i]; mono[i] = (L + R) * esc }
+  else if (cha === 9) for (let i = 0; i < n; i++) { const R = ch[1][i], L = ch[0][i] + R; mono[i] = (L + R) * esc }
+  else if (cha === 10) for (let i = 0; i < n; i++) { const sd = ch[1][i], m = ch[0][i] * 2 + (sd & 1); mono[i] = ((m + sd) / 2 + (m - sd) / 2) * esc }
+  else for (let i = 0; i < n; i++) { let t = 0; for (let c = 0; c < nch; c++) t += ch[c][i]; mono[i] = t * esc }
+  return { mono, fin };
+}
+function leerSync(fd, pos, n) { const b = Buffer.alloc(n); const k = fs.readSync(fd, b, 0, n, pos); return b.subarray(0, k) }
+function infoFlac(fd) {
+  let ini = 0; const h = leerSync(fd, 0, 10);
+  if (h.toString('latin1', 0, 3) === 'ID3') ini = 10 + ((h[6] << 21) | (h[7] << 14) | (h[8] << 7) | h[9]);
+  if (leerSync(fd, ini, 4).toString('latin1') !== 'fLaC') throw new Error('no es FLAC');
+  let p = ini + 4, info = null;
+  for (let i = 0; i < 200; i++) { const m = leerSync(fd, p, 4); if (m.length < 4) break; const ultimo = m[0] & 0x80, tipo = m[0] & 0x7f, len = (m[1] << 16) | (m[2] << 8) | m[3];
+    if (tipo === 0) { const s = leerSync(fd, p + 4, 34);
+      info = { khz: ((s[10] << 12) | (s[11] << 4) | (s[12] >> 4)) / 1000, canales: ((s[12] >> 1) & 7) + 1, bits: (((s[12] & 1) << 4) | (s[13] >> 4)) + 1, total: (s[13] & 0x0f) * 2 ** 32 + s.readUInt32BE(14) } }
+    p += 4 + len; if (ultimo) break }
+  if (!info) throw new Error('sin STREAMINFO');
+  info.audio = p; return info;
+}
+// Muestras (mono, -1..1) de varios puntos del archivo
+function muestrasFlac(ruta, porPunto) {
+  const fd = fs.openSync(ruta, 'r');
+  try {
+    const info = infoFlac(fd), tam = fs.fstatSync(fd).size, puntos = [], larg = info.audio + 0;
+    for (const f of [0.2, 0.5, 0.8]) {
+      let pos = Math.floor(larg + (tam - larg) * f), junto = [], n = 0;
+      const b = leerSync(fd, pos, Math.min(6 * 1048576, tam - pos));
+      for (let i = 0; i + 16 < b.length && n < porPunto;) {
+        if (b[i] !== 0xff) { i++; continue }
+        let c = null; try { c = cuadro(b, i, info) } catch { c = null }
+        if (!c) { i++; continue }
+        junto.push(c.mono); n += c.mono.length; i = c.fin; }
+      if (n) { const m = new Float64Array(n); let o = 0; for (const x of junto) { m.set(x, o); o += x.length } puntos.push(m) } }
+    return { info, puntos };
+  } finally { fs.closeSync(fd) }
+}
+function muestrasWav(ruta, porPunto) {
+  const fd = fs.openSync(ruta, 'r');
+  try {
+    const h = leerSync(fd, 0, 12); if (h.toString('latin1', 0, 4) !== 'RIFF' || h.toString('latin1', 8, 12) !== 'WAVE') throw new Error('no es WAV');
+    let pos = 12, fmt = null, data = null;
+    for (let i = 0; i < 50 && !data; i++) { const c = leerSync(fd, pos, 8); if (c.length < 8) break; const id = c.toString('latin1', 0, 4), n = c.readUInt32LE(4);
+      if (id === 'fmt ') { const f = leerSync(fd, pos + 8, 16); fmt = { tag: f.readUInt16LE(0), canales: f.readUInt16LE(2), khz: f.readUInt32LE(4) / 1000, bits: f.readUInt16LE(14) } }
+      else if (id === 'data') data = { ini: pos + 8, n }; pos += 8 + n + (n & 1) }
+    if (!fmt || !data || ![8, 16, 24, 32].includes(fmt.bits) || (fmt.tag !== 1 && fmt.tag !== 0xfffe && fmt.tag !== 3)) throw new Error('WAV raro');
+    const float = fmt.tag === 3, bpm = fmt.bits / 8, cuadroB = bpm * fmt.canales, total = Math.floor(Math.min(data.n, fs.fstatSync(fd).size - data.ini) / cuadroB), puntos = [];
+    for (const f of [0.2, 0.5, 0.8]) {
+      const desde = Math.floor(total * f), n = Math.min(porPunto, total - desde); if (n <= 0) continue;
+      const b = leerSync(fd, data.ini + desde * cuadroB, n * cuadroB), m = new Float64Array(Math.floor(b.length / cuadroB));
+      for (let i = 0; i < m.length; i++) { let t = 0; for (let c = 0; c < fmt.canales; c++) { const o = i * cuadroB + c * bpm;
+          t += float ? (bpm === 4 ? b.readFloatLE(o) : 0) : bpm === 1 ? (b[o] - 128) / 128 : bpm === 2 ? b.readInt16LE(o) / 32768 : bpm === 3 ? b.readIntLE(o, 3) / 8388608 : b.readInt32LE(o) / 2147483648 }
+        m[i] = t / fmt.canales }
+      puntos.push(m) }
+    return { info: { khz: fmt.khz, canales: fmt.canales, bits: fmt.bits, total }, puntos };
+  } finally { fs.closeSync(fd) }
+}
+
+/* =================== Espectro y corte =================== */
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]] } }
+  for (let len = 2; len <= n; len <<= 1) { const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a);
+    for (let i = 0; i < n; i += len) { let cr = 1, ci = 0;
+      for (let j = 0; j < len / 2; j++) { const k = i + j, l = k + len / 2, tr = re[l] * cr - im[l] * ci, ti = re[l] * ci + im[l] * cr;
+        re[l] = re[k] - tr; im[l] = im[k] - ti; re[k] += tr; im[k] += ti; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t } } }
+}
+const N = 4096;
+function espectro(puntos) {
+  const pot = new Float64Array(N / 2), han = new Float64Array(N); for (let i = 0; i < N; i++) han[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1));
+  let ventanas = 0, nivel = 0;
+  for (const m of puntos) for (let o = 0; o + N <= m.length; o += N) {
+    const re = new Float64Array(N), im = new Float64Array(N); let e = 0;
+    for (let i = 0; i < N; i++) { re[i] = m[o + i] * han[i]; e += m[o + i] * m[o + i] }
+    if (e / N < 1e-7) continue; // silencio: no sirve para ver el corte
+    fft(re, im); for (let k = 0; k < N / 2; k++) pot[k] += re[k] * re[k] + im[k] * im[k]; ventanas++; nivel += e / N }
+  if (ventanas < 8) return null;
+  const db = new Float64Array(N / 2); for (let k = 0; k < N / 2; k++) db[k] = 10 * Math.log10(pot[k] / ventanas + 1e-20);
+  return { db, ventanas };
+}
+// Busca la frecuencia mas alta con contenido real y si el corte es "seco" (como el de un MP3/AAC)
+function corte(db, khz) {
+  const hzBin = khz * 1000 / N, nb = db.length, sua = new Float64Array(nb), w = Math.max(1, Math.round(150 / hzBin));
+  for (let k = 0; k < nb; k++) { let t = 0, c = 0; for (let j = Math.max(0, k - w); j <= Math.min(nb - 1, k + w); j++) { t += db[j]; c++ } sua[k] = t / c }
+  const kRef = [Math.round(2000 / hzBin), Math.round(8000 / hzBin)], ref = [...sua.slice(kRef[0], kRef[1])].sort((a, b) => a - b)[Math.floor((kRef[1] - kRef[0]) / 2)];
+  const top = [...sua.slice(Math.floor(nb * 0.92), nb - 2)].sort((a, b) => a - b), piso = top[Math.floor(top.length * 0.2)];
+  if (ref - piso < 25) return { hz: khz * 500, seco: false, caida: 0 }; // llega con musica hasta arriba
+  const umbral = piso + Math.min(20, (ref - piso) / 3);
+  let k = nb - 3; while (k > kRef[0] && sua[k] < umbral) k--;
+  const hz = Math.round(k * hzBin), d = Math.round(600 / hzBin);
+  const ant = avg(sua, k - 2 * d, k - d), des = avg(sua, k + d, k + 2 * d), caida = ant - des;
+  return { hz, seco: caida > 45, caida: Math.round(caida) };
+}
+const avg = (a, i, j) => { i = Math.max(0, i); j = Math.min(a.length - 1, j); let t = 0, c = 0; for (let k = i; k <= j; k++) { t += a[k]; c++ } return c ? t / c : 0 };
+function analizar(ruta) {
+  const ext = path.extname(ruta).toLowerCase(), porPunto = 70000;
+  const { info, puntos } = ext === '.flac' ? muestrasFlac(ruta, porPunto) : muestrasWav(ruta, porPunto);
+  const r = { khz: info.khz, bits: info.bits, dur: info.total && info.khz ? Math.round(info.total / (info.khz * 1000)) : 0 };
+  const e = espectro(puntos); if (!e) return Object.assign(r, { veredicto: 'nose', motivo: 'Casi todo silencio: no se puede saber' });
+  const c = corte(e.db, info.khz); r.corte = c.hz; r.caida = c.caida; r.seco = c.seco;
+  const k = c.hz / 1000;
+  if (c.seco && k <= 17.5) Object.assign(r, { veredicto: 'falso', motivo: `Falso FLAC: el sonido se corta seco en ${k.toFixed(1)} kHz (viene de un MP3/AAC)` });
+  else if (c.seco && k <= 20.6) Object.assign(r, { veredicto: 'probable', motivo: `Posible falso FLAC: corte seco en ${k.toFixed(1)} kHz (como un MP3 de 256-320 kbps)` });
+  else if (info.khz >= 88 && (k <= 22.6 || (c.seco && k <= 26))) Object.assign(r, { veredicto: 'hires', motivo: `Falso hi-res: dice ${info.khz} kHz pero no pasa de ${k.toFixed(1)} kHz (es de CD, subido)` });
+  else r.veredicto = 'ok';
+  return r;
+}
+
+if (!isMainThread) {
+  parentPort.on('message', m => { let r; try { r = analizar(m.ruta) } catch (e) { r = { veredicto: 'error', motivo: 'No pude leer el audio: ' + e.message } } parentPort.postMessage({ id: m.id, r }) });
+} else {
+/* =================== Parte del servidor =================== */
+const E = process.env;
+const HOME = E.USERPROFILE || os.homedir();
+const ROOT = E.TV_ROOT || 'C:\\TicoVibes\\recursos\\soulseek-movil';
+const MUSIC = E.TV_MUSIC || 'C:\\TicoVibes\\recursos\\Music';
+const ITUNES = E.TV_ITUNES || 'https://itunes.apple.com', DEEZER = E.TV_DEEZER || 'https://api.deezer.com';
+const CACHE = path.join(ROOT, 'verificar.json');
+const AUD = new Set(['.flac', '.wav']);
+let log = () => {}, etiquetas = async () => ({}), jsonWeb = async () => null, raices = async () => [], idDe = () => '', permitido = () => true;
+let enDescargas = () => false, apartarRutas = null, quitarRech = async () => {};
+
+const lc = s => String(s).toLowerCase();
+const sinTilde = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+let DB = null;
+function cargar() { if (DB) return DB; try { DB = JSON.parse(fs.readFileSync(CACHE, 'utf8')) } catch { DB = {} } if (!DB.arch) DB.arch = {}; if (!DB.bien) DB.bien = {}; if (!DB.apartados) DB.apartados = []; return DB }
+let guardarT = null;
+function guardar() { clearTimeout(guardarT); guardarT = setTimeout(async () => { try { const tmp = CACHE + '.tmp'; await fsp.writeFile(tmp, JSON.stringify(DB), 'utf8'); await fsp.rename(tmp, CACHE) } catch (e) { log('Revisar, no se pudo guardar: ' + e.message) } }, 2000) }
+const claveDe = (p, st) => `${lc(path.resolve(p))}|${st.size}|${Math.round(st.mtimeMs)}`;
+
+let worker = null, pend = new Map(), sec = 0;
+function hilo() {
+  if (worker) return worker;
+  worker = new Worker(__filename);
+  worker.on('message', m => { const f = pend.get(m.id); if (f) { pend.delete(m.id); f(m.r) } });
+  worker.on('error', e => { log('Revisar, el hilo fallo: ' + e.message) });
+  worker.on('exit', () => { worker = null; for (const f of pend.values()) f({ veredicto: 'error', motivo: 'se detuvo la revision' }); pend.clear() });
+  worker.unref(); return worker; }
+function analizarEnHilo(ruta) { return new Promise(ok => { const id = ++sec; pend.set(id, ok); hilo().postMessage({ id, ruta });
+  setTimeout(() => { if (pend.has(id)) { pend.delete(id); ok({ veredicto: 'error', motivo: 'tardó demasiado' }); try { worker && worker.terminate() } catch {} } }, 120e3) }) }
+
+/* Duracion en iTunes / Deezer (solo si el artista y el titulo coinciden bien) */
+async function durWeb(artista, titulo) {
+  const a = sinTilde(artista), t = sinTilde(titulo); if (!a || !t) return null;
+  const q = encodeURIComponent(`${artista} ${titulo}`), out = [];
+  const pareja = (x, y) => { const X = sinTilde(x), Y = sinTilde(y); return X && Y && (X === Y || X.startsWith(Y + ' ') || Y.startsWith(X + ' ')) };
+  const it = await jsonWeb(`${ITUNES}/search?country=us&limit=10&entity=song&term=${q}`).catch(() => null);
+  for (const x of (it && it.results) || []) if (x.trackTimeMillis && pareja(x.trackName, titulo) && pareja(x.artistName, artista)) out.push({ dur: Math.round(x.trackTimeMillis / 1000), de: 'iTunes' });
+  const dz = await jsonWeb(`${DEEZER}/search?limit=10&q=${q}`).catch(() => null);
+  for (const x of (dz && dz.data) || []) if (x.duration && pareja(x.title, titulo) && x.artist && pareja(x.artist.name, artista)) out.push({ dur: x.duration, de: 'Deezer' });
+  return out.length ? out : null; }
+function nombreATags(nombre) {
+  const t = nombre.replace(/\.[^.]+$/, '').replace(/_/g, ' ').replace(/^\s*\d{1,3}\s*[-.)]\s*/, '');
+  const m = t.split(/\s+-\s+/); return m.length >= 2 ? { artist: m[0].trim(), title: m.slice(1).join(' - ').trim() } : {}; }
+async function revisarDuracion(p, r) {
+  if (!r.dur) return;
+  let t = await etiquetas(p).catch(() => ({})); if (!t.artist || !t.title) t = Object.assign({}, nombreATags(path.basename(p)), t.artist && t.title ? t : {});
+  if (!t.artist || !t.title) return;
+  const ws = await durWeb(t.artist, t.title); if (!ws) { r.web = 'sinDatos'; return }
+  // si alguna version (album, sencillo, remaster) dura lo mismo (±6 s), esta bien
+  const cerca = ws.reduce((m, w) => Math.abs(w.dur - r.dur) < Math.abs(m.dur - r.dur) ? w : m, ws[0]);
+  r.web = { dur: cerca.dur, de: cerca.de, artista: t.artist, titulo: t.title };
+  const dif = Math.abs(cerca.dur - r.dur);
+  if (dif > Math.max(10, cerca.dur * 0.06)) { r.durMal = true; r.motivoDur = `No parece la canción: dura ${mm(r.dur)} y «${t.title}» de ${t.artist} dura ${mm(cerca.dur)} en ${cerca.de}` } }
+const mm = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+
+/* Cola de trabajo: una cosa a la vez, sin apurar la compu */
+const estado = { trabajando: false, donde: '', hechos: 0, total: 0, ultima: null, actual: '' };
+let pedido = null;
+async function listar(dirs, max = 60000) {
+  const out = [];
+  async function ir(d, prof) { if (prof > 9 || out.length >= max) return; let es; try { es = await fsp.readdir(d, { withFileTypes: true }) } catch { return }
+    for (const e of es) { const p = path.join(d, e.name); if (e.isDirectory()) { if (!/^(incompleto|incomplete|_No era esta|Movies|Series)$/i.test(e.name)) await ir(p, prof + 1) }
+      else if (e.isFile() && AUD.has(lc(path.extname(e.name)))) out.push(p) } }
+  for (const d of dirs) await ir(d, 0); return out; }
+async function revisar(donde) {
+  if (estado.trabajando) { pedido = donde === 'biblioteca' ? 'biblioteca' : pedido || donde; return }
+  estado.trabajando = true; estado.donde = donde; estado.hechos = 0; estado.total = 0;
+  try {
+    const db = cargar(), dirs = donde === 'biblioteca' ? [MUSIC] : await raices();
+    const ps = await listar(dirs); estado.total = ps.length; const vivos = new Set();
+    for (const p of ps) {
+      let st; try { st = await fsp.stat(p) } catch { estado.hechos++; continue }
+      // un archivo que todavia se esta bajando cambia de tamano: se deja para la proxima vuelta
+      if (Date.now() - st.mtimeMs < 90e3) { estado.hechos++; continue }
+      const k = claveDe(p, st); vivos.add(k);
+      if (!db.arch[k]) { estado.actual = path.basename(p);
+        const r = await analizarEnHilo(p); r.p = p; r.size = st.size; r.t = Date.now(); r.zona = donde;
+        try { await revisarDuracion(p, r) } catch {}
+        db.arch[k] = r; guardar();
+        if (r.veredicto !== 'ok' && r.veredicto !== 'nose' || r.durMal) log(`Revisar: ${p}: ${r.motivo || ''} ${r.motivoDur || ''}`.trim());
+        if (claro(r) && !db.bien[k] && enDescargas(p)) await apartarSolo(p, k, r);
+        await new Promise(z => setTimeout(z, 150)); }
+      else db.arch[k].p = p;
+      estado.hechos++; }
+    // se olvida lo que ya no esta (movido o apartado) en la zona revisada
+    for (const k of Object.keys(db.arch)) if (db.arch[k].zona === donde && !vivos.has(k)) { try { await fsp.access(db.arch[k].p) } catch { delete db.arch[k] } }
+    guardar(); estado.ultima = { donde, fecha: new Date().toISOString(), archivos: ps.length };
+  } catch (e) { log('Revisar, error: ' + (e && e.stack || e)) }
+  finally { estado.trabajando = false; estado.actual = ''; if (pedido) { const d = pedido; pedido = null; setImmediate(() => revisar(d)) } } }
+
+const claro = r => r.veredicto === 'falso' || r.veredicto === 'hires' || !!r.durMal;
+async function apartarSolo(p, k, r) {
+  if (!apartarRutas) return;
+  const falso = r.veredicto === 'falso' || r.veredicto === 'hires', detalle = falso ? r.motivo : r.motivoDur;
+  try {
+    const x = await apartarRutas([p], { motivo: falso ? 'falso' : 'cancion', auto: true, detalle, n: path.basename(p), size: r.size,
+      cancion: r.web ? `${r.web.artista} – ${r.web.titulo}` : '' });
+    const m = x.rutas && x.rutas[0]; if (!m) { log(`Revisar: no se pudo apartar ${p}: ${(x.errores[0] || {}).error || '?'}`); return }
+    r.apartado = m.a; cargar().apartados.unshift({ de: m.de, a: m.a, clave: k, nombre: path.basename(p), size: r.size, motivo: detalle, fecha: new Date().toISOString() });
+    DB.apartados = DB.apartados.slice(0, 500); guardar(); log(`Revisar: apartado solo ${p} -> ${m.a} (${detalle})`);
+  } catch (e) { log(`Revisar: error al apartar ${p}: ${e.message}`) } }
+async function devolver(i) {
+  const db = cargar(), x = db.apartados[i]; if (!x) return { code: 404, obj: { error: 'ya no está en la lista' } };
+  try { await fsp.access(x.a) } catch { db.apartados.splice(i, 1); guardar(); return { code: 404, obj: { error: 'ese archivo ya no está en _No era esta' } } }
+  let dest = x.de; try { await fsp.access(dest); const e = path.extname(dest); dest = dest.slice(0, -e.length) + ' (devuelto)' + e } catch {}
+  await fsp.mkdir(path.dirname(dest), { recursive: true });
+  try { await fsp.rename(x.a, dest) } catch (e) { if (e.code !== 'EXDEV') throw e; await fsp.copyFile(x.a, dest, fs.constants.COPYFILE_EXCL); await fsp.unlink(x.a) }
+  db.bien[x.clave] = Date.now();
+  try { const st = await fsp.stat(dest); db.bien[claveDe(dest, st)] = Date.now() } catch {}
+  await quitarRech(x.nombre, x.size).catch(() => {});
+  db.apartados.splice(i, 1); guardar(); log(`Revisar: devuelto ${x.a} -> ${dest}`);
+  return { code: 200, obj: { ok: true, a: dest } }; }
+function sospechosos() {
+  const db = cargar(), out = [];
+  for (const [k, r] of Object.entries(db.arch)) {
+    const malo = ['falso', 'probable', 'hires'].includes(r.veredicto) || r.durMal; if (!malo || r.apartado || db.bien[k] || !permitido(r.p)) continue;
+    out.push({ id: idDe(r.p), clave: k, nombre: path.basename(r.p), size: r.size, zona: r.zona, veredicto: r.veredicto, falso: ['falso', 'probable', 'hires'].includes(r.veredicto),
+      fuerte: r.veredicto === 'falso' || r.veredicto === 'hires' || !!r.durMal, motivo: [r.motivo, r.motivoDur].filter(Boolean).join(' · '), corte: r.corte || 0, khz: r.khz, dur: r.dur, web: r.web || null, t: r.t }) }
+  return out.sort((a, b) => b.t - a.t); }
+// Para el aviso en Buscar: nombre y tamano de lo sospechoso
+function paraBuscar() { return sospechosos().map(s => ({ n: s.nombre, size: s.size, motivo: s.falso ? 'falso' : 'cancion', auto: true, suave: !s.fuerte, motivoTx: 'Revisión automática: ' + s.motivo.replace(/^Falso FLAC: /, 'falso FLAC, ').replace(/^No parece la canción: /, 'no parece la canción, '), fecha: new Date(s.t).toISOString() })) }
+
+function enviarJson(res, code, obj) { if (res.headersSent || res.destroyed) return; const b = Buffer.from(JSON.stringify(obj));
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': b.length }); res.end(b) }
+function cuerpo(req) { return new Promise(ok => { const ch = []; let n = 0; req.on('data', c => { n += c.length; if (n > 16 * 1024) req.destroy(); else ch.push(c) });
+  req.on('end', () => { try { ok(JSON.parse(Buffer.concat(ch).toString('utf8'))) } catch { ok(null) } }); req.on('error', () => ok(null)) }) }
+async function atender(req, res, u) {
+  const p = u.pathname, m = req.method;
+  try {
+    if (p === '/api/verificar/estado' && m === 'GET') { const db = cargar();
+      return enviarJson(res, 200, Object.assign({}, estado, { sospechosos: sospechosos(), revisados: Object.keys(db.arch).length,
+        apartados: db.apartados.slice(0, 100).map((x, i) => ({ i, nombre: x.nombre, motivo: x.motivo, fecha: x.fecha, size: x.size })) })) }
+    if (p === '/api/verificar/revisar' && m === 'POST') { const b = await cuerpo(req) || {}; revisar(b.donde === 'biblioteca' ? 'biblioteca' : 'descargas'); return enviarJson(res, 200, { ok: true }) }
+    if (p === '/api/verificar/devolver' && m === 'POST') { if (req.headers['x-ticovibes'] !== '1') return enviarJson(res, 403, { error: 'falta confirmar' });
+      const b = await cuerpo(req) || {}; const r = await devolver(+b.i); return enviarJson(res, r.code, r.obj) }
+    if (p === '/api/verificar/descartar' && m === 'POST') { const b = await cuerpo(req) || {}; const db = cargar();
+      if (!b.clave || !db.arch[b.clave]) return enviarJson(res, 404, { error: 'ya no está en la lista' });
+      db.bien[String(b.clave)] = Date.now(); guardar(); log(`Revisar: marcado como bueno ${db.arch[b.clave].p}`); return enviarJson(res, 200, { ok: true }) }
+    return enviarJson(res, 404, { error: 'no existe' });
+  } catch (e) { log('Revisar, error: ' + (e && e.stack || e)); return enviarJson(res, 500, { error: 'error interno: ' + (e && e.message) }) } }
+
+module.exports = function (o) {
+  if (o && o.log) log = o.log; if (o && o.etiquetas) etiquetas = o.etiquetas; if (o && o.jsonWeb) jsonWeb = o.jsonWeb;
+  if (o && o.raices) raices = o.raices; if (o && o.idDe) idDe = o.idDe; if (o && o.permitido) permitido = o.permitido;
+  if (o && o.enDescargas) enDescargas = o.enDescargas; if (o && o.apartarRutas) apartarRutas = o.apartarRutas; if (o && o.quitarRech) quitarRech = o.quitarRech;
+  // las descargas nuevas se revisan solas: al minuto de arrancar y despues cada 10 minutos
+  if (!E.TV_SIN_REVISAR) { setTimeout(() => revisar('descargas'), 60e3).unref(); setInterval(() => revisar('descargas'), 10 * 60e3).unref() }
+  return { atender, sospechosos, paraBuscar, revisar, analizar }; };
+module.exports.analizar = analizar;
+}

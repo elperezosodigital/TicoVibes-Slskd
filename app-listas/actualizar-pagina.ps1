@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $rama  = if ($env:TV_RAMA) { $env:TV_RAMA } else { 'main' }
 $raw   = "https://raw.githubusercontent.com/elperezosodigital/TicoVibes-Slskd/$rama/app-listas"
 $movil = 'C:\TicoVibes\recursos\soulseek-movil'
-$pagina = 'servidor.js', 'p2p.js', 'ordenar.js', 'escuchar.js', 'portadas.js', 'actualizar.js', 'servidor.ps1', 'movil-reiniciar.ps1', 'vigilante.ps1', 'www/index.html'
+$pagina = 'servidor.js', 'p2p.js', 'ordenar.js', 'escuchar.js', 'verificar.js', 'portadas.js', 'actualizar.js', 'servidor.ps1', 'movil-reiniciar.ps1', 'vigilante.ps1', 'www/index.html'
 if (-not (Test-Path -LiteralPath $movil)) { Write-Host "No encontre $movil. No se hizo nada." -ForegroundColor Red; return }
 Write-Host "Se va a actualizar en ${movil}: $($pagina -join ', ')" -ForegroundColor Yellow
 Write-Host "Version: $rama. Antes se guarda copia de lo actual en respaldo-<fecha>. Despues se reinicia la pagina." -ForegroundColor Yellow

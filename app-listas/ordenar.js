@@ -323,6 +323,21 @@ async function datosSencillo(artista, titulo) {
   if (d) return { fuente: 'Deezer', titulo: d.x.title, artista: d.x.artist && d.x.artist.name, anio: '' };
   return null; }
 
+/* Album al que pertenece una cancion (para buscarlo completo desde Listas). Solo consulta iTunes/Deezer. */
+const ES_SENCILLO = /\s+-\s+(single|ep)$/i;
+async function albumDeCancion(artista, titulo) {
+  const nA = norm(artista), nB = norm(sinFeat(titulo)), q = encodeURIComponent(`${artista} ${sinFeat(titulo)}`);
+  const it = await jsonWeb(`${ITUNES}/search?country=us&limit=25&entity=song&term=${q}`);
+  const cand = ((it && it.results) || []).map(x => ({ x, p: puntaje(nA, nB, x.artistName, x.trackName) })).filter(o => o.p >= 4 && o.x.collectionName);
+  // primero un album de verdad (no "- Single"), el de mas canciones
+  const alb = cand.filter(o => !ES_SENCILLO.test(o.x.collectionName) && (o.x.trackCount || 0) > 3).sort((a, b) => b.p - a.p || (b.x.trackCount || 0) - (a.x.trackCount || 0))[0];
+  if (alb) return { fuente: 'iTunes', album: alb.x.collectionName, artista: alb.x.collectionArtistName || alb.x.artistName, anio: String(alb.x.releaseDate || '').slice(0, 4), pistas: alb.x.trackCount || 0 };
+  const dz = await jsonWeb(`${DEEZER}/search?limit=25&q=${q}`);
+  const d = ((dz && dz.data) || []).map(x => ({ x, p: puntaje(nA, nB, x.artist && x.artist.name, x.title) })).filter(o => o.p >= 4 && o.x.album && o.x.album.title && norm(o.x.album.title) !== nB).sort((a, b) => b.p - a.p)[0];
+  if (d) return { fuente: 'Deezer', album: d.x.album.title, artista: d.x.artist.name, anio: '', pistas: 0 };
+  if (cand.length) return { sencillo: true, album: cand[0].x.collectionName.replace(ES_SENCILLO, ''), artista: cand[0].x.artistName };
+  return null; }
+
 /* ---------- cambiar algo ADENTRO de un FLAC sin tocar el audio (como corregir-etiquetas.ps1) ---------- */
 async function bloquesFlac(ruta) {
   const fd = await fsp.open(ruta, 'r');
@@ -829,6 +844,11 @@ async function atender(req, res, u) {
       if (trabajando || armando) return enviarJson(res, 409, { error: 'Ya hay algo en curso; espere un momento.' });
       trabajando = true; try {
       const r = await aplicar(String(b.id || ''), b.items, b.portadas); return enviarJson(res, r.code, r.obj) } finally { trabajando = false } }
+    if (p === '/api/ordenar/album' && m === 'GET') {
+      const a = String(u.searchParams.get('a') || '').slice(0, 200).trim(), t = String(u.searchParams.get('t') || '').slice(0, 200).trim();
+      if (!a || !t) return enviarJson(res, 400, { error: 'falta artista o canción' });
+      const r = await albumDeCancion(principal(a.split(/\s*(?:,|&|\sx\s|\sy\s)\s*/i)[0]), t).catch(() => null);
+      return r ? enviarJson(res, 200, r) : enviarJson(res, 404, { error: 'No encontré de qué álbum es esa canción' }) }
     if (p === '/api/ordenar/ultimo' && m === 'GET') { const r = await ultimo(); return enviarJson(res, 200, r ? resumen(r) : null) }
     if (p === '/api/ordenar/deshacer' && m === 'POST') {
       const b = await cuerpo(req) || {};

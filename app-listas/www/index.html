@@ -151,6 +151,7 @@ nav svg{width:28px;height:28px}
   <section id="s-listas" class="sec on">
     <div class="row"><select id="selLista"></select><button id="btnNueva">+ Nueva</button></div>
     <div class="stats" id="stats" style="margin-top:14px"></div>
+    <button id="btnComparar" style="width:100%;margin-bottom:12px">↻ Comparar con la biblioteca</button>
     <div class="chips" id="chips">
       <span class="chip on" data-f="faltan">Faltan</span><span class="chip" data-f="todas">Todas</span>
       <span class="chip" data-f="ok">Ya están</span><span class="chip" data-f="dl">Descargando</span>
@@ -163,6 +164,7 @@ nav svg{width:28px;height:28px}
     <div class="row"><input id="q" placeholder="Artista y canción" type="search" enterkeyhint="search"><button class="pri" id="btnBuscar">Buscar</button></div>
     <div class="chips" id="redes" style="display:none"></div>
     <div class="chips"><span class="chip on" id="soloLL">Solo FLAC y WAV</span></div>
+    <div id="albumBox"></div>
     <div class="hint" id="estadoBusq"></div>
     <div id="resultados"></div>
   </section>
@@ -290,7 +292,7 @@ function go(s,push=true){if(s==CUR)return;
 try{history.replaceState({s:'listas'},'')}catch(e){}
 
 /* ---------- biblioteca y listas ---------- */
-async function cargarLib(){const l=arr(await api('/lib'));LIB=new Map();for(const x of l){const k=baseT(x.t);if(!LIB.has(k))LIB.set(k,[]);LIB.get(k).push(norm(x.a))}}
+async function cargarLib(nuevo){const l=arr(await api('/lib'+(nuevo?'?nuevo=1':'')));LIB=new Map();for(const x of l){const k=baseT(x.t);if(!LIB.has(k))LIB.set(k,[]);LIB.get(k).push(norm(x.a))}}
 function estado(s){
   const fs=LIB.get(baseT(s.t)); const as=arts(s.a);
   if(fs&&fs.some(f=>as.some(a=>f.includes(a)||a.includes(f))))return['ok','Ya está'];
@@ -340,7 +342,7 @@ $('#lista').onclick=async e=>{
     try{await pedirDescarga(r,LIST[i]);o.ok[j]=1;o.open=false;delete ACK[keyOf(LIST[i])];store('tv-ack',ACK);toast('Agregada a descargas')}catch(err){toast('No se pudo pedir la descarga')} pintarLista();return}
   const ba=e.target.closest('button[data-all]'); if(ba){const i=+ba.dataset.all;fromSong=LIST[i];$('#q').value=qDe(LIST[i]);go('buscar');buscarTodas();return}
   if(e.target.closest('.inl'))return;
-  const it=e.target.closest('.item');if(!it)return;const s=LIST[+it.dataset.i];if(estado(s)[0]=='ok'){toast('Esa ya está en la biblioteca');return}
+  const it=e.target.closest('.item');if(!it)return;const s=LIST[+it.dataset.i];if(estado(s)[0]=='ok'){fromSong=s;ALBUM=null;TODAS=null;$('#q').value='';$('#resultados').innerHTML='';$('#estadoBusq').textContent='';go('buscar');pintarAlbumBox();toast('Esa ya está en la biblioteca; aquí puede buscar su álbum completo');return}
   fromSong=s; const a=s.a.split(/,|&/)[0].trim(); $('#q').value=`${a} ${s.t.replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]/ig,'')}`; go('buscar'); buscar()};
 $('#selLista').onchange=abrirLista; $('#filtro').oninput=pintarLista;
 $('#chips').onclick=e=>{const c=e.target.closest('.chip');if(!c)return;FILT=c.dataset.f;document.querySelectorAll('#chips .chip').forEach(x=>x.classList.toggle('on',x==c));pintarLista()};
@@ -509,6 +511,14 @@ setInterval(async()=>{if(REFRESCANDO)return;REFRESCANDO=true;
   try{if($('#s-desc').classList.contains('on'))await cargarDescargas();else if($('#s-listas').classList.contains('on')&&Object.keys(MINE).length){await traerXfers();pintarLista()}}
   finally{REFRESCANDO=false}},4000);
 setInterval(async()=>{try{await cargarLib();if($('#s-listas').classList.contains('on'))pintarLista()}catch(e){}},120000);
+/* Comparar la lista con la biblioteca ahora mismo (vuelve a leer la carpeta Music): marca las que ya están y deja en Faltan las que no */
+$('#btnComparar').onclick=async e=>{const b=e.currentTarget;if(b.disabled)return;b.disabled=true;b.textContent='Comparando…';
+  try{await cargarLib(true);let ya=0,faltan=0,limpias=0;
+    for(const s of LIST){const k=keyOf(s);if(estado(s)[0]=='ok'){ya++;if(MINE[k]||ACK[k]){delete MINE[k];delete ACK[k];limpias++}}else faltan++}
+    if(limpias){store('tv-mine',MINE);store('tv-ack',ACK)}
+    pintarLista();toast(`Ya están ${ya} · Faltan ${faltan}`)}
+  catch(err){toast('No pude leer la biblioteca')}
+  finally{b.disabled=false;b.textContent='↻ Comparar con la biblioteca'}};
 
 /* ---------- otras redes: AirDC++ (Direct Connect), qBittorrent (Torrents) y aMule (eMule) ----------
    El servidor las pone en fila igual que Soulseek. Nada se descarga solo: hay que tocar Descargar dos veces. */
@@ -554,7 +564,20 @@ async function clicP2P(e){const b=e.target.closest('button[data-p]');if(!b)retur
    Cada red busca por su lado y su resultado se suma apenas llega (no se espera a la más lenta).
    Soulseek sigue pasando por su fila del servidor. Descargar sigue siendo tocar dos veces. */
 let TODAS=null;
-async function buscarTodas(){const q=$('#q').value.trim();if(!q)return;const tok={};
+/* Album completo: desde una cancion de la lista se averigua su album (iTunes/Deezer) y se busca "Artista Album".
+   En Soulseek se juntan los archivos por carpeta para bajar la carpeta entera de una vez. */
+let ALBUM=null,ALBUM_PEND=false;const AUDIO=/\.(flac|wav|mp3|m4a|aiff?|alac|ogg|opus|aac)$/i;
+function pintarAlbumBox(){const b=$('#albumBox');if(!b)return;
+  if(ALBUM)b.innerHTML=`<div class="hint" style="white-space:normal">💿 Álbum <b>${esc(ALBUM.album)}</b> · ${esc(ALBUM.artista)}${ALBUM.anio?' · '+esc(ALBUM.anio):''}${ALBUM.pistas?' · '+ALBUM.pistas+' canciones':''}. En Soulseek se muestran carpetas completas.</div>`;
+  else if(fromSong)b.innerHTML=`<button id="btnAlbum" style="width:100%;margin-bottom:10px">💿 Buscar el álbum completo de «${esc(fromSong.t)}»</button>`;
+  else b.innerHTML=''}
+async function buscarAlbum(){const s=fromSong;if(!s)return;const b=$('#btnAlbum');if(b){b.disabled=true;b.textContent='Buscando de qué álbum es…'}
+  try{const r=await api(`/api/ordenar/album?a=${encodeURIComponent(s.a)}&t=${encodeURIComponent(s.t)}`);
+    if(r.sencillo){toast(`«${s.t}» salió como sencillo, no en un álbum`);pintarAlbumBox();return}
+    ALBUM=r;ALBUM_PEND=true;$('#q').value=`${r.artista} ${r.album.replace(/\s*[\(\[][^\)\]]*(deluxe|edition|edición|remaster|expanded|version)[^\)\]]*[\)\]]/ig,'')}`;buscarTodas()}
+  catch(err){toast(msgErr(err)||'No encontré de qué álbum es esa canción');pintarAlbumBox()}}
+document.addEventListener('click',e=>{if(e.target.closest('#btnAlbum'))buscarAlbum()});
+async function buscarTodas(){const q=$('#q').value.trim();if(!q)return;const tok={};if(!ALBUM_PEND)ALBUM=null;ALBUM_PEND=false;pintarAlbumBox();
   P2P=null;RES=[];const id=uuid();busq=id;store('tv-busq',{id,q,song:fromSong});
   const redes=REDES.filter(r=>r.instalado&&r.ok);
   TODAS={tok,q,ok:{},conf:null,est:{slsk:{n:0,txt:'buscando…'}},slsk:[],p2p:{}};for(const r of redes)TODAS.est[r.id]={n:0,txt:'en espera…'};
@@ -572,7 +595,13 @@ async function buscarUnaRed(red,q,vivo){const E=TODAS.est;let id;
     E[red]={n:arr(v.res).length,txt:v.estado=='cola'?'en fila…':v.estado=='error'?'no responde':v.estado=='lista'?'listo':'buscando…'};pintarRes();estadoTodas();
     if(v.estado=='lista'||v.estado=='error')return;await dormir(2500)}}
 function listaTodas(){const o=TODAS,out=[];
-  for(const r of o.slsk)out.push(Object.assign({},r,{red:'slsk',key:'slsk|'+r.u+'|'+r.fn,n:r.fn.split(/[\\/]/).pop(),dir:r.fn.split(/[\\/]/).slice(-2,-1)[0]||'',fuentes:1,libre:r.free}));
+  if(ALBUM){const g=new Map();for(const r of o.slsk){const ps=r.fn.split(/[\\/]/),dir=ps.slice(0,-1).join('\\'),k=r.u+'|'+dir;
+      if(!AUDIO.test(r.fn))continue;if(!g.has(k))g.set(k,{u:r.u,dir,fs:[]});g.get(k).fs.push(r)}
+    for(const [k,c] of g){if(c.fs.length<2)continue;const f0=c.fs[0];
+      out.push({red:'slsk',key:'slskdir|'+k,carpeta:true,n:c.dir.split('\\').pop()+' · '+c.fs.length+' canciones',dir:c.dir.split('\\').slice(-2,-1)[0]||'',u:c.u,archivos:c.fs.length,
+        lista:c.fs.map(x=>({filename:x.fn,size:x.size})),size:c.fs.reduce((t,x)=>t+(x.size||0),0),len:c.fs.every(x=>x.len>0)?c.fs.reduce((t,x)=>t+x.len,0):0,ext:c.fs.every(x=>x.ext==f0.ext)?f0.ext:'',
+        ll:c.fs.every(x=>x.ll),bd:Math.min(...c.fs.map(x=>x.bd||0)),sr:Math.min(...c.fs.map(x=>x.sr||0)),free:f0.free,ql:f0.ql,spd:f0.spd,fuentes:1})}}
+  else for(const r of o.slsk)out.push(Object.assign({},r,{red:'slsk',key:'slsk|'+r.u+'|'+r.fn,n:r.fn.split(/[\\/]/).pop(),dir:r.fn.split(/[\\/]/).slice(-2,-1)[0]||'',fuentes:1,libre:r.free}));
   for(const red in o.p2p){const b=o.p2p[red];for(const r of b.res)out.push(Object.assign({},r,{red,sid:b.id,key:red+'|'+r.k}))}
   return out.filter(r=>!soloLL||esFlac(r)).sort(porCalidad)}
 function estadoTodas(){if(!TODAS)return;const L=listaTodas().length;
@@ -609,7 +638,9 @@ async function clicTodas(e){const b=e.target.closest('button[data-t]');
   if(o.conf!==k){o.conf=k;pintarRes();setTimeout(()=>{if(TODAS===o&&o.conf===k){o.conf=null;pintarRes()}},4000);return true}
   const r=listaTodas().find(x=>x.key===k);if(!r)return true;
   o.conf=null;b.disabled=true;b.textContent='Pidiendo…';
-  try{if(r.red=='slsk')await pedirDescarga({u:r.u,fn:r.fn,size:r.size},fromSong);
+  try{if(r.red=='slsk'&&r.lista){await api('/api/v0/transfers/downloads/'+encodeURIComponent(r.u),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(r.lista)});
+      if(fromSong){MINE[keyOf(fromSong)]={username:r.u,filename:r.lista[0].filename};store('tv-mine',MINE)}}
+    else if(r.red=='slsk')await pedirDescarga({u:r.u,fn:r.fn,size:r.size},fromSong);
     else{await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});
       if(fromSong){MINE[keyOf(fromSong)]={red:r.red,n:r.n};store('tv-mine',MINE)}}
     o.ok[k]=1;toast('Agregada a descargas')}

@@ -30,6 +30,8 @@ function log(m) { const d = new Date(), p = n => String(n).padStart(2, '0');
   fs.appendFile(LOG, s, () => {}); }
 // Otras redes (AirDC++, qBittorrent, aMule): todo vive en p2p.js, bajo /api/p2p/
 const p2p = require('./p2p')({ log });
+// Ordenar descargas (como la skill ordenar-descargas-ticovibes): todo vive en ordenar.js, bajo /api/ordenar/
+const ordenar = require('./ordenar')({ log });
 
 /* ---------- hablar con slskd ---------- */
 let token = null, loginEnCurso = null;
@@ -168,6 +170,7 @@ async function atender(req, res) {
   const u = new URL(req.url, 'http://x'), p = u.pathname, m = req.method;
   let mm;
   if (p.startsWith('/api/p2p/')) return p2p.atender(req, res, u);
+  if (p.startsWith('/api/ordenar/')) return ordenar.atender(req, res, u);
   if (p === '/api/v0/searches') {
     if (m !== 'POST') return enviarJson(res, 405, { error: 'no permitido' });
     const o = json(await leerCuerpo(req, 64 * 1024)) || {};

@@ -73,7 +73,7 @@ button:disabled{opacity:.5}
 .empty{color:var(--mut);text-align:center;padding:50px 10px}
 nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 10px);display:flex;gap:0;padding:6px;border-radius:999px;z-index:10;
   background:color-mix(in srgb,var(--campo) 72%,transparent);border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);box-shadow:0 10px 30px rgba(0,0,0,.35)}
-nav button{display:flex;flex-direction:column;align-items:center;gap:3px;background:transparent;color:#fff;padding:8px 0;width:92px;border-radius:999px;font-size:13px;font-weight:500}
+nav button{display:flex;flex-direction:column;align-items:center;gap:3px;background:transparent;color:#fff;padding:8px 0;width:80px;border-radius:999px;font-size:13px;font-weight:500}
 nav button.on{background:color-mix(in srgb,var(--bg) 65%,transparent);color:var(--acc)}
 nav svg{width:28px;height:28px}
 .sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-end;z-index:20}
@@ -106,6 +106,19 @@ nav svg{width:28px;height:28px}
 .franjas{flex:none;display:flex;width:62px;height:58px;border-radius:9px;overflow:hidden}.franjas i{flex:1}
 .check{flex:none;width:26px;color:var(--acc);font-size:26px;text-align:center}
 .fila.tema{cursor:pointer}
+/* Ordenar descargas */
+.lote{background:var(--card);border-radius:var(--r);padding:14px 16px;margin:10px 0;display:flex;gap:14px;align-items:flex-start}
+.lote .tx{flex:1;min-width:0}.lote .t{white-space:normal;word-break:break-word;font-weight:600}
+.lote .a{white-space:normal}
+.lote.off{opacity:.45}
+.caja{flex:none;width:28px;height:28px;border-radius:50%;border:2px solid var(--mut);display:flex;align-items:center;justify-content:center;margin-top:2px;padding:0;background:transparent}
+.caja.on{background:var(--acc);border-color:var(--acc)}.caja.on:after{content:"";width:12px;height:7px;border:3px solid #fff;border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
+.det{margin-top:8px;font-size:14px;color:var(--mut)}.det div{padding:6px 0;border-top:1px solid var(--line);word-break:break-word}.det b{color:var(--txt);font-weight:500}
+.nota{display:block;font-size:13px;color:var(--warn);margin-top:4px}
+.ver{background:none;padding:6px 0 0;font-size:14px}
+.barraMover{position:sticky;bottom:calc(env(safe-area-inset-bottom) + 96px);margin-top:16px;z-index:4}
+.barraMover button{width:100%;padding:16px;border-radius:999px;font-size:17px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.revisar div{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px;color:var(--mut);word-break:break-word}
 </style>
 </head>
 <body>
@@ -130,6 +143,15 @@ nav svg{width:28px;height:28px}
     <div class="hint" id="estadoBusq"></div>
     <div id="resultados"></div>
   </section>
+  <!-- ORDENAR -->
+  <section id="s-ordenar" class="sec">
+    <div class="hero"><div class="lbl">Ordenar descargas</div><div class="big">Pasa lo que ya bajó a Películas, Series y Música</div>
+      <div class="hint" style="margin:6px 0 12px">Primero le muestro qué va a dónde. Nada se mueve hasta que usted lo apruebe. Nada se borra.</div>
+      <button class="pri" id="btnRevisarOrd" style="width:100%;border-radius:999px">Revisar descargas</button></div>
+    <div id="ordEstado" class="hint"></div>
+    <div id="ordPlan"></div>
+    <div id="ordUltimo"></div>
+  </section>
   <!-- DESCARGAS -->
   <section id="s-desc" class="sec">
     <div id="descargas"></div>
@@ -139,6 +161,7 @@ nav svg{width:28px;height:28px}
 <nav>
   <button data-s="listas" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Listas</button>
   <button data-s="buscar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Buscar</button>
+  <button data-s="ordenar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 13h6M13 10.5l2.5 2.5-2.5 2.5"/></svg>Ordenar</button>
   <button data-s="desc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Descargas</button>
 </nav>
 
@@ -207,7 +230,7 @@ ponerTema(store('tv-tema')||'ola');
 let LIB=new Map(), LIST=[], FILT='faltan', MINE=store('tv-mine')||{}, ACK=store('tv-ack')||{}, XFERS=[], fromSong=null;
 
 /* ---------- navegación ---------- */
-const TIT={listas:'Listas',buscar:'Buscar',desc:'Descargas'};
+const TIT={listas:'Listas',buscar:'Buscar',ordenar:'Ordenar',desc:'Descargas'};
 let CUR='listas', PREV=null, LSCROLL=0;
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>go(b.dataset.s));
 $('#atras').onclick=()=>{if(history.state&&history.state.s)history.back();else go(PREV||'listas')};
@@ -219,6 +242,7 @@ function go(s,push=true){if(s==CUR)return;
   const back=s!='listas'; $('#atras').classList.toggle('on',back); $('#atras').textContent='‹ '+TIT[PREV&&PREV!=s?PREV:'listas'];
   if(push)try{history.pushState({s},'')}catch(e){}
   if(s=='desc')cargarDescargas();
+  if(s=='ordenar')ordUltimo();
   if(s=='listas'){pintarLista();window.scrollTo(0,LSCROLL)}else window.scrollTo(0,0)}
 try{history.replaceState({s:'listas'},'')}catch(e){}
 
@@ -439,6 +463,67 @@ async function traerP2PDL(){if(!REDES.some(r=>r.instalado))return[];try{return a
 function htmlP2PDL(pd){if(!pd.length)return'';const TX={listo:'Listo',fallo:'Falló',bajando:'Bajando',cola:'En cola'};
   return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}</div>`).join('')}
 setInterval(()=>{if($('#s-buscar').classList.contains('on')||$('#s-desc').classList.contains('on'))cargarRedes()},60000);
+
+/* ---------- ordenar descargas (como la skill ordenar-descargas-ticovibes) ----------
+   1) "Revisar descargas" solo mira y arma el plan. 2) Usted quita lo que no quiera. 3) "Mover" dos veces.
+   El servidor vuelve a revisar cada archivo antes de moverlo, nunca sobrescribe y nada se borra. "Deshacer" lo devuelve. */
+let ORD=null, ORDSEL=new Set(), ORDVER=new Set(), ORDCONF=false;
+const ORDGRUPOS=[['pelicula','Películas'],['serie','Series'],['album','Álbumes'],['sencillo','Sencillos'],['nuevo','Música para revisar (va a Music\\_Nuevos)'],['duplicado','Duplicados idénticos (van a _Duplicados, no se borran)']];
+const gb=b=>b>=1073741824?(b/1073741824).toFixed(1)+' GB':mb(b);
+function ordLotes(){const m=new Map();for(const it of ORD.items){if(!m.has(it.lote))m.set(it.lote,{k:it.lote,items:[],tipo:null,tam:0});const l=m.get(it.lote);l.items.push(it);l.tam+=it.tam||0;
+    if(!l.tipo||((l.tipo=='subtitulo'||l.tipo=='portada')&&it.tipo!='subtitulo'&&it.tipo!='portada'))l.tipo=it.tipo}
+  for(const l of m.values())if(l.tipo=='subtitulo')l.tipo='pelicula';else if(l.tipo=='portada')l.tipo='album';
+  return [...m.values()]}
+function ordTitulo(l){return l.k.replace(/^(Music|Series|Películas)\\/,'').replace(/\\/g,' › ')}
+function pintarOrd(){const el=$('#ordPlan');if(!ORD){el.innerHTML='';return}
+  const ls=ordLotes(),sel=ls.filter(l=>ORDSEL.has(l.k)),n=sel.reduce((a,l)=>a+l.items.length,0),tam=sel.reduce((a,l)=>a+l.tam,0);
+  let h=`<div class="hero" style="margin-top:14px"><div class="lbl">Plan</div><div class="big">${ORD.items.length?`${ORD.items.length} archivo${ORD.items.length==1?'':'s'} para ordenar`:'No hay nada para ordenar'}</div>
+    <div class="tres"><span><b>${ORD.revisados}</b>revisados</span>${ORD.libreC!=null?`<span><b>${ORD.libreC} GB</b>libres en C:</span>`:''}${ORD.libreD!=null?`<span><b>${ORD.libreD} GB</b>en D:</span>`:''}</div></div>`;
+  for(const [tipo,nom] of ORDGRUPOS){const g=ls.filter(l=>l.tipo==tipo);if(!g.length)continue;
+    h+=`<div class="sub">${esc(nom)}</div>`+g.map(l=>{const on=ORDSEL.has(l.k),ver=ORDVER.has(l.k);const notas=[...new Set(l.items.map(x=>x.nota).filter(Boolean))];
+      const cnt=l.items.filter(x=>x.tipo!='portada'&&x.tipo!='subtitulo').length,extra=l.items.length-cnt;
+      return `<div class="lote ${on?'':'off'}"><button class="caja ${on?'on':''}" data-lote="${esc(l.k)}" aria-label="Incluir"></button><div class="tx">
+        <div class="t">${esc(ordTitulo(l))}</div><div class="a">${cnt} archivo${cnt==1?'':'s'}${extra?` + ${extra} ${l.items.some(x=>x.tipo=='portada')?'portada':'subtítulo'}${extra>1?'s':''}`:''} · ${gb(l.tam)}</div>
+        ${notas.map(t=>`<div class="nota">${esc(t)}</div>`).join('')}
+        <button class="ver" data-ver="${esc(l.k)}">${ver?'Ocultar':'Ver qué va a dónde'}</button>
+        ${ver?`<div class="det">${l.items.map(x=>`<div>${esc(x.deC)}<br>→ <b>${esc(x.aC)}</b></div>`).join('')}</div>`:''}</div></div>`}).join('')}
+  if(ORD.revisar.length)h+=`<div class="sub">Para revisar (no se toca)</div><div class="res revisar">${ORD.revisar.map(r=>`<div>${esc(r)}</div>`).join('')}</div>`;
+  if(ORD.items.length)h+=`<div class="barraMover"><button id="btnMoverOrd" class="${ORDCONF?'pri':''}" ${n?'':'disabled'}>${!n?'Escoja algo para mover':ORDCONF?`¿Seguro? Mover ${n} (${gb(tam)})`:`Mover ${n} archivo${n==1?'':'s'}`}</button></div>`;
+  el.innerHTML=h}
+async function revisarOrd(){const b=$('#btnRevisarOrd');b.disabled=true;b.textContent='Revisando…';$('#ordEstado').innerHTML='<span class="spin" style="display:inline-block;vertical-align:middle"></span> Mirando Descargas y Soulseek (no se mueve nada)…';
+  ORD=null;ORDCONF=false;pintarOrd();
+  try{ORD=await api('/api/ordenar/plan',null,300000);ORD.items=arr(ORD.items);ORD.revisar=arr(ORD.revisar);ORDSEL=new Set(ORD.items.map(x=>x.lote));ORDVER=new Set();
+    $('#ordEstado').textContent=ORD.items.length?'Quite la marca de lo que no quiera mover. Toque "Ver qué va a dónde" para ver cada archivo.':''}
+  catch(e){$('#ordEstado').textContent=msgErr(e)||'No se pudo revisar. ¿El servidor está al día?'}
+  b.disabled=false;b.textContent='Revisar de nuevo';pintarOrd()}
+$('#btnRevisarOrd').onclick=revisarOrd;
+$('#ordPlan').onclick=async e=>{
+  const c=e.target.closest('[data-lote]');if(c){const k=c.dataset.lote;ORDSEL.has(k)?ORDSEL.delete(k):ORDSEL.add(k);ORDCONF=false;pintarOrd();return}
+  const v=e.target.closest('[data-ver]');if(v){const k=v.dataset.ver;ORDVER.has(k)?ORDVER.delete(k):ORDVER.add(k);pintarOrd();return}
+  const m=e.target.closest('#btnMoverOrd');if(!m||!ORD)return;
+  if(!ORDCONF){ORDCONF=true;pintarOrd();setTimeout(()=>{if(ORDCONF){ORDCONF=false;pintarOrd()}},5000);return}
+  ORDCONF=false;m.disabled=true;m.textContent='Moviendo…';
+  const items=ORD.items.filter(x=>ORDSEL.has(x.lote)).map(x=>x.i);
+  try{const r=await api('/api/ordenar/aplicar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ORD.id,items})},600000);
+    ORD=null;$('#ordEstado').textContent='';pintarOrd();pintarUltimo(r);toast(`Listo: ${arr(r.movidos).length} movidos`);try{await cargarLib()}catch(x){}}
+  catch(err){toast(msgErr(err)||'No se pudo mover');m.disabled=false;pintarOrd()}};
+let ULT=null, DESCONF=false;
+async function ordUltimo(){try{pintarUltimo(await api('/api/ordenar/ultimo'))}catch(e){}}
+function pintarUltimo(r){ULT=r;const el=$('#ordUltimo');if(!r||!r.archivo){el.innerHTML='';return}
+  const mv=arr(r.movidos),er=arr(r.errores),qd=arr(r.quedan),cr=arr(r.creados);const f=new Date(r.fecha);
+  el.innerHTML=`<div class="sub">Última vez</div><div class="res"><div class="t">${f.toLocaleString('es-CR',{dateStyle:'medium',timeStyle:'short'})}${r.deshecho?' · deshecho':''}</div>
+    <div class="meta"><span class="q ll">${mv.length} movidos</span>${cr.length?`<span class="q">${cr.length} portadas</span>`:''}${er.length?`<span class="q" style="background:#e5484d">${er.length} con problema</span>`:''}</div>
+    ${er.length?`<div class="det">${er.map(x=>`<div>${esc(x.de)}<br><b>${esc(x.error)}</b></div>`).join('')}</div>`:''}
+    ${qd.length&&!r.deshecho?`<div class="hint">Carpetas que no se borraron porque les quedan archivos:</div><div class="det">${qd.map(x=>`<div>${esc(x)}</div>`).join('')}</div>`:''}
+    <details><summary class="hint" style="cursor:pointer">Ver lo que se movió</summary><div class="det">${mv.map(x=>`<div>${esc(x.de)}<br>→ <b>${esc(x.a)}</b></div>`).join('')}</div></details>
+    ${!r.deshecho&&mv.length?`<button id="btnDeshacer" style="width:100%;margin-top:12px" class="${DESCONF?'pri':''}">${DESCONF?'¿Seguro? Devolver todo a donde estaba':'Deshacer (devolver todo)'}</button>`:''}
+    ${mv.length&&!r.deshecho?'<div class="hint">En TicoVibes: Escanear biblioteca para que aparezca lo nuevo.</div>':''}</div>`}
+$('#ordUltimo').onclick=async e=>{const b=e.target.closest('#btnDeshacer');if(!b||!ULT)return;
+  if(!DESCONF){DESCONF=true;pintarUltimo(ULT);setTimeout(()=>{if(DESCONF){DESCONF=false;pintarUltimo(ULT)}},5000);return}
+  DESCONF=false;b.disabled=true;b.textContent='Devolviendo…';
+  try{const r=await api('/api/ordenar/deshacer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({archivo:ULT.archivo})},600000);
+    toast(`Se devolvieron ${r.devueltos}`+(arr(r.errores).length?`; ${arr(r.errores).length} con problema`:''));await ordUltimo();try{await cargarLib()}catch(x){}}
+  catch(err){toast(msgErr(err)||'No se pudo deshacer');pintarUltimo(ULT)}};
 
 async function retomarBusqueda(){const b=store('tv-busq');if(!b||!b.id)return;const id=b.id;
   try{const st=await api(`/api/v0/searches/${id}`);busq=id;$('#q').value=b.q;fromSong=b.song||null;

@@ -70,6 +70,11 @@ const esFija = d => FIJAS.some(f => mismo(f, d));
 /* Carpetas de descarga que cada programa tenga configuradas (AirDC++, qBittorrent, aMule).
    Si alguna esta fuera de Descargas, tambien se revisa; sus carpetas "a medias" nunca se tocan. */
 let carpetasRedes = async () => ({ listas: [], temp: [] });
+/* Hernan (8 dic): en Descargas (con sus carpetas de qBittorrent, aMule y AirDC++) Ordenar mueve y arregla canciones, y sigue
+   ordenando peliculas y series (con sus subtitulos). Ahi no toca ningun otro archivo: ni imagenes ni restos, y no borra carpetas. */
+const SOLO_MUSICA = [DESCARGAS];
+const EN_DESCARGAS = new Set(['album', 'sencillo', 'nuevo', 'duplicado', 'reemplazo', 'etiquetas', 'portada', 'pelicula', 'serie', 'subtitulo']);
+const soloMusica = r => SOLO_MUSICA.some(d => dentro(r, d));
 const ORIGENES_BASE = [...ORIGENES], FUERA_BASE = [...FUERA], FIJAS_BASE = [...FIJAS];
 const PROHIBIDAS = () => [MUSIC, DUPS, PELIS, SERIES, PELIS_D, SERIES_D, RESPALDO, ROOT];
 async function actualizarOrigenes() {
@@ -687,7 +692,7 @@ async function armarPlan() {
     const hay = await enCarpeta(d);
     if (hay.some(n => /^(cover|folder|front)\.(jpe?g|png)$/i.test(n))) continue;
     // Imagen de la misma carpeta del album (nunca de Descargas o Soulseek sueltos, ni la misma imagen para dos albumes)
-    const imgs = esFija(p.origen) ? [] : (porDir.get(p.origen) || []).filter(f => IMG.has(f.ext) && !imgUsadas.has(lc(f.ruta)));
+    const imgs = esFija(p.origen) || soloMusica(p.origen) ? [] : (porDir.get(p.origen) || []).filter(f => IMG.has(f.ext) && !imgUsadas.has(lc(f.ruta)));
     const pref = imgs.find(f => /^(cover|folder|front)\./i.test(f.nombre)) || imgs.sort((a, b) => b.tam - a.tam)[0];
     if (pref && pref.tam > 10 * 1024) { imgUsadas.add(lc(pref.ruta)); await destinoLibre('portada', pref, path.join(d, 'cover' + (pref.ext === '.png' ? '.png' : '.jpg')), pref.nombre === 'cover.jpg' ? '' : `era «${pref.nombre}»`, p.lote); continue }
     if (p.t.foto && p.t.foto.len > 10 * 1024 && p.t.foto.len < 20 * 1048576) {
@@ -736,6 +741,7 @@ async function armarPlan() {
     for (const tipos of [['album', 'sencillo', 'nuevo', 'pelicula', 'serie'], ['duplicado']]) // el grupo del album, si hay; si no, el de duplicados
       for (const x of items) if (x.de && tipos.includes(x.tipo)) { const d = path.dirname(x.de); if (!esFija(d) && !loteDe.has(lc(d))) loteDe.set(lc(d), { d, lote: x.lote }) }
     for (const { d, lote } of loteDe.values()) {
+      if (soloMusica(d)) continue;                                                                // en Descargas solo se mueven canciones
       if (notaQbt(d)) continue;                                                                   // qBittorrent la sigue compartiendo
       if (recientes.some(f => dentro(f.ruta, d))) continue;                                       // todavia baja algo ahi
       const todos = archivos.filter(f => dentro(f.ruta, d));
@@ -752,6 +758,7 @@ async function armarPlan() {
 let plan = null, armando = null, trabajando = false;
 async function quedaMusica(d) { const fs_ = []; await recorrer(d, fs_, []); return fs_.some(f => AUD.has(f.ext) || VID.has(f.ext)) }
 async function moverUno(it) {
+  if (it.de && soloMusica(it.de) && (!EN_DESCARGAS.has(it.tipo) || (it.tipo === 'portada' && !it.extraer))) throw new Error('en Descargas solo se mueven canciones, películas y series');
   if (it.tipo === 'resto' && (!it.carpeta || !dentro(it.de, it.carpeta) || await quedaMusica(it.carpeta))) throw new Error('en esa carpeta todavía quedan canciones o videos: el resto no se movió');
   if (it.tipo === 'reemplazo') { if (!dentro(it.de, MUSIC) || !dentro(it.a, DUPS)) throw new Error('ruta fuera de lugar') }
   else if (mismo(path.dirname(it.de), NUEVOS) && dentro(it.a, MUSIC) && !dentro(it.a, NUEVOS)) { /* de Music\_Nuevos a la carpeta del artista */ }
@@ -817,7 +824,7 @@ async function aplicar(id, elegidos, escogidas) {
       (r === 'creado' ? reg.creados : reg.movidos).push({ tipo: it.tipo, de: it.de, a: it.a }) }
     catch (e) { if (it.de) fallaron.add(lc(it.a)); reg.errores.push({ de: it.de || it.a, a: it.a, error: e.message }) } }
 
-  await borrarVacias([...reg.movidos, ...reg.papelera].map(m => path.dirname(m.de)).filter(d => !dentro(d, MUSIC)), ORIGENES, reg.quedan);
+  await borrarVacias([...reg.movidos, ...reg.papelera].map(m => path.dirname(m.de)).filter(d => !dentro(d, MUSIC) && !soloMusica(d)), ORIGENES, reg.quedan);
   await fsp.mkdir(REGISTROS, { recursive: true });
   reg.archivo = `registro-${fecha()}.json`;
   await fsp.writeFile(path.join(REGISTROS, reg.archivo), JSON.stringify(reg, null, 1), 'utf8');

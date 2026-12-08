@@ -575,7 +575,7 @@ async function clicP2P(e){const b=e.target.closest('button[data-p]');if(!b)retur
   if(o.ok[k])return true;
   if(o.conf!==k){o.conf=k;pintarRes();setTimeout(()=>{if(P2P===o&&o.conf===k){o.conf=null;pintarRes()}},4000);return true}
   o.conf=null;b.disabled=true;b.textContent='Pidiendo…';
-  try{await api(`/api/p2p/busquedas/${o.id}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k})});o.ok[k]=1;toast('Agregada a descargas')}
+  try{const d=await api(`/api/p2p/busquedas/${o.id}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k})});o.ok[k]=1;toast(d&&d.ya?'Ya estaba en descargas':'Agregada a descargas')}
   catch(err){toast(msgErr(err)||'No se pudo pedir la descarga')}
   pintarRes();return true}
 /* ---------- Todas las redes a la vez: una sola lista, ordenada por calidad (la mejor primero) ----------

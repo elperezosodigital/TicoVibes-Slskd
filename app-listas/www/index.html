@@ -15,7 +15,7 @@
 :root{--bg:#0e212b;--card:#17303c;--card2:#1f3a47;--campo:#27414d;--line:rgba(255,255,255,.09);--txt:#ffffff;--mut:#9db0b8;--acc:#f07470;--ok:#5fc4a0;--warn:#e8b45a;--r:20px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--txt);font:17px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(env(safe-area-inset-top) + 28px) 20px 17px}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(env(safe-area-inset-top) + 28px) 20px 21px}
 /* Línea final del encabezado: la bandera de Costa Rica (azul, blanco, rojo doble, blanco, azul), gruesa como la mitad del título y con los bordes difuminados */
 header:after{content:"";position:absolute;left:0;right:0;bottom:0;height:11px;background:linear-gradient(#002b7f 0 16.66%,#fff 16.66% 33.33%,#ce1126 33.33% 66.66%,#fff 66.66% 83.33%,#002b7f 83.33%);-webkit-mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent);mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent)}
 header .top{min-height:36px;justify-content:flex-start;gap:8px}
@@ -29,7 +29,7 @@ header .avatar,header .avatar i{width:34px;height:34px}header .avatar svg{width:
 .avatar svg{width:24px;height:24px}
 .avatar i{width:44px;height:44px;border-radius:50%;background:linear-gradient(160deg,color-mix(in srgb,var(--acc) 80%,#000),var(--acc));display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:700;font-size:20px;color:#fff}
 h1{font:800 40px/1.1 -apple-system,BlinkMacSystemFont,"SF Pro Display",system-ui,sans-serif;margin:14px 2px 4px;letter-spacing:-.6px}
-main{padding:6px 20px calc(env(safe-area-inset-bottom) + 120px)}
+main{padding:11px 20px calc(env(safe-area-inset-bottom) + 120px)}
 .sec{display:none}.sec.on{display:block}
 .row{display:flex;gap:10px;align-items:center}
 select,input,textarea{width:100%;background:var(--campo);border:1px solid rgba(255,255,255,.1);color:var(--txt);border-radius:999px;padding:14px 18px;font:inherit;outline:none}
@@ -50,7 +50,7 @@ button:disabled{opacity:.5}
 #redes{gap:4px;padding:4px;margin:14px 0 4px;background:var(--card);border-radius:999px}
 #redes .chip{background:transparent}#redes .chip.on{background:var(--acc)}
 .stats{margin:14px 0 6px}
-.hero{border-radius:var(--r);padding:16px 18px;background:linear-gradient(100deg,var(--card) 0%,color-mix(in srgb,var(--acc) 24%,var(--card)) 100%)}
+.hero{position:relative;border-radius:var(--r);padding:16px 18px;background:linear-gradient(100deg,var(--card) 0%,color-mix(in srgb,var(--acc) 24%,var(--card)) 100%)}
 .hero .lbl{color:var(--mut);font-size:15px}
 .hero .big{font-size:21px;font-weight:600;margin:4px 0 2px}
 .hero .tres{display:flex;gap:18px;margin-top:12px;font-size:15px;color:var(--mut)}
@@ -155,9 +155,12 @@ select,input:not([type=checkbox]):not([type=radio]):not([type=range]){height:34p
 select{padding-left:14px;padding-right:36px;background-size:15px;background-position:right 12px center}
 input[type=search]{padding-left:38px;background-position:13px center;background-size:15px}
 #btnNueva,#btnBuscar{height:34px;padding:0 14px;font-size:15px;display:flex;align-items:center;justify-content:center}
-nav{height:34px;padding:0 3px;align-items:center}
-nav button{flex-direction:row;gap:5px;height:28px;width:auto;padding:0 10px;font-size:12px}
-nav svg{width:17px;height:17px}
+nav{height:39px;padding:0 3px;align-items:center}  /* 15 % más alta que el buscador (34 px) */
+nav button{flex-direction:row;gap:5px;height:33px;width:auto;padding:0 10px;font-size:12.5px}
+nav svg{width:18px;height:18px}
+.hero .big{padding-right:44px;font-size:19px}
+.comparar{position:absolute;top:12px;right:12px;width:34px;height:34px;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:19px;line-height:1;background:color-mix(in srgb,var(--bg) 55%,transparent);color:var(--acc)}
+.comparar.gira{animation:g .9s linear infinite;pointer-events:none}
 </style>
 </head>
 <body>
@@ -166,8 +169,7 @@ nav svg{width:17px;height:17px}
   <!-- LISTAS -->
   <section id="s-listas" class="sec on">
     <div class="row"><select id="selLista"></select><button id="btnNueva">+ Nueva</button></div>
-    <div class="stats" id="stats" style="margin-top:14px"></div>
-    <button id="btnComparar" style="width:100%;margin-bottom:12px">↻ Comparar con la biblioteca</button>
+    <div class="stats" id="stats" style="margin-top:14px;margin-bottom:12px"></div>
     <div class="chips" id="chips">
       <span class="chip on" data-f="faltan">Faltan</span><span class="chip" data-f="todas">Todas</span>
       <span class="chip" data-f="ok">Ya están</span><span class="chip" data-f="dl">Descargando</span>
@@ -288,6 +290,7 @@ $('#panelListo').onclick=()=>$('#panel').classList.remove('on');
 $('#panel').onclick=e=>{if(e.target.id=='panel')$('#panel').classList.remove('on')};
 ponerTema(store('tv-tema')||'ola');
 
+let COMPARANDO=false;
 let LIB=new Map(), LIST=[], FILT='faltan', MINE=store('tv-mine')||{}, ACK=store('tv-ack')||{}, XFERS=[], fromSong=null;
 
 /* ---------- navegación ---------- */
@@ -349,7 +352,7 @@ function pintarLista(){
       else btn=`<button class="mini vacio" data-b="${i}" aria-label="Sin resultados, buscar de nuevo">${LUPA}</button>`}
     rows.push(`<div class="item" data-i="${i}">${cover(s.a,s.t,cl0=='ok')}<div class="tx"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div></div><span class="badge ${pend?'dl':cl}">${esc(pend?tx:tx)}</span>${btn}</div>${o&&o.open&&!pend?panelHTML(i):''}`)}
   {const T=LIST.length||1,p=x=>(x/T*100).toFixed(1)+'%';
-  $('#stats').innerHTML=LIST.length?`<div class="hero"><div class="lbl">Tu lista</div><div class="big">${c.ok} de ${LIST.length} ya están en TicoVibes</div>
+  $('#stats').innerHTML=LIST.length?`<div class="hero"><button class="comparar${COMPARANDO?' gira':''}" id="btnComparar" aria-label="Comparar con la biblioteca" title="Comparar con la biblioteca">↻</button><div class="big">${c.ok} de ${LIST.length} ya están en TicoVibes</div>
     <div class="prog"><i style="width:${p(c.ok)};background:var(--ok)"></i><i style="width:${p(c.dl)};background:var(--warn)"></i></div>
     <div class="tres"><span><b style="color:var(--ok)">${Math.round(c.ok/T*100)}%</b>listo</span><span><b style="color:var(--warn)">${c.dl}</b>bajando</span><span><b style="color:var(--acc)">${c.falta}</b>faltan</span></div></div>`:''}
   $('#lista').innerHTML=rows.join('')||'<div class="empty">Nada que mostrar aquí.</div>';
@@ -556,13 +559,13 @@ setInterval(async()=>{if(REFRESCANDO)return;REFRESCANDO=true;
   finally{REFRESCANDO=false}},4000);
 setInterval(async()=>{try{await cargarLib();if($('#s-listas').classList.contains('on'))pintarLista()}catch(e){}},120000);
 /* Comparar la lista con la biblioteca ahora mismo (vuelve a leer la carpeta Music): marca las que ya están y deja en Faltan las que no */
-$('#btnComparar').onclick=async e=>{const b=e.currentTarget;if(b.disabled)return;b.disabled=true;b.textContent='Comparando…';
+$('#stats').onclick=async e=>{if(!e.target.closest('#btnComparar')||COMPARANDO)return;COMPARANDO=true;pintarLista();
   try{await cargarLib(true);let ya=0,faltan=0,limpias=0;
     for(const s of LIST){const k=keyOf(s);if(estado(s)[0]=='ok'){ya++;if(MINE[k]||ACK[k]){delete MINE[k];delete ACK[k];limpias++}}else faltan++}
     if(limpias){store('tv-mine',MINE);store('tv-ack',ACK)}
-    pintarLista();toast(`Ya están ${ya} · Faltan ${faltan}`)}
+    toast(`Ya están ${ya} · Faltan ${faltan}`)}
   catch(err){toast('No pude leer la biblioteca')}
-  finally{b.disabled=false;b.textContent='↻ Comparar con la biblioteca'}};
+  finally{COMPARANDO=false;pintarLista()}};
 
 /* ---------- otras redes: AirDC++ (Direct Connect), qBittorrent (Torrents) y aMule (eMule) ----------
    El servidor las pone en fila igual que Soulseek. Nada se descarga solo: hay que tocar Descargar dos veces. */

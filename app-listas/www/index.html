@@ -317,6 +317,15 @@ $('#nGuardar').onclick=async()=>{const n=$('#nNombre').value.trim();if(!/^[\p{L}
 /* ---------- buscar en slskd ---------- */
 const AUD=['flac','wav','aiff','aif','alac','ape','mp3','m4a','aac','ogg','opus','wma'], LL=['flac','wav','aiff','aif','alac','ape'];
 /* Hernán quiere solo FLAC: el filtro deja pasar archivos .flac, y en torrents/carpetas los que dicen FLAC en el nombre */
+/* Orden por calidad, siempre la mejor primero: FLAC > otro sin pérdida > con pérdida; luego bits, kHz y kbps.
+   En torrents y carpetas (sin esos datos) se lee el nombre: 24-bit, 96/192 kHz, 320 kbps. Si empatan: libre/más fuentes y velocidad. */
+function puntosNombre(r){const t=((r.n||r.fn||'')+' '+(r.dir||'')).toLowerCase();
+  return {bd:r.bd||(/\b24[ -]?bits?\b|hi-?res/.test(t)?24:/\b16[ -]?bits?\b/.test(t)?16:0),
+    sr:r.sr||((t.match(/\b(192|176[.,]4|96|88[.,]2|48|44[.,]1)\s?khz\b/)||[])[1]?parseFloat(t.match(/\b(192|176[.,]4|96|88[.,]2|48|44[.,]1)\s?khz\b/)[1].replace(',','.'))*1000:0),
+    br:r.br||(+(t.match(/\b(320|256|192|160|128)\s?k(bps)?\b/)||[])[1]||0)}}
+function porCalidad(a,b){const pa=puntosNombre(a),pb=puntosNombre(b);
+  return (esFlac(b)-esFlac(a))||((b.ll?1:0)-(a.ll?1:0))||(pb.bd-pa.bd)||(pb.sr-pa.sr)||(pb.br-pa.br)
+    ||((b.free??b.libre?1:0)-(a.free??a.libre?1:0))||((b.fuentes||0)-(a.fuentes||0))||((b.spd||0)-(a.spd||0))||((a.ql||0)-(b.ql||0))}
 const esFlac=r=>r.ext=='flac'||(!r.ext&&/\bflac\b/i.test((r.n||r.fn||'')+' '+(r.dir||'')));
 let soloLL=true, busq=null, RES=[];
 $('#soloLL').onclick=()=>{soloLL=!soloLL;$('#soloLL').classList.toggle('on',soloLL);pintarRes()};
@@ -384,7 +393,7 @@ async function buscar(){
 }
 function aplanar(rs){const out=[];for(const r of arr(rs))for(const f of r.files||[]){const ext=(f.extension||f.filename.split('.').pop()||'').toLowerCase().replace('.','');if(!AUD.includes(ext))continue;
   out.push({u:r.username,free:r.hasFreeUploadSlot,spd:r.uploadSpeed||0,ql:r.queueLength||0,fn:f.filename,size:f.size,ext,bd:f.bitDepth||0,sr:f.sampleRate||0,br:f.bitRate||0,len:f.length||0,ll:LL.includes(ext)})}
-  out.sort((a,b)=>(b.ll-a.ll)||(b.bd-a.bd)||(b.sr-a.sr)||(b.br-a.br)||(b.free-a.free)||(b.spd-a.spd)||(a.ql-b.ql));return out}
+  out.sort(porCalidad);return out}
 const mb=b=>(b/1048576).toFixed(1)+' MB', mm=s=>s?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'';
 function pintarRes(){if(RED!='slsk')return pintarP2P();const rs=RES.filter(r=>!soloLL||esFlac(r)).slice(0,80);
   $('#resultados').innerHTML=rs.map((r,i)=>{const leaf=r.fn.split(/[\\/]/).pop();const dir=r.fn.split(/[\\/]/).slice(-2,-1)[0]||'';
@@ -454,7 +463,7 @@ async function buscarP2P(){const q=$('#q').value.trim();if(!q)return;const red=R
       `${v.res.length} resultado${v.res.length==1?'':'s'} en ${nom}${n?` · ${n} en FLAC`:''}${v.estado=='buscando'?' · sigue buscando…':''}`+(soloLL&&v.res.length&&!n&&v.estado=='lista'?' (quite el filtro para verlos)':'');
     if(v.estado=='lista'||v.estado=='error')break;await dormir(2500)}}
 function pintarP2P(){const o=P2P;if(!o){$('#resultados').innerHTML='<div class="empty">Busque una canción o tóquela en la lista.</div>';return}
-  const rs=o.res.filter(r=>!soloLL||esFlac(r)).slice(0,80);
+  const rs=o.res.filter(r=>!soloLL||esFlac(r)).sort(porCalidad).slice(0,80);
   $('#resultados').innerHTML=rs.map(r=>{const tipo=r.carpeta?(TORR(o.red)?'Torrent':'Carpeta'):r.ext.toUpperCase()+(r.br?' '+r.br+' kbps':'');const ok=o.ok[r.k],conf=o.conf===r.k;
     return `<div class="res"><div class="t">${esc(r.n)}</div>${r.dir?`<div class="a">${esc(r.dir)}</div>`:''}
     <div class="meta"><span class="q ${r.ll?'ll':''}">${esc(tipo)}${r.ll&&r.carpeta?' · sin pérdida':''}</span>${r.size?`<span class="q">${mb(r.size)}</span>`:''}<span class="q">${r.fuentes} ${TORR(o.red)?'semillas':'fuentes'}</span>${o.red=='airdc'&&r.libre?'<span class="q">Libre</span>':''}${r.ya?'<span class="q">Ya la pidió antes</span>':''}</div>

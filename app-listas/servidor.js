@@ -38,6 +38,12 @@ const portadas = require('./portadas')({ log, jsonWeb: ordenar.jsonWeb });
 const escuchar = require('./escuchar')({ log, etiquetas: ordenar.etiquetas, origenes: ordenar.origenesAhora });
 // Estadisticas (cuanto de cada lista ya tiene, que red trae mas canciones): estadisticas.js, en /api/estadisticas. Solo mira.
 const estadisticas = require('./estadisticas')({ log, biblioteca: () => biblioteca(), listasDir: LISTAS, registros: ordenar.registros, soulseek: ordenar.soulseek, carpetas: p2p.carpetas });
+// Boton "Actualizar la pagina" del engranaje: actualizar.js, bajo /api/actualizar/
+const actualizar = require('./actualizar')({ log });
+// Revision automatica de lo bajado (falsos FLAC, canciones equivocadas): verificar.js, bajo /api/verificar/
+const verificar = require('./verificar')({ log, etiquetas: ordenar.etiquetas, jsonWeb: ordenar.jsonWeb, raices: escuchar.raices, idDe: escuchar.idDe,
+  permitido: escuchar.permitido, enDescargas: escuchar.enDescargas, apartarRutas: escuchar.apartarRutas, quitarRech: escuchar.quitarRech });
+escuchar.usarVerificar(verificar.paraBuscar);
 
 /* ---------- hablar con slskd ---------- */
 let token = null, loginEnCurso = null;
@@ -184,6 +190,8 @@ async function atender(req, res) {
   if (p === '/api/portada') return portadas.atender(req, res, u);
   if (p.startsWith('/api/escuchar/')) return escuchar.atender(req, res, u);
   if (p === '/api/estadisticas') return estadisticas.atender(req, res, enviarJson);
+  if (p.startsWith('/api/actualizar/')) return actualizar.atender(req, res, u);
+  if (p.startsWith('/api/verificar/')) return verificar.atender(req, res, u);
   if (p === '/api/v0/searches') {
     if (m !== 'POST') return enviarJson(res, 405, { error: 'no permitido' });
     const o = json(await leerCuerpo(req, 64 * 1024)) || {};
@@ -228,9 +236,11 @@ const srv = http.createServer((req, res) => {
 srv.requestTimeout = 30e3; srv.headersTimeout = 15e3; srv.keepAliveTimeout = 5e3;
 let intentos = 0;
 srv.on('error', e => {
-  if (e.code === 'EADDRINUSE' && ++intentos <= 20) { log(`Puerto ${PORT} ocupado, reintento (${intentos})`); setTimeout(() => srv.listen(PORT), 1500); return }
+  if (e.code === 'EADDRINUSE' && ++intentos <= 20) { log(`Puerto ${PORT} ocupado, reintento (${intentos})`); setTimeout(() => srv.listen(PORT, HOST), 1500); return }
   log('SERVIDOR DETENIDO: ' + e.message); process.exit(1); });
-srv.listen(PORT, () => log(`Servidor iniciado en el puerto ${PORT} (Node ${process.version})`));
+// La copia de prueba del boton Actualizar (TV_PRUEBA=1) escucha solo en 127.0.0.1: asi Windows no pregunta por el firewall.
+const HOST = E.TV_HOST || (E.TV_PRUEBA === '1' ? '127.0.0.1' : undefined);
+srv.listen(PORT, HOST, () => log(`Servidor iniciado en el puerto ${PORT} (Node ${process.version})`));
 
 // Un error inesperado se anota y el servidor sigue; servidor.ps1 lo vuelve a abrir si de verdad se cae.
 process.on('uncaughtException', e => log('Error inesperado: ' + (e && e.stack || e)));

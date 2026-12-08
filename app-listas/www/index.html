@@ -15,7 +15,9 @@
 :root{--bg:#0e212b;--card:#17303c;--card2:#1f3a47;--campo:#27414d;--line:rgba(255,255,255,.09);--txt:#ffffff;--mut:#9db0b8;--acc:#f07470;--ok:#5fc4a0;--warn:#e8b45a;--r:20px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--txt);font:17px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(env(safe-area-inset-top) + 4px) 20px 6px}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(env(safe-area-inset-top) + 4px) 20px 17px}
+/* Línea final del encabezado: la bandera de Costa Rica (azul, blanco, rojo doble, blanco, azul), gruesa como la mitad del título y con los bordes difuminados */
+header:after{content:"";position:absolute;left:0;right:0;bottom:0;height:11px;background:linear-gradient(#002b7f 0 16.66%,#fff 16.66% 33.33%,#ce1126 33.33% 66.66%,#fff 66.66% 83.33%,#002b7f 83.33%);-webkit-mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent);mask-image:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent);filter:blur(.6px)}
 header .top{min-height:36px;justify-content:flex-start;gap:8px}
 header h1{font-size:22px;margin:0;flex:1;letter-spacing:-.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 header .atras{display:none;font-size:26px;line-height:1;padding:0 4px 2px 0}header .atras.on{display:block}

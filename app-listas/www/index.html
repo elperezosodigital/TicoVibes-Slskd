@@ -118,6 +118,12 @@ nav svg{width:28px;height:28px}
 .ver{background:none;padding:6px 0 0;font-size:14px}
 .barraMover{position:sticky;bottom:calc(env(safe-area-inset-bottom) + 96px);margin-top:16px;z-index:4}
 .barraMover button{width:100%;padding:16px;border-radius:999px;font-size:17px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.ports{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:center}
+.ports img{width:76px;height:76px;border-radius:10px;object-fit:cover;border:3px solid transparent;background:var(--card2)}
+.ports img.on{border-color:var(--acc)}
+.ports button{padding:8px 12px;font-size:14px;border-radius:999px}.ports button.on{background:var(--acc);color:#fff}
+.ports .a{width:100%;font-size:13px}
+.cam{color:var(--txt)}.cam s{color:var(--mut)}
 .revisar div{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px;color:var(--mut);word-break:break-word}
 </style>
 </head>
@@ -146,7 +152,7 @@ nav svg{width:28px;height:28px}
   <!-- ORDENAR -->
   <section id="s-ordenar" class="sec">
     <div class="hero"><div class="lbl">Ordenar descargas</div><div class="big">Pasa lo que ya bajó a Películas, Series y Música</div>
-      <div class="hint" style="margin:6px 0 12px">Primero le muestro qué va a dónde. Nada se mueve hasta que usted lo apruebe. Nada se borra.</div>
+      <div class="hint" style="margin:6px 0 12px">Primero le muestro qué va a dónde, qué portadas y qué etiquetas pondría. Nada se hace hasta que usted lo apruebe. Nada se borra y el audio no se toca.</div>
       <button class="pri" id="btnRevisarOrd" style="width:100%;border-radius:999px">Revisar descargas</button></div>
     <div id="ordEstado" class="hint"></div>
     <div id="ordPlan"></div>
@@ -468,12 +474,25 @@ setInterval(()=>{if($('#s-buscar').classList.contains('on')||$('#s-desc').classL
    1) "Revisar descargas" solo mira y arma el plan. 2) Usted quita lo que no quiera. 3) "Mover" dos veces.
    El servidor vuelve a revisar cada archivo antes de moverlo, nunca sobrescribe y nada se borra. "Deshacer" lo devuelve. */
 let ORD=null, ORDSEL=new Set(), ORDVER=new Set(), ORDCONF=false;
-const ORDGRUPOS=[['pelicula','Películas'],['serie','Series'],['album','Álbumes'],['sencillo','Sencillos'],['nuevo','Música para revisar (va a Music\\_Nuevos)'],['duplicado','Duplicados idénticos (van a _Duplicados, no se borran)']];
+const ORDGRUPOS=[['pelicula','Películas'],['serie','Series'],['album','Álbumes'],['sencillo','Sencillos'],['nuevo','Música para revisar (va a Music\\_Nuevos)'],['biblioteca','Arreglos en la biblioteca (portadas y etiquetas)'],['duplicado','Duplicados y versiones con menos calidad (van a _Duplicados, no se borran)']];
+const SECUND=['subtitulo','portada','portada-web','portada-dentro','etiquetas','reemplazo'];
+const CAMPO={TITLE:'Título',ARTIST:'Artista',ALBUMARTIST:'Artista del álbum',ALBUM:'Álbum',DATE:'Año',TRACKNUMBER:'Pista',DISCNUMBER:'Disco',COMPILATION:'Recopilación'};
+let ORDPORT={};
 const gb=b=>b>=1073741824?(b/1073741824).toFixed(1)+' GB':mb(b);
 function ordLotes(){const m=new Map();for(const it of ORD.items){if(!m.has(it.lote))m.set(it.lote,{k:it.lote,items:[],tipo:null,tam:0});const l=m.get(it.lote);l.items.push(it);l.tam+=it.tam||0;
-    if(!l.tipo||((l.tipo=='subtitulo'||l.tipo=='portada')&&it.tipo!='subtitulo'&&it.tipo!='portada'))l.tipo=it.tipo}
-  for(const l of m.values())if(l.tipo=='subtitulo')l.tipo='pelicula';else if(l.tipo=='portada')l.tipo='album';
+    if(!SECUND.includes(it.tipo)&&(!l.tipo||SECUND.includes(l.tipo)))l.tipo=it.tipo;else if(!l.tipo)l.tipo=it.tipo}
+  for(const l of m.values())if(SECUND.includes(l.tipo))l.tipo=l.tipo=='subtitulo'?'pelicula':l.items.some(x=>x.bib)?'biblioteca':'album';
   return [...m.values()]}
+function ordExtras(l){const c=t=>l.items.filter(x=>x.tipo==t).length,pl=(n,a,b)=>n?`${n} ${n==1?a:b}`:'';
+  return [pl(c('portada')+c('portada-web')+c('portada-dentro'),'portada','portadas'),pl(c('etiquetas'),'canción con etiquetas para arreglar','canciones con etiquetas para arreglar'),
+    pl(c('subtitulo'),'subtítulo','subtítulos'),pl(c('reemplazo'),'versión peor que se aparta','versiones peores que se apartan')].filter(Boolean)}
+function ordDet(x){
+  if(x.cambios)return `<div>${esc(x.aC.split('\\').pop())} · <span class="a">${esc(x.deC)}</span><br>${Object.entries(x.cambios).map(([k,v])=>`<span class="cam">${esc(CAMPO[k]||k)}: <s>${esc(v[0]||'(vacío)')}</s> → <b>${esc(v[1]==null?'(quitar)':v[1])}</b></span>`).join('<br>')}</div>`;
+  return `<div>${esc(x.deC)}<br>→ <b>${esc(x.aC)}</b>${x.nota&&x.tipo=='reemplazo'?`<br><span class="nota">${esc(x.nota)}</span>`:''}</div>`}
+function ordPorts(x){const sel=ORDPORT[x.i]??0;
+  return `<div class="ports">${x.opciones.map((o,k)=>`<img src="${esc(o.chica)}" class="${sel==k?'on':''}" data-port="${x.i}:${k}" alt="" title="${esc(o.fuente+': '+o.nombre)}" loading="lazy">`).join('')}
+    <button data-port="${x.i}:-1" class="${sel==-1?'on':''}">Ninguna</button>
+    <div class="a">${esc(x.tipo=='portada-dentro'?'Portada para '+x.aC.split('\\').pop().replace(/ \(adentro.*$/,''):'Portada del álbum')} · ${sel>=0?esc(x.opciones[sel].fuente+': '+x.opciones[sel].nombre):'no se pone'}</div></div>`}
 function ordTitulo(l){return l.k.replace(/^(Music|Series|Películas)\\/,'').replace(/\\/g,' › ')}
 function pintarOrd(){const el=$('#ordPlan');if(!ORD){el.innerHTML='';return}
   const ls=ordLotes(),sel=ls.filter(l=>ORDSEL.has(l.k)),n=sel.reduce((a,l)=>a+l.items.length,0),tam=sel.reduce((a,l)=>a+l.tam,0);
@@ -481,43 +500,45 @@ function pintarOrd(){const el=$('#ordPlan');if(!ORD){el.innerHTML='';return}
     <div class="tres"><span><b>${ORD.revisados}</b>revisados</span>${ORD.libreC!=null?`<span><b>${ORD.libreC} GB</b>libres en C:</span>`:''}${ORD.libreD!=null?`<span><b>${ORD.libreD} GB</b>en D:</span>`:''}</div></div>`;
   for(const [tipo,nom] of ORDGRUPOS){const g=ls.filter(l=>l.tipo==tipo);if(!g.length)continue;
     h+=`<div class="sub">${esc(nom)}</div>`+g.map(l=>{const on=ORDSEL.has(l.k),ver=ORDVER.has(l.k);const notas=[...new Set(l.items.map(x=>x.nota).filter(Boolean))];
-      const cnt=l.items.filter(x=>x.tipo!='portada'&&x.tipo!='subtitulo').length,extra=l.items.length-cnt;
+      const cnt=l.items.filter(x=>!SECUND.includes(x.tipo)).length,extra=ordExtras(l);
       return `<div class="lote ${on?'':'off'}"><button class="caja ${on?'on':''}" data-lote="${esc(l.k)}" aria-label="Incluir"></button><div class="tx">
-        <div class="t">${esc(ordTitulo(l))}</div><div class="a">${cnt} archivo${cnt==1?'':'s'}${extra?` + ${extra} ${l.items.some(x=>x.tipo=='portada')?'portada':'subtítulo'}${extra>1?'s':''}`:''} · ${gb(l.tam)}</div>
+        <div class="t">${esc(ordTitulo(l))}</div><div class="a">${[cnt?`${cnt} archivo${cnt==1?'':'s'} · ${gb(l.tam)}`:'',...extra].filter(Boolean).join(' · ')}</div>
         ${notas.map(t=>`<div class="nota">${esc(t)}</div>`).join('')}
+        ${l.items.filter(x=>x.opciones).map(ordPorts).join('')}
         <button class="ver" data-ver="${esc(l.k)}">${ver?'Ocultar':'Ver qué va a dónde'}</button>
-        ${ver?`<div class="det">${l.items.map(x=>`<div>${esc(x.deC)}<br>→ <b>${esc(x.aC)}</b></div>`).join('')}</div>`:''}</div></div>`}).join('')}
+        ${ver?`<div class="det">${l.items.filter(x=>!x.opciones).map(ordDet).join('')}</div>`:''}</div></div>`}).join('')}
   if(ORD.revisar.length)h+=`<div class="sub">Para revisar (no se toca)</div><div class="res revisar">${ORD.revisar.map(r=>`<div>${esc(r)}</div>`).join('')}</div>`;
-  if(ORD.items.length)h+=`<div class="barraMover"><button id="btnMoverOrd" class="${ORDCONF?'pri':''}" ${n?'':'disabled'}>${!n?'Escoja algo para mover':ORDCONF?`¿Seguro? Mover ${n} (${gb(tam)})`:`Mover ${n} archivo${n==1?'':'s'}`}</button></div>`;
+  if(ORD.items.length)h+=`<div class="barraMover"><button id="btnMoverOrd" class="${ORDCONF?'pri':''}" ${n?'':'disabled'}>${!n?'Escoja algo':ORDCONF?`¿Seguro? Hacer ${n} cambio${n==1?'':'s'}`:`Hacer ${n} cambio${n==1?'':'s'}`}</button></div>`;
   el.innerHTML=h}
 async function revisarOrd(){const b=$('#btnRevisarOrd');b.disabled=true;b.textContent='Revisando…';$('#ordEstado').innerHTML='<span class="spin" style="display:inline-block;vertical-align:middle"></span> Mirando Descargas y Soulseek (no se mueve nada)…';
   ORD=null;ORDCONF=false;pintarOrd();
-  try{ORD=await api('/api/ordenar/plan',null,300000);ORD.items=arr(ORD.items);ORD.revisar=arr(ORD.revisar);ORDSEL=new Set(ORD.items.map(x=>x.lote));ORDVER=new Set();
+  try{ORD=await api('/api/ordenar/plan',null,300000);ORD.items=arr(ORD.items);ORD.revisar=arr(ORD.revisar);ORDSEL=new Set(ORD.items.map(x=>x.lote));ORDVER=new Set();ORDPORT={};
     $('#ordEstado').textContent=ORD.items.length?'Quite la marca de lo que no quiera mover. Toque "Ver qué va a dónde" para ver cada archivo.':''}
   catch(e){$('#ordEstado').textContent=msgErr(e)||'No se pudo revisar. ¿El servidor está al día?'}
   b.disabled=false;b.textContent='Revisar de nuevo';pintarOrd()}
 $('#btnRevisarOrd').onclick=revisarOrd;
 $('#ordPlan').onclick=async e=>{
   const c=e.target.closest('[data-lote]');if(c){const k=c.dataset.lote;ORDSEL.has(k)?ORDSEL.delete(k):ORDSEL.add(k);ORDCONF=false;pintarOrd();return}
+  const pt=e.target.closest('[data-port]');if(pt){const [i,k]=pt.dataset.port.split(':').map(Number);ORDPORT[i]=k;pintarOrd();return}
   const v=e.target.closest('[data-ver]');if(v){const k=v.dataset.ver;ORDVER.has(k)?ORDVER.delete(k):ORDVER.add(k);pintarOrd();return}
   const m=e.target.closest('#btnMoverOrd');if(!m||!ORD)return;
   if(!ORDCONF){ORDCONF=true;pintarOrd();setTimeout(()=>{if(ORDCONF){ORDCONF=false;pintarOrd()}},5000);return}
-  ORDCONF=false;m.disabled=true;m.textContent='Moviendo…';
+  ORDCONF=false;m.disabled=true;m.textContent='Trabajando… (puede tardar)';
   const items=ORD.items.filter(x=>ORDSEL.has(x.lote)).map(x=>x.i);
-  try{const r=await api('/api/ordenar/aplicar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ORD.id,items})},600000);
-    ORD=null;$('#ordEstado').textContent='';pintarOrd();pintarUltimo(r);toast(`Listo: ${arr(r.movidos).length} movidos`);try{await cargarLib()}catch(x){}}
+  try{const r=await api('/api/ordenar/aplicar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ORD.id,items,portadas:ORDPORT})},600000);
+    ORD=null;$('#ordEstado').textContent='';pintarOrd();pintarUltimo(r);toast(`Listo: ${arr(r.movidos).length} movidos`+(arr(r.errores).length?`, ${arr(r.errores).length} con problema`:''));try{await cargarLib()}catch(x){}}
   catch(err){toast(msgErr(err)||'No se pudo mover');m.disabled=false;pintarOrd()}};
 let ULT=null, DESCONF=false;
 async function ordUltimo(){try{pintarUltimo(await api('/api/ordenar/ultimo'))}catch(e){}}
 function pintarUltimo(r){ULT=r;const el=$('#ordUltimo');if(!r||!r.archivo){el.innerHTML='';return}
   const mv=arr(r.movidos),er=arr(r.errores),qd=arr(r.quedan),cr=arr(r.creados);const f=new Date(r.fecha);
   el.innerHTML=`<div class="sub">Última vez</div><div class="res"><div class="t">${f.toLocaleString('es-CR',{dateStyle:'medium',timeStyle:'short'})}${r.deshecho?' · deshecho':''}</div>
-    <div class="meta"><span class="q ll">${mv.length} movidos</span>${cr.length?`<span class="q">${cr.length} portadas</span>`:''}${er.length?`<span class="q" style="background:#e5484d">${er.length} con problema</span>`:''}</div>
+    <div class="meta"><span class="q ll">${mv.length} movidos</span>${cr.length+arr(r.incrustadas).length?`<span class="q">${cr.length+arr(r.incrustadas).length} portadas</span>`:''}${r.etiquetas?`<span class="q">${r.etiquetas} con etiquetas arregladas</span>`:''}${er.length?`<span class="q" style="background:#e5484d">${er.length} con problema</span>`:''}</div>
     ${er.length?`<div class="det">${er.map(x=>`<div>${esc(x.de)}<br><b>${esc(x.error)}</b></div>`).join('')}</div>`:''}
     ${qd.length&&!r.deshecho?`<div class="hint">Carpetas que no se borraron porque les quedan archivos:</div><div class="det">${qd.map(x=>`<div>${esc(x)}</div>`).join('')}</div>`:''}
     <details><summary class="hint" style="cursor:pointer">Ver lo que se movió</summary><div class="det">${mv.map(x=>`<div>${esc(x.de)}<br>→ <b>${esc(x.a)}</b></div>`).join('')}</div></details>
     ${!r.deshecho&&mv.length?`<button id="btnDeshacer" style="width:100%;margin-top:12px" class="${DESCONF?'pri':''}">${DESCONF?'¿Seguro? Devolver todo a donde estaba':'Deshacer (devolver todo)'}</button>`:''}
-    ${mv.length&&!r.deshecho?'<div class="hint">En TicoVibes: Escanear biblioteca para que aparezca lo nuevo.</div>':''}</div>`}
+    ${mv.length&&!r.deshecho?'<div class="hint">En TicoVibes: Escanear biblioteca para que aparezca lo nuevo. Si una portada no se ve: abra el álbum → Actualizar metadatos → Reemplazar todas las imágenes.</div>':''}</div>`}
 $('#ordUltimo').onclick=async e=>{const b=e.target.closest('#btnDeshacer');if(!b||!ULT)return;
   if(!DESCONF){DESCONF=true;pintarUltimo(ULT);setTimeout(()=>{if(DESCONF){DESCONF=false;pintarUltimo(ULT)}},5000);return}
   DESCONF=false;b.disabled=true;b.textContent='Devolviendo…';

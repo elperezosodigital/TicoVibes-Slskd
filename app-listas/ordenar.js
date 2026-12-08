@@ -10,8 +10,15 @@
 //   Si no trae etiquetas suficientes, va a Music\_Nuevos tal como viene, para revisarla despues.
 // - Todo queda en C: (D: esta casi lleno). Nunca sobrescribe. Nunca borra archivos: solo carpetas que quedaron VACIAS.
 // - Duplicados: solo si son identicos bit a bit (SHA256), y se MUEVEN a _Duplicados (no se borran).
+// - Portadas que faltan: se buscan en iTunes (country=us, 1200x1200) y Deezer (cover_xl), usted escoge una en la pagina.
+//   Album: se guarda como cover.jpg. Sencillo FLAC: va ADENTRO del archivo; solo se reescribe el bloque de metadatos,
+//   el audio se copia tal cual y se verifica con SHA256 que quedo identico antes de reemplazar (con copia del original).
+// - Etiquetas (FLAC): se comparan con iTunes/Deezer y se proponen arreglos (tildes, artista del album, titulo, pista, ano...).
+//   Igual: solo se reescribe el bloque de etiquetas y el audio se verifica identico. Todo se aprueba en la pagina.
+// - Varias versiones de la misma pista: se queda la de mejor calidad (sin perdida > bits > kHz > kbps); la otra va a _Duplicados.
 'use strict';
-const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), crypto = require('crypto'), http = require('http');
+const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), crypto = require('crypto'), http = require('http'), https = require('https');
+const { pipeline } = require('stream/promises');
 
 const E = process.env;
 const HOME = E.USERPROFILE || os.homedir();
@@ -27,6 +34,12 @@ const DUPS = E.TV_DUPLICADOS || 'C:\\TicoVibes\\recursos\\_Duplicados';
 const ROOT = E.TV_ROOT || 'C:\\TicoVibes\\recursos\\soulseek-movil';
 const REGISTROS = path.join(ROOT, 'ordenar');
 const QBT = new URL(E.TV_QBT || 'http://127.0.0.1:8095/api/v2');
+const RESPALDO = E.TV_RESPALDO || 'C:\\TicoVibes\\recursos\\_Respaldo-portadas';
+const ITUNES = E.TV_ITUNES || 'https://itunes.apple.com';
+const DEEZER = E.TV_DEEZER || 'https://api.deezer.com';
+// Solo se bajan imagenes de estos servidores (los de iTunes y Deezer)
+const HOSTS_IMG = [/(^|\.)mzstatic\.com$/i, /(^|\.)dzcdn\.net$/i].concat(E.TV_IMG_HOST ? [new RegExp('^' + E.TV_IMG_HOST.replace(/\./g, '\\.') + '$', 'i')] : []);
+const MAX_BUSQ = 40;               // portadas que se buscan en internet por cada revision
 
 const ORIGENES = [DESCARGAS, SOULSEEK];
 // Nunca se entra a estas carpetas
@@ -72,7 +85,7 @@ async function leer(fd, pos, n) { const b = Buffer.alloc(n); const { bytesRead }
 function ponerEtiqueta(t, k, v) {
   v = String(v || '').replace(/\0+$/, '').trim(); if (!v) return;
   k = k.toUpperCase();
-  const m = { TITLE: 'title', ARTIST: 'artist', ALBUMARTIST: 'albumartist', 'ALBUM ARTIST': 'albumartist', ALBUM: 'album', TRACKNUMBER: 'track', TRACK: 'track',
+  const m = { TITLE: 'title', ARTIST: 'artist', ALBUMARTIST: 'albumartist', 'ALBUM ARTIST': 'albumartist', ALBUM_ARTIST: 'albumartist', ALBUM: 'album', TRACKNUMBER: 'track', TRACK: 'track',
     DISCNUMBER: 'disc', DISCTOTAL: 'disctotal', TOTALDISCS: 'disctotal', DATE: 'year', YEAR: 'year', ORIGINALDATE: 'year0', COMPILATION: 'compilation',
     RELEASETYPE: 'releasetype', 'MUSICBRAINZ ALBUM TYPE': 'releasetype', MUSICBRAINZ_ALBUMTYPE: 'releasetype' }[k];
   if (m && !t[m]) t[m] = v; }
@@ -180,9 +193,226 @@ async function subcarpetas(d) { try { return (await fsp.readdir(d, { withFileTyp
 async function archivosDe(d) { try { return (await fsp.readdir(d, { withFileTypes: true })).filter(e => e.isFile()).map(e => e.name) } catch { return [] } }
 async function libre(p) { try { const s = await fsp.statfs(p); return Math.round(s.bavail * s.bsize / 1073741824) } catch { return null } }
 
+
+/* ---------- internet (iTunes y Deezer), desde el server ---------- */
+function pedirWeb(url, max, saltos = 2) {
+  return new Promise(ok => {
+    let u; try { u = new URL(url) } catch { return ok(null) }
+    const mod = u.protocol === 'https:' ? https : u.protocol === 'http:' ? http : null; if (!mod) return ok(null);
+    const r = mod.get(u, { timeout: 10000, headers: { 'User-Agent': 'TicoVibes-Listas', Accept: '*/*' } }, resp => {
+      if (resp.statusCode >= 300 && resp.statusCode < 400 && resp.headers.location && saltos > 0) { resp.resume(); return ok(pedirWeb(new URL(resp.headers.location, u).href, max, saltos - 1)) }
+      if (resp.statusCode !== 200) { resp.resume(); return ok(null) }
+      const ch = []; let n = 0;
+      resp.on('data', c => { n += c.length; if (n > max) { r.destroy(); ok(null) } else ch.push(c) });
+      resp.on('end', () => ok({ bytes: Buffer.concat(ch), url: u.href })); resp.on('error', () => ok(null)) });
+    r.on('timeout', () => r.destroy()); r.on('error', () => ok(null)); }); }
+const jsonCache = new Map();
+async function jsonWeb(url) {
+  const c = jsonCache.get(url); if (c && Date.now() - c.t < 6 * 3600e3) return c.v;
+  const r = await pedirWeb(url, 2 * 1048576); let v = null; try { v = r ? JSON.parse(r.bytes.toString('utf8')) : null } catch {}
+  if (v) { jsonCache.set(url, { t: Date.now(), v }); while (jsonCache.size > 300) jsonCache.delete(jsonCache.keys().next().value) }
+  return v; }
+const hostImgOk = url => { try { const u = new URL(url); return /^https?:$/.test(u.protocol) && HOSTS_IMG.some(h => h.test(u.hostname)) } catch { return false } };
+function tipoImg(b) { if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg'; if (b.length > 24 && b.toString('latin1', 1, 4) === 'PNG') return 'image/png'; return null }
+function medidas(b) {
+  if (tipoImg(b) === 'image/png') return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+  let o = 2; while (o + 9 < b.length) { if (b[o] !== 0xff) { o++; continue } const m = b[o + 1];
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { h: b.readUInt16BE(o + 5), w: b.readUInt16BE(o + 7) };
+    o += 2 + b.readUInt16BE(o + 2); }
+  return { w: 0, h: 0 }; }
+const imgCache = new Map();
+async function bajarImagen(url) {
+  if (!hostImgOk(url)) throw new Error('esa imagen no es de iTunes ni de Deezer');
+  if (imgCache.has(url)) return imgCache.get(url);
+  const r = await pedirWeb(url, 15 * 1048576);
+  if (!r || !hostImgOk(r.url)) throw new Error('no se pudo bajar la portada');
+  const mime = tipoImg(r.bytes); if (!mime || r.bytes.length < 10 * 1024) throw new Error('la portada que llegó no es una imagen válida');
+  const x = { bytes: r.bytes, mime }; imgCache.set(url, x); while (imgCache.size > 30) imgCache.delete(imgCache.keys().next().value);
+  return x; }
+const sinFeat = s => String(s || '').replace(/\s*[\(\[](feat\.?|ft\.?|featuring|con|with)\s[^\)\]]*[\)\]]/ig, '').replace(/\s+(feat\.?|ft\.?)\s.*$/i, '');
+function puntaje(nA, nB, art, nom) { const a = norm(art), b = norm(sinFeat(nom)); let p = 0;
+  if (a && nA && (a === nA || a.includes(nA) || nA.includes(a))) p += 2;
+  if (b && nB && b === nB) p += 2; else if (b && nB && (b.startsWith(nB) || nB.startsWith(b))) p += 1.5; else if (b && nB && (b.includes(nB) || nB.includes(b))) p += 1;
+  return p; }
+// Portadas: hasta 4 opciones {fuente, chica, grande, nombre}, las que mejor coinciden con artista y album (o titulo, si es sencillo)
+async function buscarPortadas(artista, album, titulo) {
+  const nA = norm(artista), nB = norm(sinFeat(album || titulo)), op = [];
+  const q = encodeURIComponent(`${artista} ${sinFeat(album || titulo)}`);
+  const it = await jsonWeb(`${ITUNES}/search?country=us&limit=6&entity=${album ? 'album' : 'song'}&term=${q}`);
+  for (const x of (it && it.results) || []) if (x.artworkUrl100) op.push({ fuente: 'iTunes', chica: x.artworkUrl100, grande: x.artworkUrl100.replace(/\d+x\d+bb/, '1200x1200bb'),
+    nombre: `${x.collectionName || ''}${x.releaseDate ? ' (' + String(x.releaseDate).slice(0, 4) + ')' : ''} · ${x.artistName || ''}`, p: puntaje(nA, nB, x.artistName, album ? x.collectionName : x.trackName) });
+  const dz = await jsonWeb(album ? `${DEEZER}/search/album?limit=6&q=${q}` : `${DEEZER}/search?limit=6&q=${q}`);
+  for (const x of (dz && dz.data) || []) { const al = album ? x : x.album; if (!al || !al.cover_xl) continue;
+    op.push({ fuente: 'Deezer', chica: al.cover_medium || al.cover_xl, grande: al.cover_xl, nombre: `${al.title || ''} · ${(x.artist && x.artist.name) || ''}`, p: puntaje(nA, nB, x.artist && x.artist.name, album ? al.title : x.title) }) }
+  const vistas = new Set();
+  return op.filter(o => o.p >= 3 && hostImgOk(o.grande) && !vistas.has(o.grande) && vistas.add(o.grande)).sort((a, b) => b.p - a.p).slice(0, 4).map(({ p, ...o }) => o); }
+// Datos oficiales de un album: [{disco, pista, titulo, artista}] + artista del album, nombre y ano. Primero iTunes, si no Deezer.
+async function datosAlbum(artista, album) {
+  const nA = norm(artista), nB = norm(sinFeat(album)), q = encodeURIComponent(`${artista} ${album}`);
+  const it = await jsonWeb(`${ITUNES}/search?country=us&limit=8&entity=album&term=${q}`);
+  const best = ((it && it.results) || []).map(x => ({ x, p: puntaje(nA, nB, x.artistName, x.collectionName) })).filter(o => o.p >= 4).sort((a, b) => b.p - a.p)[0];
+  if (best) {
+    const lk = await jsonWeb(`${ITUNES}/lookup?country=us&entity=song&id=${best.x.collectionId}`);
+    const ts = ((lk && lk.results) || []).filter(t => t.wrapperType === 'track');
+    if (ts.length) return { fuente: 'iTunes', artista: best.x.artistName, album: best.x.collectionName, anio: String(best.x.releaseDate || '').slice(0, 4),
+      pistas: ts.map(t => ({ disco: t.discNumber || 1, pista: t.trackNumber, titulo: t.trackName, artista: t.artistName, total: t.trackCount, discos: t.discCount })) }; }
+  const dz = await jsonWeb(`${DEEZER}/search/album?limit=8&q=${q}`);
+  const bd = ((dz && dz.data) || []).map(x => ({ x, p: puntaje(nA, nB, x.artist && x.artist.name, x.title) })).filter(o => o.p >= 4).sort((a, b) => b.p - a.p)[0];
+  if (bd) {
+    const al = await jsonWeb(`${DEEZER}/album/${bd.x.id}`);
+    const ts = (al && al.tracks && al.tracks.data) || [];
+    if (ts.length) return { fuente: 'Deezer', artista: al.artist && al.artist.name, album: al.title, anio: String(al.release_date || '').slice(0, 4),
+      pistas: ts.map((t, i) => ({ disco: t.disk_number || 1, pista: t.track_position || i + 1, titulo: t.title, artista: t.artist && t.artist.name, total: ts.length })) }; }
+  return null; }
+// Datos oficiales de un sencillo: titulo, artista, ano
+async function datosSencillo(artista, titulo) {
+  const nA = norm(artista), nB = norm(sinFeat(titulo)), q = encodeURIComponent(`${artista} ${sinFeat(titulo)}`);
+  const it = await jsonWeb(`${ITUNES}/search?country=us&limit=8&entity=song&term=${q}`);
+  const b = ((it && it.results) || []).map(x => ({ x, p: puntaje(nA, nB, x.artistName, x.trackName) })).filter(o => o.p >= 4).sort((a, b) => b.p - a.p)[0];
+  if (b) return { fuente: 'iTunes', titulo: b.x.trackName, artista: b.x.artistName, anio: String(b.x.releaseDate || '').slice(0, 4) };
+  const dz = await jsonWeb(`${DEEZER}/search?limit=8&q=${q}`);
+  const d = ((dz && dz.data) || []).map(x => ({ x, p: puntaje(nA, nB, x.artist && x.artist.name, x.title) })).filter(o => o.p >= 4).sort((a, b) => b.p - a.p)[0];
+  if (d) return { fuente: 'Deezer', titulo: d.x.title, artista: d.x.artist && d.x.artist.name, anio: '' };
+  return null; }
+
+/* ---------- cambiar algo ADENTRO de un FLAC sin tocar el audio (como corregir-etiquetas.ps1) ---------- */
+async function bloquesFlac(ruta) {
+  const fd = await fsp.open(ruta, 'r');
+  try {
+    const m = await leer(fd, 0, 4); if (m.toString('latin1') !== 'fLaC') throw new Error('no es un FLAC normal (trae algo antes del encabezado)');
+    const bloques = []; let pos = 4;
+    for (let i = 0; i < 128; i++) {
+      const h = await leer(fd, pos, 4); if (h.length < 4) throw new Error('FLAC cortado');
+      const tipo = h[0] & 0x7f, len = h.readUIntBE(1, 3);
+      bloques.push({ tipo, len, datos: tipo === 1 ? null : await leer(fd, pos + 4, len) });
+      pos += 4 + len; if (h[0] & 0x80) return { bloques, audio: pos }; }
+    throw new Error('demasiados bloques de metadatos');
+  } finally { await fd.close() } }
+function sha256Desde(ruta, inicio) { return new Promise((ok, mal) => { const h = crypto.createHash('sha256'); fs.createReadStream(ruta, { start: inicio }).on('data', c => h.update(c)).on('end', () => ok(h.digest('hex'))).on('error', mal) }) }
+// cambiar(bloques sin PADDING) -> bloques nuevos. Se escribe una copia, se verifica que el audio quedo identico bit a bit,
+// se guarda la CABECERA original (etiquetas e imagenes, sin el audio, que no cambia) en _Respaldo-portadas y recien ahi se reemplaza.
+// Para deshacer se junta esa cabecera con el audio actual, verificando antes que el audio sigue siendo el mismo.
+async function reescribirFlac(ruta, cambiar) {
+  const st0 = await fsp.stat(ruta);
+  const { bloques, audio } = await bloquesFlac(ruta);
+  if (bloques[0].tipo !== 0) throw new Error('FLAC sin STREAMINFO al inicio');
+  const nuevos = cambiar(bloques.filter(b => b.tipo !== 1).map(b => ({ tipo: b.tipo, datos: b.datos }))).concat([{ tipo: 1, datos: Buffer.alloc(4096) }]);
+  if (nuevos[0].tipo !== 0 || !nuevos[0].datos.equals(bloques[0].datos)) throw new Error('STREAMINFO cambiado; no se hizo nada');
+  const partes = [Buffer.from('fLaC', 'latin1')];
+  nuevos.forEach((b, i) => { if (b.datos.length >= 1 << 24) throw new Error('bloque demasiado grande');
+    const hh = Buffer.alloc(4); hh[0] = b.tipo | (i === nuevos.length - 1 ? 0x80 : 0); hh.writeUIntBE(b.datos.length, 1, 3); partes.push(hh, b.datos) });
+  const tmp = ruta + '.tv-tmp';
+  try {
+    await fsp.writeFile(tmp, Buffer.concat(partes), { flag: 'wx' });
+    await pipeline(fs.createReadStream(ruta, { start: audio }), fs.createWriteStream(tmp, { flags: 'a' }));
+    const n = await bloquesFlac(tmp), stT = await fsp.stat(tmp);
+    if (!n.bloques[0].datos.equals(bloques[0].datos)) throw new Error('la copia nueva no quedó bien; no se cambió nada');
+    if (stT.size - n.audio !== st0.size - audio) throw new Error('el audio de la copia no mide lo mismo; no se cambió nada');
+    const [a1, a2] = await Promise.all([sha256Desde(ruta, audio), sha256Desde(tmp, n.audio)]);
+    if (a1 !== a2) throw new Error('el audio de la copia no es idéntico; no se cambió nada');
+    const st1 = await fsp.stat(ruta); if (st1.size !== st0.size || st1.mtimeMs !== st0.mtimeMs) throw new Error('el archivo cambió mientras se trabajaba');
+    const resp = path.join(RESPALDO, fecha(), ...corto(ruta).split('\\')) + '.cabecera';
+    await fsp.mkdir(path.dirname(resp), { recursive: true });
+    let r = resp, k = 1; while (await existe(r)) r = resp.replace(/\.cabecera$/, `.${k++}.cabecera`);
+    const fd = await fsp.open(ruta, 'r'); let cab; try { cab = await leer(fd, 0, audio) } finally { await fd.close() }
+    if (cab.length !== audio) throw new Error('no se pudo guardar la copia de las etiquetas');
+    await fsp.writeFile(r, cab, { flag: 'wx' });
+    await fsp.rename(tmp, ruta);
+    return { respaldo: r, sha: a1 };
+  } catch (e) { await fsp.unlink(tmp).catch(() => {}); throw e } }
+// Devuelve las etiquetas e imagenes de antes (deshacer): cabecera guardada + audio actual, solo si el audio sigue identico
+async function restaurarFlac(ruta, respaldo, sha) {
+  const cab = await fsp.readFile(respaldo);
+  if (cab.toString('latin1', 0, 4) !== 'fLaC') throw new Error('la copia guardada no sirve');
+  const { audio } = await bloquesFlac(ruta);
+  if (await sha256Desde(ruta, audio) !== sha) throw new Error('el audio cambió desde entonces; no se tocó');
+  const tmp = ruta + '.tv-tmp';
+  try {
+    await fsp.writeFile(tmp, cab, { flag: 'wx' });
+    await pipeline(fs.createReadStream(ruta, { start: audio }), fs.createWriteStream(tmp, { flags: 'a' }));
+    const n = await bloquesFlac(tmp); if (await sha256Desde(tmp, n.audio) !== sha) throw new Error('la copia no quedó bien; no se tocó');
+    await fsp.rename(tmp, ruta);
+  } catch (e) { await fsp.unlink(tmp).catch(() => {}); throw e } }
+function bloqueImagen(img) {
+  const { w, h } = medidas(img.bytes), mime = Buffer.from(img.mime, 'latin1');
+  const pic = Buffer.alloc(32 + mime.length + img.bytes.length); let o = 0;
+  pic.writeUInt32BE(3, o); o += 4; pic.writeUInt32BE(mime.length, o); o += 4; mime.copy(pic, o); o += mime.length;
+  pic.writeUInt32BE(0, o); o += 4; pic.writeUInt32BE(w, o); o += 4; pic.writeUInt32BE(h, o); o += 4; pic.writeUInt32BE(24, o); o += 4; pic.writeUInt32BE(0, o); o += 4;
+  pic.writeUInt32BE(img.bytes.length, o); o += 4; img.bytes.copy(pic, o);
+  return pic; }
+const portadaAdentro = (ruta, img) => reescribirFlac(ruta, bl => { if (bl.some(b => b.tipo === 6)) throw new Error('ya tiene una imagen adentro'); return bl.concat([{ tipo: 6, datos: bloqueImagen(img) }]) });
+// cambios: { CLAVE: valorNuevo | null (quitar) }
+function etiquetasNuevas(ruta, cambios) {
+  return reescribirFlac(ruta, bl => {
+    const i = bl.findIndex(b => b.tipo === 4); let vendor = Buffer.from('TicoVibes', 'utf8'), lista = [];
+    if (i >= 0) { const b = bl[i].datos; let o = 0; const vl = b.readUInt32LE(o); o += 4; vendor = b.subarray(o, o + vl); o += vl; const n = b.readUInt32LE(o); o += 4;
+      for (let j = 0; j < n; j++) { const l = b.readUInt32LE(o); o += 4; lista.push(b.toString('utf8', o, o + l)); o += l } }
+    for (const [k, v] of Object.entries(cambios)) {
+      const K = k.toUpperCase(), quitar = K === 'ALBUMARTIST' ? ['ALBUMARTIST', 'ALBUM ARTIST', 'ALBUM_ARTIST'] : [K];
+      lista = lista.filter(x => !quitar.includes(x.slice(0, x.indexOf('=')).toUpperCase()));
+      if (v != null && v !== '') lista.push(`${K}=${v}`); }
+    const partes = []; const u32 = n => { const x = Buffer.alloc(4); x.writeUInt32LE(n); return x };
+    partes.push(u32(vendor.length), vendor, u32(lista.length)); for (const x of lista) { const bb = Buffer.from(x, 'utf8'); partes.push(u32(bb.length), bb) }
+    const nuevo = { tipo: 4, datos: Buffer.concat(partes) };
+    if (i >= 0) bl[i] = nuevo; else bl.splice(1, 0, nuevo);
+    return bl; }); }
+// Calidad de un archivo de audio (para quedarse con la mejor de dos versiones)
+const SIN_PERDIDA = new Set(['.flac', '.wav', '.aiff', '.alac']);
+async function calidad(ruta) {
+  const ext = lc(path.extname(ruta)), q = { ll: SIN_PERDIDA.has(ext) ? 1 : 0, bits: 0, hz: 0, kbps: 0, seg: 0, ext };
+  try {
+    const st = await fsp.stat(ruta);
+    if (ext === '.flac') { const { bloques } = await bloquesFlac(ruta); const si = bloques[0].datos;
+      q.hz = (si[10] << 12) | (si[11] << 4) | (si[12] >> 4); q.bits = (((si[12] & 1) << 4) | (si[13] >> 4)) + 1;
+      const muestras = (si[13] & 0x0f) * 2 ** 32 + si.readUInt32BE(14); if (q.hz && muestras) q.seg = muestras / q.hz; }
+    if (q.seg) q.kbps = Math.round(st.size * 8 / q.seg / 1000); else q.kbps = Math.round(st.size / 1e5); // sin duracion: el tamano como pista
+  } catch {}
+  return q; }
+const mejor = (a, b) => (a.ll - b.ll) || (a.bits - b.bits) || (a.hz - b.hz) || (a.kbps - b.kbps);
+const txtCalidad = q => q.ll ? `${q.ext.slice(1).toUpperCase()}${q.bits ? ' ' + q.bits + '-bit' : ''}${q.hz ? ' / ' + (q.hz / 1000) + ' kHz' : ''}` : `${q.ext.slice(1).toUpperCase()}${q.seg && q.kbps ? ' ' + q.kbps + ' kbps' : ''}`;
+// Palabras que hacen que dos canciones con el mismo nombre NO sean la misma version
+const VERSION = /\b(remix|mix|club|extended|edit|version|versi[oó]n|live|en vivo|ac[uú]stic[oa]?|acoustic|instrumental|radio|remaster(ed)?|demo|bonus|mashup|cover|sped up|slowed)\b/i;
+const mismaVersion = (t1, t2) => norm(sinFeat(t1).replace(/[\(\[][^\)\]]*[\)\]]/g, '')) === norm(sinFeat(t2).replace(/[\(\[][^\)\]]*[\)\]]/g, '')) &&
+  (VERSION.exec(t1) || [''])[0].toLowerCase() === (VERSION.exec(t2) || [''])[0].toLowerCase();
+
+/* ---------- arreglos de etiquetas (se proponen; se aplican solo si usted aprueba) ---------- */
+// Sin internet: separador de artistas "; ", artista del album vacio o "Various Artists", tildes como en la carpeta del artista
+function arreglosLocales(t, carpetaArt, sencillo) {
+  const c = {}, pr = principal(t.artist);
+  let artista = t.artist || '';
+  if (artista && /\//.test(artista) && !/^AC\/DC$/i.test(artista)) artista = artista.replace(/\s*\/\s*/g, '; ');
+  if (carpetaArt && pr && pr !== carpetaArt && norm(pr) === norm(carpetaArt)) artista = artista.replace(pr, carpetaArt);
+  if (artista !== (t.artist || '')) c.ARTIST = [t.artist || '', artista];
+  if (!t.albumartist || VARIOS.test(t.albumartist)) { if (sencillo || !/^1$/.test(t.compilation || '')) { const v = carpetaArt || pr; if (v) c.ALBUMARTIST = [t.albumartist || '', v] } }
+  else if (carpetaArt && norm(t.albumartist) === norm(carpetaArt) && t.albumartist !== carpetaArt) c.ALBUMARTIST = [t.albumartist, carpetaArt];
+  if (sencillo && /^1$/.test(t.compilation || '')) c.COMPILATION = [t.compilation, null];
+  return c; }
+// Con los datos oficiales del album: titulo (tildes, feat.), album, artista del album, ano y numero de pista si faltan
+function arreglosAlbum(t, o) {
+  const c = {}, disco = numero(t.disc) || 1, pista = numero(t.track);
+  const p = o.pistas.find(x => x.disco === disco && x.pista === pista && mismaVersion(x.titulo, t.title)) || (!pista && o.pistas.find(x => mismaVersion(x.titulo, t.title)));
+  const albOf = String(o.album || '').replace(/\s*-\s*(Single|EP)$/i, '');
+  if (t.album && albOf && norm(sinFeat(t.album)) === norm(sinFeat(albOf)) && t.album !== albOf) c.ALBUM = [t.album, albOf];
+  if (!anioDe(t.year) && /^(19|20)\d{2}$/.test(o.anio || '')) c.DATE = [t.year || '', o.anio];
+  if (o.artista && !VARIOS.test(o.artista)) {
+    if (!t.albumartist || VARIOS.test(t.albumartist)) c.ALBUMARTIST = [t.albumartist || '', o.artista];
+    else if (norm(t.albumartist) === norm(o.artista) && t.albumartist !== o.artista) c.ALBUMARTIST = [t.albumartist, o.artista]; }
+  if (p) {
+    if (p.titulo && p.titulo !== t.title) c.TITLE = [t.title, p.titulo];
+    if (p.artista && norm(p.artista) === norm(t.artist) && p.artista !== t.artist) c.ARTIST = [t.artist, p.artista];
+    if (!pista) c.TRACKNUMBER = [t.track || '', String(p.pista)]; }
+  return c; }
+function arreglosSencillo(t, s) {
+  const c = {};
+  if (s.titulo && s.titulo !== t.title && mismaVersion(s.titulo, t.title)) c.TITLE = [t.title, s.titulo];
+  if (s.artista && norm(s.artista) === norm(t.artist) && s.artista !== t.artist) c.ARTIST = [t.artist, s.artista];
+  if (!anioDe(t.year) && /^(19|20)\d{2}$/.test(s.anio || '')) c.DATE = [t.year || '', s.anio];
+  if (s.titulo && t.album && t.album !== s.titulo && norm(sinFeat(t.album)) === norm(sinFeat(t.title))) c.ALBUM = [t.album, sinFeat(s.titulo)];
+  return c; }
+
 /* ---------- armar el plan (no mueve nada) ---------- */
 const ETIQ = { pelicula: 'Películas', serie: 'Series', subtitulo: 'Subtítulos', album: 'Álbumes', sencillo: 'Sencillos', nuevo: 'Música para revisar (a _Nuevos)',
-  portada: 'Portadas', duplicado: 'Duplicados idénticos (a _Duplicados)' };
+  etiquetas: 'Etiquetas', reemplazo: 'Versión con menos calidad (a _Duplicados)', portada: 'Portadas', 'portada-web': 'Portadas de internet', 'portada-dentro': 'Portada adentro del sencillo', duplicado: 'Duplicados (a _Duplicados)' };
 function corto(p) {
   const raices = [[PELIS, 'Descargas\\Movies'], [SERIES, 'Descargas\\Series'], [NUEVOS, 'Music\\_Nuevos'], [MUSIC, 'Music'], [DUPS, '_Duplicados'],
     [path.join(SOULSEEK, 'complete'), 'Soulseek'], [SOULSEEK, 'Soulseek'], [DESCARGAS, 'Descargas']];
@@ -268,6 +498,23 @@ async function armarPlan() {
     const aud = fs_.filter(f => AUD.has(f.ext)); if (!aud.length) continue;
     if (dirsConVideo.has(lc(dir))) { revisar.push(`Audio junto a un video (no se tocó): ${corto(dir)}`); continue }
     for (const f of aud) canciones.push({ f, t: await etiquetas(f.ruta), suelto: esFija(dir) }); }
+  // ---- ETIQUETAS: comparar con iTunes/Deezer (solo FLAC, que es lo que se puede reescribir sin tocar el audio) ----
+  let consultas = 0;
+  const gruposEt = new Map();
+  for (const c of canciones) if (c.f.ext === '.flac' && c.t.title && (c.t.artist || c.t.albumartist)) {
+    const k = lc(c.f.dir) + '|' + norm(c.t.album); if (!gruposEt.has(k)) gruposEt.set(k, []); gruposEt.get(k).push(c) }
+  for (const g of gruposEt.values()) {
+    const t0 = g[0].t, art = (t0.albumartist && !VARIOS.test(t0.albumartist)) ? t0.albumartist : principal(t0.artist);
+    const album = (t0.album || '').trim(), sencillo = !album || (g.length < 3 && norm(sinFeat(album).replace(/\s*[-–(\[]\s*(single|sencillo|ep)\s*[)\]]?\s*$/i, '')) === norm(sinFeat(t0.title)));
+    let oficial = null;
+    if (consultas < MAX_BUSQ) { consultas++; oficial = await (sencillo ? datosSencillo(art, t0.title) : datosAlbum(art, album)).catch(() => null) }
+    for (const c of g) {
+      const cam = arreglosLocales(c.t, artistas.get(norm(art)) || '', sencillo);
+      if (oficial) Object.assign(cam, sencillo ? arreglosSencillo(c.t, oficial) : arreglosAlbum(c.t, oficial));
+      for (const k of Object.keys(cam)) if (cam[k][0] === cam[k][1]) delete cam[k];
+      if (Object.keys(cam).length) { c.cambios = cam; c.fuente = oficial ? oficial.fuente : '';
+        const M = { TITLE: 'title', ARTIST: 'artist', ALBUMARTIST: 'albumartist', ALBUM: 'album', DATE: 'year', TRACKNUMBER: 'track', DISCNUMBER: 'disc', COMPILATION: 'compilation' };
+        c.t = Object.assign({}, c.t); for (const [k, v] of Object.entries(cam)) if (M[k]) c.t[M[k]] = v[1] == null ? '' : v[1]; } } }
   // Cuantas canciones del mismo album hay en cada carpeta (si son 3 o mas, es album aunque una se llame igual que el album)
   const cuenta = new Map(); for (const c of canciones) { const k = lc(c.f.dir) + '|' + norm(c.t.album); cuenta.set(k, (cuenta.get(k) || 0) + 1) }
   // Primero se decide el destino de cada cancion
@@ -303,18 +550,37 @@ async function armarPlan() {
   const yaHay = new Map();
   async function enCarpeta(d) { if (!yaHay.has(d)) yaHay.set(d, await archivosDe(d)); return yaHay.get(d) }
   const portadaPara = new Map();  // carpeta de album destino -> {f, ...}
+  const apartadas = new Set();      // canciones de la biblioteca que se van a cambiar por una mejor
+  const porWeb = [], porDentro = []; // portadas para buscar en internet
   for (const x of planM) {
     const { f, t } = x.c;
     if (x.tipo === 'album' || x.tipo === 'sencillo') {
       const d = path.dirname(x.dest), hay = await enCarpeta(d);
       const pref = x.tipo === 'album' ? x.pref + ' - ' : null;
-      const misma = hay.find(n => AUD.has(lc(path.extname(n))) && !mismo(path.join(d, n), x.dest) &&
-        (pref ? n.startsWith(pref) : norm(path.basename(n, path.extname(n))) === norm(x.titulo)));
+      const misma = hay.find(n => AUD.has(lc(path.extname(n))) && !apartadas.has(lc(path.join(d, n))) &&
+        (pref ? n.startsWith(pref) : mismaVersion(path.basename(n, path.extname(n)), x.titulo)));
       if (misma) {
-        if (await identicos(f.ruta, path.join(d, misma))) agrega('duplicado', f, aDuplicados(f.ruta), 'idéntico bit a bit a ' + corto(path.join(d, misma)), 'Duplicados idénticos');
-        else revisar.push(`En ${corto(d)} ya está «${misma}» (otra versión o formato; no se tocó): ${corto(f.ruta)}`);
-        continue; } }
-    if (!(await destinoLibre(x.tipo, f, x.dest, x.nota, x.lote))) continue;
+        const otra = path.join(d, misma);
+        if (await identicos(f.ruta, otra)) { agrega('duplicado', f, aDuplicados(f.ruta), 'idéntico bit a bit a ' + corto(otra), 'Duplicados'); continue }
+        const tOtra = (await etiquetas(otra)).title || misma.replace(/^\d{1,2}(-\d{1,2})? - /, '').replace(/\.[^.]+$/, '');
+        if (!mismaVersion(t.title || x.titulo, tOtra)) { revisar.push(`En ${corto(d)} ya está «${misma}» y parece otra versión (no se tocó): ${corto(f.ruta)}`); continue }
+        const [qn, qv] = await Promise.all([calidad(f.ruta), calidad(otra)]);
+        if (qn.seg && qv.seg && Math.abs(qn.seg - qv.seg) > 10) { revisar.push(`En ${corto(d)} ya está «${misma}» pero dura distinto (¿otra versión?; no se tocó): ${corto(f.ruta)}`); continue }
+        if (mejor(qn, qv) <= 0) { agrega('duplicado', f, aDuplicados(f.ruta), `ya tiene «${misma}» con igual o mejor calidad (${txtCalidad(qv)}; esta es ${txtCalidad(qn)})`, 'Duplicados'); continue }
+        // La nueva es mejor: la de la biblioteca se aparta a _Duplicados y la nueva entra en su lugar
+        const so = await fsp.stat(otra);
+        if (!agrega('reemplazo', { ruta: otra, tam: so.size, mt: so.mtimeMs }, aDuplicados(otra), `se cambia por una mejor: ${txtCalidad(qn)} en vez de ${txtCalidad(qv)}`, x.lote)) continue;
+        apartadas.add(lc(otra));
+        if (mismo(otra, x.dest)) { if (!agrega(x.tipo, f, x.dest, x.nota, x.lote)) continue }
+        else if (!(await destinoLibre(x.tipo, f, x.dest, x.nota, x.lote))) continue; }
+      else if (!(await destinoLibre(x.tipo, f, x.dest, x.nota, x.lote))) continue; }
+    else if (!(await destinoLibre(x.tipo, f, x.dest, x.nota, x.lote))) continue;
+    if (x.c.cambios && Object.keys(x.c.cambios).length && f.ext === '.flac')
+      items.push({ i: items.length, tipo: 'etiquetas', grupo: ETIQ.etiquetas, de: null, a: x.dest, deC: 'Etiquetas' + (x.c.fuente ? ' según ' + x.c.fuente : ''), aC: corto(x.dest),
+        tam: 0, mt: 0, nota: '', lote: x.lote, cambios: x.c.cambios });
+    if (x.tipo === 'sencillo' && !t.foto) {
+      if (f.ext === '.flac') porDentro.push({ archivo: x.dest, artista: principal(t.artist) || x.art, titulo: t.title, lote: x.lote });
+      else revisar.push(`Sencillo ${f.ext.slice(1).toUpperCase()} sin portada adentro (por ahora solo se pone en FLAC): ${corto(f.ruta)}`) }
     if (x.tipo === 'album') { const d = path.dirname(x.dest); if (!portadaPara.has(d)) portadaPara.set(d, { origen: f.dir, cancion: f, t, lote: x.lote }) } }
   // Portadas: cover.jpg en cada carpeta de album (en Sencillos no, ahi va adentro de cada archivo)
   const imgUsadas = new Set();
@@ -328,7 +594,38 @@ async function armarPlan() {
     if (p.t.foto && p.t.foto.len > 10 * 1024 && p.t.foto.len < 20 * 1048576) {
       const dest = path.join(d, p.t.foto.mime === 'image/png' ? 'cover.png' : 'cover.jpg');
       agrega('portada', p.cancion, dest, 'sacada de la imagen que trae la canción', p.lote, { extraer: p.t.foto, tam: p.cancion.tam, mt: p.cancion.mt }); continue }
-    revisar.push(`Álbum sin portada: ${corto(d)} (se puede buscar con buscar-portadas.ps1)`); }
+    porWeb.push({ carpeta: d, artista: p.t.albumartist && !VARIOS.test(p.t.albumartist) ? p.t.albumartist : principal(p.t.artist), album: p.t.album, lote: p.lote }); }
+
+  // ---- PORTADAS QUE FALTAN EN LA BIBLIOTECA (albumes sin cover.jpg, sencillos FLAC sin imagen adentro) ----
+  const yaWeb = new Set(porWeb.map(x => lc(x.carpeta))), yaDentro = new Set(porDentro.map(x => lc(x.archivo)));
+  for (const art of await subcarpetas(MUSIC)) { if (/^_/.test(art)) continue;
+    for (const alb of await subcarpetas(path.join(MUSIC, art))) {
+      const d = path.join(MUSIC, art, alb), ns = await archivosDe(d);
+      // Etiquetas de la biblioteca: arreglos seguros sin internet (ver arreglosLocales)
+      for (const n of ns) if (lc(path.extname(n)) === '.flac' && !apartadas.has(lc(path.join(d, n))) && !items.some(x => x.tipo === 'etiquetas' && mismo(x.a, path.join(d, n)))) {
+        const t = await etiquetas(path.join(d, n)), cam = arreglosLocales(t, art, /^sencillos$/i.test(alb));
+        if (Object.keys(cam).length) items.push({ i: items.length, tipo: 'etiquetas', grupo: ETIQ.etiquetas, de: null, a: path.join(d, n), deC: 'Etiquetas', aC: corto(path.join(d, n)),
+          tam: 0, mt: 0, nota: '', lote: `Music\\${art}\\${alb}`, bib: true, cambios: cam }); }
+      if (/^sencillos$/i.test(alb)) {
+        for (const n of ns) if (lc(path.extname(n)) === '.flac' && !yaDentro.has(lc(path.join(d, n)))) {
+          const t = await etiquetas(path.join(d, n)); if (t.foto) continue;
+          porDentro.push({ archivo: path.join(d, n), artista: principal(t.artist) || art, titulo: t.title || path.basename(n, '.flac'), lote: `Music\\${art}\\${alb}`, bib: true }) }
+        continue; }
+      if (!ns.some(n => AUD.has(lc(path.extname(n)))) || ns.some(n => /^(cover|folder|front)\.(jpe?g|png)$/i.test(n)) || yaWeb.has(lc(d))) continue;
+      porWeb.push({ carpeta: d, artista: art, album: alb.replace(/\s*\((19|20)\d{2}\)\s*$/, ''), lote: `Music\\${art}\\${alb}`, bib: true }) } }
+  // Buscar en iTunes y Deezer (4 a la vez); lo nuevo primero
+  const tareas = porWeb.map(x => ({ x, web: true })).concat(porDentro.map(x => ({ x, web: false }))).sort((a, b) => (a.x.bib ? 1 : 0) - (b.x.bib ? 1 : 0));
+  if (tareas.length > MAX_BUSQ) revisar.push(`Faltan ${tareas.length} portadas; ahora se buscaron ${MAX_BUSQ}. Después de ponerlas, revise de nuevo para seguir.`);
+  const hechas = tareas.slice(0, MAX_BUSQ);
+  for (let k = 0; k < hechas.length; k += 4) await Promise.all(hechas.slice(k, k + 4).map(async ({ x, web }) => {
+    x.opciones = await buscarPortadas(x.artista, web ? x.album : '', web ? '' : x.titulo).catch(() => []) }));
+  for (const { x, web } of hechas) {
+    const a = web ? path.join(x.carpeta, 'cover.jpg') : x.archivo;
+    if (!x.opciones.length) { revisar.push(`No encontré portada en iTunes ni Deezer para ${corto(web ? x.carpeta : x.archivo)}`); continue }
+    if (web && usados.has(lc(path.resolve(a)))) continue;
+    if (web) usados.add(lc(path.resolve(a)));
+    items.push({ i: items.length, tipo: web ? 'portada-web' : 'portada-dentro', grupo: ETIQ[web ? 'portada-web' : 'portada-dentro'], de: null, a, deC: 'iTunes / Deezer',
+      aC: corto(a) + (web ? '' : ' (adentro; el audio no se toca)'), tam: 0, mt: 0, nota: '', lote: x.lote, bib: !!x.bib, opciones: x.opciones }); }
 
   if (items.length > MAX_PLAN) { revisar.unshift(`Hay ${items.length} cosas para mover; por seguridad solo se muestran las primeras ${MAX_PLAN}. Ordene estas y revise de nuevo.`); items.length = MAX_PLAN }
   const lotes = [...new Set(items.map(x => x.lote))].length;
@@ -339,7 +636,8 @@ async function armarPlan() {
 /* ---------- mover lo aprobado ---------- */
 let plan = null, armando = null, trabajando = false;
 async function moverUno(it) {
-  if (!ORIGENES.some(o => dentro(it.de, o)) || FUERA.some(f => dentro(it.de, f))) throw new Error('el origen está fuera de Descargas/Soulseek');
+  if (it.tipo === 'reemplazo') { if (!dentro(it.de, MUSIC) || !dentro(it.a, DUPS)) throw new Error('ruta fuera de lugar') }
+  else if (!ORIGENES.some(o => dentro(it.de, o)) || FUERA.some(f => dentro(it.de, f))) throw new Error('el origen está fuera de Descargas/Soulseek');
   if (!DESTINOS.some(d => dentro(it.a, d))) throw new Error('el destino está fuera de las bibliotecas');
   const st = await fsp.lstat(it.de).catch(() => null);
   if (!st || !st.isFile()) throw new Error('ya no está donde estaba');
@@ -360,26 +658,53 @@ async function borrarVacias(dirs, limites, quedan) {
         break; }
       x = path.dirname(x); } } }
 const fecha = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}` };
-async function aplicar(id, elegidos) {
+async function aplicar(id, elegidos, escogidas) {
   if (!plan || plan.id !== id) return { code: 409, obj: { error: 'Ese plan ya no es el último. Toque "Revisar descargas" de nuevo.' } };
   if (Date.now() - plan.creado > VIGENCIA) return { code: 409, obj: { error: 'El plan tiene más de 30 minutos. Toque "Revisar descargas" de nuevo.' } };
   const set = new Set((Array.isArray(elegidos) ? elegidos : []).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < plan.items.length));
   if (!set.size) return { code: 400, obj: { error: 'No escogió nada' } };
   if (set.size > MAX_PLAN) return { code: 400, obj: { error: 'Demasiados a la vez' } };
-  const lista = plan.items.filter(x => set.has(x.i)).sort((a, b) => (b.extraer ? 1 : 0) - (a.extraer ? 1 : 0)); // portadas de adentro primero
+  // Orden: 1) portadas que vienen adentro de una cancion, 2) apartar la version peor de la biblioteca, 3) mover,
+  // 4) corregir etiquetas, 5) portadas de internet (cuando ya existen las carpetas y archivos)
+  const orden = x => x.extraer ? 0 : x.tipo === 'reemplazo' ? 1 : x.tipo === 'etiquetas' ? 3 : x.tipo === 'portada-web' ? 4 : x.tipo === 'portada-dentro' ? 5 : 2;
+  const lista = plan.items.filter(x => set.has(x.i)).sort((a, b) => orden(a) - orden(b) || a.i - b.i);
   plan = null; // un plan se usa una sola vez
-  const reg = { fecha: new Date().toISOString(), movidos: [], creados: [], errores: [], quedan: [] };
+  const esc = escogidas && typeof escogidas === 'object' ? escogidas : {};
+  const reg = { fecha: new Date().toISOString(), movidos: [], creados: [], incrustadas: [], errores: [], quedan: [] };
+  const fallaron = new Set(); // si no se pudo mover una cancion, no se le cambia nada adentro
   for (const it of lista) {
-    try { const r = await moverUno(it); (r === 'creado' ? reg.creados : reg.movidos).push({ tipo: it.tipo, de: it.de, a: it.a }) }
-    catch (e) { reg.errores.push({ de: it.de, a: it.a, error: e.message }) } }
+    try {
+      if (it.tipo === 'etiquetas') {
+        if (fallaron.has(lc(it.a))) throw new Error('no se movió, así que no se le cambiaron las etiquetas');
+        if (!dentro(it.a, MUSIC) || lc(path.extname(it.a)) !== '.flac' || !(await existe(it.a))) throw new Error('la canción no está en su lugar');
+        const r = await etiquetasNuevas(it.a, Object.fromEntries(Object.entries(it.cambios).map(([k, v]) => [k, v[1]])));
+        reg.incrustadas.push({ tipo: 'etiquetas', archivo: it.a, respaldo: r.respaldo, sha: r.sha }); continue; }
+      if (it.opciones) {
+        const k = esc[it.i] == null ? 0 : Number(esc[it.i]); if (k === -1) continue;
+        const op = it.opciones[k]; if (!op) throw new Error('portada no válida');
+        if (!dentro(it.a, MUSIC)) throw new Error('fuera de la música');
+        if (fallaron.has(lc(it.a))) throw new Error('no se movió, así que no se le puso portada');
+        const img = await bajarImagen(op.grande);
+        if (it.tipo === 'portada-web') {
+          const a = img.mime === 'image/png' ? it.a.replace(/\.jpg$/i, '.png') : it.a;
+          if (await existe(it.a) || await existe(a)) throw new Error('ya tiene portada');
+          if (!(await existe(path.dirname(it.a)))) throw new Error('la carpeta del álbum no existe');
+          await fsp.writeFile(a, img.bytes, { flag: 'wx' }); reg.creados.push({ tipo: it.tipo, de: op.grande, a });
+        } else {
+          if (lc(path.extname(it.a)) !== '.flac' || !(await existe(it.a))) throw new Error('el sencillo no está en su lugar');
+          const r = await portadaAdentro(it.a, img); reg.incrustadas.push({ tipo: 'portada', archivo: it.a, respaldo: r.respaldo, sha: r.sha }) }
+        continue; }
+      const r = await moverUno(it); (r === 'creado' ? reg.creados : reg.movidos).push({ tipo: it.tipo, de: it.de, a: it.a }) }
+    catch (e) { if (it.de) fallaron.add(lc(it.a)); reg.errores.push({ de: it.de || it.a, a: it.a, error: e.message }) } }
+
   await borrarVacias(reg.movidos.map(m => path.dirname(m.de)), ORIGENES, reg.quedan);
   await fsp.mkdir(REGISTROS, { recursive: true });
   reg.archivo = `registro-${fecha()}.json`;
   await fsp.writeFile(path.join(REGISTROS, reg.archivo), JSON.stringify(reg, null, 1), 'utf8');
-  log(`Ordenar: ${reg.movidos.length} movidos, ${reg.creados.length} portadas creadas, ${reg.errores.length} errores (${reg.archivo})`);
+  log(`Ordenar: ${reg.movidos.length} movidos, ${reg.creados.length} portadas creadas, ${reg.incrustadas.length} portadas adentro, ${reg.errores.length} errores (${reg.archivo})`);
   return { code: 200, obj: resumen(reg) }; }
-const resumen = r => ({ archivo: r.archivo, fecha: r.fecha, deshecho: !!r.deshecho, movidos: r.movidos.map(m => ({ tipo: m.tipo, de: corto(m.de), a: corto(m.a) })),
-  creados: r.creados.map(m => corto(m.a)), errores: r.errores.map(m => ({ de: corto(m.de), error: m.error })), quedan: r.quedan });
+const resumen = r => ({ etiquetas: (r.incrustadas || []).filter(m => m.tipo === 'etiquetas').length, archivo: r.archivo, fecha: r.fecha, deshecho: !!r.deshecho, movidos: r.movidos.map(m => ({ tipo: m.tipo, de: corto(m.de), a: corto(m.a) })),
+  creados: r.creados.map(m => corto(m.a)), incrustadas: (r.incrustadas || []).filter(m => m.tipo !== 'etiquetas').map(m => corto(m.archivo)), errores: r.errores.map(m => ({ de: corto(m.de), error: m.error })), quedan: r.quedan });
 async function ultimo() {
   const ns = (await fsp.readdir(REGISTROS).catch(() => [])).filter(n => /^registro-\d{8}-\d{6}\.json$/.test(n)).sort();
   if (!ns.length) return null;
@@ -389,9 +714,17 @@ async function deshacer(archivo) {
   if (!reg || reg.archivo !== archivo) return { code: 409, obj: { error: 'Solo se puede deshacer lo último que se movió.' } };
   if (reg.deshecho) return { code: 409, obj: { error: 'Eso ya se deshizo.' } };
   const r = { devueltos: 0, errores: [], quedan: [] };
+  // Primero se devuelve el original de los archivos a los que se les cambio algo adentro (la copia que se guardo)
+  for (const m of [...(reg.incrustadas || [])].reverse()) {
+    try {
+      if (!dentro(m.archivo, MUSIC) || !dentro(m.respaldo, RESPALDO)) throw new Error('ruta fuera de lugar');
+      if (!(await existe(m.respaldo))) throw new Error('no encontré la copia del original');
+      if (!(await existe(m.archivo))) throw new Error('ya no está en ' + corto(m.archivo));
+      await restaurarFlac(m.archivo, m.respaldo, m.sha); r.devueltos++;
+    } catch (e) { r.errores.push({ de: corto(m.archivo), error: e.message }) } }
   for (const m of [...reg.movidos].reverse()) {
     try {
-      if (!ORIGENES.some(o => dentro(m.de, o)) || !DESTINOS.some(d => dentro(m.a, d))) throw new Error('ruta fuera de lugar');
+      if (!(ORIGENES.some(o => dentro(m.de, o)) || (m.tipo === 'reemplazo' && dentro(m.de, MUSIC))) || !DESTINOS.some(d => dentro(m.a, d))) throw new Error('ruta fuera de lugar');
       if (!(await existe(m.a))) throw new Error('ya no está en ' + corto(m.a));
       if (await existe(m.de)) throw new Error('ya hay algo en ' + corto(m.de));
       await fsp.mkdir(path.dirname(m.de), { recursive: true }); await fsp.rename(m.a, m.de); r.devueltos++;
@@ -418,7 +751,8 @@ async function atender(req, res, u) {
     if (p === '/api/ordenar/aplicar' && m === 'POST') {
       const b = await cuerpo(req) || {};
       if (trabajando || armando) return enviarJson(res, 409, { error: 'Ya hay algo en curso; espere un momento.' });
-      trabajando = true; try { const r = await aplicar(String(b.id || ''), b.items); return enviarJson(res, r.code, r.obj) } finally { trabajando = false } }
+      trabajando = true; try {
+      const r = await aplicar(String(b.id || ''), b.items, b.portadas); return enviarJson(res, r.code, r.obj) } finally { trabajando = false } }
     if (p === '/api/ordenar/ultimo' && m === 'GET') { const r = await ultimo(); return enviarJson(res, 200, r ? resumen(r) : null) }
     if (p === '/api/ordenar/deshacer' && m === 'POST') {
       const b = await cuerpo(req) || {};

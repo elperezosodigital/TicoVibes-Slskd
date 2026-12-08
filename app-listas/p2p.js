@@ -41,6 +41,22 @@ function multipart(campos) {
 class ErrorRed extends Error { constructor(m, code) { super(m); this.code = code } }
 const caido = (nombre, r) => new ErrorRed(r.code === 503 || r.code === 504 ? `${nombre} no responde (¿esta abierto?)` : r.code === 401 || r.code === 403 ? `${nombre} rechazo el usuario o la clave` : `${nombre} respondio con error ${r.code}`, r.code);
 
+// Hash (btih) de un magnet, en hexadecimal. Si es un enlace de Prowlarr en este server (redirige al magnet), se pregunta a donde va.
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function btih(magnet) {
+  const m = /xt=urn:btih:([0-9a-z]+)/i.exec(magnet || ''); if (!m) return '';
+  let v = m[1].toUpperCase(); if (/^[0-9A-F]{40}$/.test(v)) return v.toLowerCase();
+  if (!/^[A-Z2-7]{32}$/.test(v)) return '';
+  let bits = ''; for (const c of v) bits += B32.indexOf(c).toString(2).padStart(5, '0');
+  return bits.match(/.{4}/g).map(b => parseInt(b, 2).toString(16)).join(''); }
+async function hashDe(url) {
+  if (/^magnet:/i.test(url)) return btih(url);
+  let u; try { u = new URL(url) } catch { return '' }
+  if (u.protocol !== 'http:' || !/^(127\.0\.0\.1|localhost)$/.test(u.hostname)) return '';
+  const r = await pedir(new URL(u.origin), 'GET', u.pathname + u.search, { headers: { Accept: '*/*' } });
+  const loc = String((r.headers && r.headers.location) || '');
+  return r.code >= 300 && r.code < 400 ? btih(loc) : ''; }
+
 /* ---------- AirDC++ (Direct Connect) ---------- */
 const airdc = {
   id: 'airdc', nombre: 'DC++', programa: 'AirDC++',
@@ -137,15 +153,29 @@ const qbt = {
       if (!r || !r.fileUrl || !/^(magnet:|https?:)/i.test(r.fileUrl)) continue;
       out.push({ k: crypto.createHash('sha1').update(r.fileUrl).digest('hex').slice(0, 16), n: r.fileName, dir: String(r.siteUrl || '').replace(/^https?:\/\/(www\.)?/, '').replace(/\/.*$/, ''),
         size: r.fileSize > 0 ? r.fileSize : 0, ext: '', ll: llEnNombre(r.fileName), carpeta: true, fuentes: r.nbSeeders > 0 ? r.nbSeeders : 0, libre: r.nbSeeders > 0,
-        pares: r.nbLeechers > 0 ? r.nbLeechers : 0, sitio: r.siteUrl || '', _url: r.fileUrl }); }
+        pares: r.nbLeechers > 0 ? r.nbLeechers : 0, sitio: r.siteUrl || '', _url: r.fileUrl, _motor: String(r.engineName || '') }); }
     out.sort((a, b) => b.fuentes - a.fuentes);
     return out; },
+  // qBittorrent 5.x contesta {success_count, failure_count, pending_count} cuando agrega algo, y 409 cuando no agrega nada
+  // (por ejemplo porque ya tenia ese torrent). Antes se leia la palabra "fail" de "failure_count" y se daba por fallo lo que si entro.
   async descargar(r) {
     if (!this.catLista) { try { await this.api('POST', '/torrents/createCategory', { body: form({ category: this.cat }), tipo: 'application/x-www-form-urlencoded' }) } catch {} this.catLista = true }
-    const m = multipart({ urls: r._url, category: this.cat });
-    const t = await this.api('POST', '/torrents/add', { body: m.body, tipo: m.tipo, crudo: true });
-    if (/fail/i.test(t || '')) throw new ErrorRed('qBittorrent no pudo agregar ese torrent');
+    const campos = { urls: r._url, category: this.cat };
+    // Algunos buscadores (LimeTorrents y otros) dan la pagina web del torrent, no el torrent: ese mismo buscador de qBittorrent la abre y saca el torrent.
+    if (r._motor && !/^magnet:/i.test(r._url)) campos.downloader = r._motor;
+    const m = multipart(campos);
+    let t;
+    try { t = await this.api('POST', '/torrents/add', { body: m.body, tipo: m.tipo, crudo: true }) }
+    catch (e) { if (e instanceof ErrorRed && e.code === 409) return this.yaLoTiene(r._url); throw e }
+    const o = json(t);
+    if (o && typeof o === 'object') { if ((o.success_count || 0) + (o.pending_count || 0) > 0) return {}; return this.yaLoTiene(r._url) }
+    if (/^\s*fails/i.test(t || '')) return this.yaLoTiene(r._url);   // qBittorrent viejo
     return {}; },
+  // Si qBittorrent no lo agrego, se mira si es porque ya lo tiene (mismo hash). Si no, es un fallo de verdad.
+  async yaLoTiene(url) {
+    const h = await hashDe(url);
+    if (h) { const ts = await this.api('GET', `/torrents/info?${form({ hashes: h })}`).catch(() => null); if (Array.isArray(ts) && ts.length) return { ya: true } }
+    throw new ErrorRed('qBittorrent no pudo agregar ese torrent', 409); },
   async descargas() {
     const ts = (await this.api('GET', `/torrents/info?${form({ category: this.cat })}`)) || [];
     return ts.map(x => ({ red: this.id, id: x.hash, n: x.name, size: x.size || 0, pct: Math.round(100 * (x.progress || 0)),
@@ -293,7 +323,7 @@ setInterval(() => { for (const r of Object.values(REDES)) bombear(r) }, 1000).un
 function vista(b) {
   const red = REDES[b.red];
   return { id: b.id, red: b.red, q: b.q, estado: b.estado === 'cola_red' ? 'buscando' : b.estado, pos: b.estado === 'cola' ? red.cola.indexOf(b.id) + 1 : 0, msg: b.msg,
-    res: b.res.map(({ _url, ...r }) => r) }; }
+    res: b.res.map(({ _url, _motor, ...r }) => r) }; }
 
 /* ---------- estado de las redes (se guarda 20 s) ---------- */
 let estadoCache = null, estadoT = 0, estadoEnCurso = null;
@@ -345,7 +375,7 @@ async function atender(req, res, u) {
     if (!r) return enviar(res, 404, { error: 'ese resultado ya no esta' });
     const red = REDES[b.red], dk = red.id + '|' + r.k;
     if (descargadas.has(dk)) return enviar(res, 200, { ok: true, repetida: true });
-    try { await red.descargar(r); descargadas.add(dk); log(`Descarga pedida en ${red.programa}: ${r.n}`); return enviar(res, 200, { ok: true }) }
+    try { const o2 = (await red.descargar(r)) || {}; descargadas.add(dk); log(`${o2.ya ? 'Ya estaba en' : 'Descarga pedida en'} ${red.programa}: ${r.n}`); return enviar(res, 200, { ok: true, ya: !!o2.ya }) }
     catch (e) { log(`Descarga en ${red.programa} fallo: ${e && e.message} (${r.n})`); return enviar(res, 502, { error: e instanceof ErrorRed ? e.message : 'no se pudo pedir la descarga' }) } }
   return enviar(res, 404, { error: 'no existe' }); }
 

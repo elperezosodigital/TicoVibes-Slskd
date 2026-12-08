@@ -112,7 +112,10 @@ const arts=a=>(a||'').split(/,|&| y | x /i).map(norm).filter(Boolean);
 const keyOf=s=>norm(s.t)+'|'+norm(s.a);
 function uuid(){return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c=='x'?r:(r&3|8)).toString(16)})}
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2500)}
-async function api(p,o){const r=await fetch(p,o);const tx=await r.text();if(!r.ok)throw new Error(tx||r.status);return tx?JSON.parse(tx):null}
+async function api(p,o,ms=20000){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);
+  try{const r=await fetch(p,Object.assign({},o,{signal:c.signal}));const tx=await r.text();if(!r.ok){const e=new Error(tx||r.status);e.status=r.status;throw e}return tx?JSON.parse(tx):null}
+  finally{clearTimeout(t)}}
+const dormir=ms=>new Promise(r=>setTimeout(r,ms));
 const arr=x=>Array.isArray(x)?x:(x==null?[]:[x]);
 function store(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k)||'null');localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}
 
@@ -200,11 +203,21 @@ $('#soloLL').onclick=()=>{soloLL=!soloLL;$('#soloLL').classList.toggle('on',solo
 $('#btnBuscar').onclick=()=>{fromSong=null;buscar()}; $('#q').onkeydown=e=>{if(e.key=='Enter'){fromSong=null;buscar()}};
 const OPEN={};
 const qDe=s=>`${s.a.split(/,|&/)[0].trim()} ${s.t.replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]/ig,'')}`.trim();
-async function hacerBusqueda(q,onUpd,vivo,id=uuid()){
-  await api('/api/v0/searches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,searchText:q})});
-  let res=[];for(let i=0;i<20&&vivo();i++){await new Promise(r=>setTimeout(r,1500));
-    try{res=aplanar(await api(`/api/v0/searches/${id}/responses`));const st=await api(`/api/v0/searches/${id}`);const done=/Completed/.test(st.state);onUpd(res,done);if(done)break}catch(e){}}
+/* Las búsquedas van a una cola en el servidor: pocas a la vez para que Soulseek no las frene.
+   Mientras esperan turno, la página solo pregunta el estado (liviano) cada 2 s; los resultados se piden solo cuando cambian. */
+async function iniciarBusqueda(q,id,prio){for(let k=0;;k++){
+  try{return await api('/api/v0/searches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,searchText:q,prio:prio?1:0})})}
+  catch(e){if(e.status!=429||k>=30)throw e;await dormir(4000)}}}
+async function seguirBusqueda(id,onUpd,vivo){let res=[],n=-1,activa=0,pos=0;const t0=Date.now();
+  while(vivo()){await dormir(pos>6?4000:2000);if(!vivo())break;
+    let st;try{st=await api(`/api/v0/searches/${id}`)}catch(e){if(e.status==404)throw e;if(Date.now()-t0>15*60e3)break;continue}
+    const est=String(st&&st.state||''),done=/Completed/.test(est)||st.isComplete===true;
+    if(!done&&/Queued|Starting|Requested/.test(est)){pos=st.posicion||-1;onUpd(res,false,pos);if(Date.now()-t0>30*60e3)break;continue}
+    pos=0;if(!activa)activa=Date.now();
+    if(done||st.responseCount==null||st.responseCount!==n){try{res=aplanar(await api(`/api/v0/searches/${id}/responses`));n=st.responseCount}catch(e){}}
+    onUpd(res,done,0);if(done||Date.now()-activa>120e3)break}
   return res}
+async function hacerBusqueda(q,onUpd,vivo,id=uuid(),prio=false){await iniciarBusqueda(q,id,prio);return seguirBusqueda(id,onUpd,vivo)}
 async function pedirDescarga(r,song){await api('/api/v0/transfers/downloads/'+encodeURIComponent(r.u),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([{filename:r.fn,size:r.size}])});
   if(song){MINE[keyOf(song)]={username:r.u,filename:r.fn};store('tv-mine',MINE)}}
 function calidad(r){return r.ll?`${r.ext.toUpperCase()}${r.bd?' '+r.bd+'-bit':''}${r.sr?' / '+(r.sr/1000)+' kHz':''}`:`${r.ext.toUpperCase()}${r.br?' '+r.br+' kbps':''}`}
@@ -216,28 +229,39 @@ function panelHTML(i){const o=OPEN[i];const vis=o.res.filter(r=>!soloLL||r.ll);c
 function lupasGuardadas(){return store('tv-lupas')||{}}
 function guardarLupa(s,id){const L=lupasGuardadas();if(id)L[keyOf(s)]={id,t:Date.now()};else delete L[keyOf(s)];
   for(const k in L)if(Date.now()-L[k].t>6*3600e3)delete L[k]; store('tv-lupas',L)}
-function msgDe(res,done){const n=res.filter(r=>!soloLL||r.ll).length;
+function msgDe(res,done,pos){const n=res.filter(r=>!soloLL||r.ll).length;
+  if(!res.length&&!done&&pos)return pos>0?`En espera (puesto ${pos} en la fila)…`:'En espera…';
   return res.length?`${n} ${soloLL?'sin pérdida':'archivos'}${done?'':' · sigue buscando…'}`+(soloLL&&!n?` (hay ${res.length} en otros formatos: quite el filtro en Buscar)`:''):(done?'No se encontró nada':'Buscando en Soulseek…')}
-async function retomarLupas(){const L=lupasGuardadas();
-  for(let i=0;i<LIST.length;i++){const g=L[keyOf(LIST[i])];if(!g)continue;
-    const o=OPEN[i]&&OPEN[i].id==g.id?OPEN[i]:{res:[],msg:'Recuperando resultados…',conf:null,ok:{},id:g.id,open:false,done:false};OPEN[i]=o;
-    try{o.res=aplanar(await api(`/api/v0/searches/${g.id}/responses`));const st=await api(`/api/v0/searches/${g.id}`);o.done=/Completed/.test(st.state);o.msg=msgDe(o.res,o.done)}
-    catch(e){delete OPEN[i];guardarLupa(LIST[i],null)}}
-  pintarLista(); if(Object.values(OPEN).some(o=>!o.done)){clearTimeout(retomarLupas._t);retomarLupas._t=setTimeout(retomarLupas,3000)}}
+/* Recupera las lupas guardadas (por ejemplo, si el teléfono suspendió la página). Una sola vuelta a la vez,
+   y solo pregunta por las que no han terminado ni están siendo seguidas ya. */
+let RETOMANDO=false;
+async function retomarLupas(){if(RETOMANDO)return;RETOMANDO=true;
+  try{const L=lupasGuardadas();
+    for(let i=0;i<LIST.length;i++){const g=L[keyOf(LIST[i])];if(!g)continue;
+      const cur=OPEN[i]&&OPEN[i].id==g.id?OPEN[i]:null; if(cur&&(cur.done||cur.vivo))continue;
+      const o=cur||{res:[],msg:'Recuperando resultados…',conf:null,ok:{},id:g.id,open:false,done:false,n:-1};OPEN[i]=o;
+      try{const st=await api(`/api/v0/searches/${g.id}`);const est=String(st&&st.state||'');o.done=/Completed/.test(est)||st.isComplete===true;
+        const espera=!o.done&&/Queued|Starting|Requested/.test(est);
+        if(!espera&&(o.done||st.responseCount==null||st.responseCount!==o.n)){o.res=aplanar(await api(`/api/v0/searches/${g.id}/responses`));o.n=st.responseCount}
+        o.msg=msgDe(o.res,o.done,espera?(st.posicion||-1):0)}
+      catch(e){if(e.status==404){delete OPEN[i];guardarLupa(LIST[i],null)}else{o.msg='No se pudo recuperar; toque la lupa para buscar de nuevo';o.done=true}}}
+    pintarLista()}
+  finally{RETOMANDO=false}
+  clearTimeout(retomarLupas._t); if(Object.values(OPEN).some(o=>!o.done&&!o.vivo))retomarLupas._t=setTimeout(retomarLupas,4000)}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&$('#s-listas').classList.contains('on'))retomarLupas()});
-async function buscarAqui(i){const s=LIST[i];const id=uuid();const o={res:[],msg:'Buscando en Soulseek…',conf:null,ok:{},id,open:false,done:false};OPEN[i]=o;guardarLupa(s,id);pintarLista();
-  try{await hacerBusqueda(qDe(s),(res,done)=>{o.res=res;o.done=done;o.msg=msgDe(res,done);if(OPEN[i]===o)pintarLista()},()=>OPEN[i]===o,id)}
-  catch(e){o.msg='No se pudo buscar (¿slskd está encendido?)'}
-  o.done=true; if(OPEN[i]===o){if(!o.res.length)o.msg='No se encontró nada';pintarLista()}}
+async function buscarAqui(i){const s=LIST[i];const id=uuid();const o={res:[],msg:'En espera…',conf:null,ok:{},id,open:false,done:false,vivo:true};OPEN[i]=o;guardarLupa(s,id);pintarLista();
+  try{await hacerBusqueda(qDe(s),(res,done,pos)=>{o.res=res;o.done=done;o.msg=msgDe(res,done,pos);if(OPEN[i]===o)pintarLista()},()=>OPEN[i]===o,id)}
+  catch(e){o.msg=e.status==404?'La búsqueda se perdió; toque para buscar de nuevo':'No se pudo buscar (¿slskd está encendido?)'}
+  o.vivo=false;o.done=true; if(OPEN[i]===o){if(!o.res.length&&!/No se pudo|perdió/.test(o.msg))o.msg='No se encontró nada';pintarLista()}}
 async function buscar(){
   const q=$('#q').value.trim(); if(!q)return; const id=uuid(); busq=id; RES=[]; pintarRes(); store('tv-busq',{id,q,song:fromSong});
   $('#estadoBusq').textContent='Buscando en Soulseek…';
-  try{await api('/api/v0/searches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,searchText:q})})}catch(e){$('#estadoBusq').textContent='No se pudo buscar (¿slskd está encendido?)';return}
-  for(let i=0;i<20&&busq==id;i++){await new Promise(r=>setTimeout(r,1500));
-    try{const r=await api(`/api/v0/searches/${id}/responses`);RES=aplanar(r);pintarRes();
-      const s=await api(`/api/v0/searches/${id}`);$('#estadoBusq').textContent=`${RES.length} archivos encontrados${/Completed/.test(s.state)?'':' · sigue buscando…'}`;if(/Completed/.test(s.state))break}catch(e){}}
+  const upd=(res,done,pos)=>{if(busq!=id)return;RES=res;pintarRes();
+    $('#estadoBusq').textContent=!res.length&&!done&&pos?(pos>0?`En espera (puesto ${pos} en la fila)…`:'En espera…'):`${res.length} archivos encontrados${done?'':' · sigue buscando…'}`};
+  try{await hacerBusqueda(q,upd,()=>busq==id,id,true)}
+  catch(e){if(busq==id)$('#estadoBusq').textContent='No se pudo buscar (¿slskd está encendido?)'}
 }
-function aplanar(rs){const out=[];for(const r of rs||[])for(const f of r.files||[]){const ext=(f.extension||f.filename.split('.').pop()||'').toLowerCase().replace('.','');if(!AUD.includes(ext))continue;
+function aplanar(rs){const out=[];for(const r of arr(rs))for(const f of r.files||[]){const ext=(f.extension||f.filename.split('.').pop()||'').toLowerCase().replace('.','');if(!AUD.includes(ext))continue;
   out.push({u:r.username,free:r.hasFreeUploadSlot,spd:r.uploadSpeed||0,ql:r.queueLength||0,fn:f.filename,size:f.size,ext,bd:f.bitDepth||0,sr:f.sampleRate||0,br:f.bitRate||0,len:f.length||0,ll:LL.includes(ext)})}
   out.sort((a,b)=>(b.ll-a.ll)||(b.bd-a.bd)||(b.sr-a.sr)||(b.br-a.br)||(b.free-a.free)||(b.spd-a.spd)||(a.ql-b.ql));return out}
 const mb=b=>(b/1048576).toFixed(1)+' MB', mm=s=>s?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'';
@@ -273,13 +297,18 @@ $('#descargas').onclick=async e=>{
   const ot=e.target.closest('button[data-otra]'); if(ot){const x=XFERS[+ot.dataset.otra];if(!x)return;const s=cancionDe(x);fromSong=s;
     $('#q').value=s?qDe(s):x.filename.split(/[\\/]/).pop().replace(/\.[^.]+$/,'').replace(/^\d{1,3}[\s.\-_]+/,'').replace(/[_]+/g,' ');
     go('buscar');buscar()}};
-setInterval(async()=>{if($('#s-desc').classList.contains('on'))cargarDescargas();else if($('#s-listas').classList.contains('on')&&Object.keys(MINE).length){await traerXfers();pintarLista()}},4000);
+let REFRESCANDO=false;
+setInterval(async()=>{if(REFRESCANDO)return;REFRESCANDO=true;
+  try{if($('#s-desc').classList.contains('on'))await cargarDescargas();else if($('#s-listas').classList.contains('on')&&Object.keys(MINE).length){await traerXfers();pintarLista()}}
+  finally{REFRESCANDO=false}},4000);
 setInterval(async()=>{try{await cargarLib();if($('#s-listas').classList.contains('on'))pintarLista()}catch(e){}},120000);
 
-async function retomarBusqueda(){const b=store('tv-busq');if(!b||!b.id)return;
-  try{const r=await api(`/api/v0/searches/${b.id}/responses`);busq=b.id;$('#q').value=b.q;fromSong=b.song||null;RES=aplanar(r);pintarRes();
-    const st=await api(`/api/v0/searches/${b.id}`);$('#estadoBusq').textContent=`${RES.length} archivos encontrados (última búsqueda)`;
-    if(!/Completed/.test(st.state)){const id=b.id;for(let i=0;i<20&&busq==id;i++){await new Promise(r=>setTimeout(r,1500));try{RES=aplanar(await api(`/api/v0/searches/${id}/responses`));pintarRes();if(/Completed/.test((await api(`/api/v0/searches/${id}`)).state))break}catch(e){}}}}
+async function retomarBusqueda(){const b=store('tv-busq');if(!b||!b.id)return;const id=b.id;
+  try{const st=await api(`/api/v0/searches/${id}`);busq=id;$('#q').value=b.q;fromSong=b.song||null;
+    RES=aplanar(await api(`/api/v0/searches/${id}/responses`));pintarRes();
+    $('#estadoBusq').textContent=`${RES.length} archivos encontrados (última búsqueda)`;
+    if(!(/Completed/.test(String(st&&st.state||''))||st.isComplete===true))
+      await seguirBusqueda(id,(res,done)=>{if(busq!=id)return;RES=res;pintarRes();$('#estadoBusq').textContent=`${res.length} archivos encontrados${done?'':' · sigue buscando…'}`},()=>busq==id)}
   catch(e){}}
 (async()=>{pintarRes();retomarBusqueda();try{await cargarLib()}catch(e){toast('No pude leer la biblioteca')}await traerXfers();try{await cargarListas()}catch(e){toast('No pude leer las listas: '+e.message)}})();
 </script>

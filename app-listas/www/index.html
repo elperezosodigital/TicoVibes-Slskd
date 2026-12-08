@@ -140,6 +140,7 @@ nav svg{width:28px;height:28px}
 #panel .hoja{padding-bottom:calc(env(safe-area-inset-bottom) + 100px)}
 .act ul{margin:6px 0 0;padding-left:18px;color:var(--mut);font-size:14px}.act li{margin:3px 0}.act .bot{display:flex;gap:10px;padding:4px 0 14px}.act .bot button{flex:1}
 .fila.tema{cursor:pointer}
+.barra{height:8px;border-radius:4px;background:var(--campo);overflow:hidden;margin-top:8px}.barra i{display:block;height:100%;background:var(--acc)}
 /* Ordenar descargas */
 .lote{background:var(--card);border-radius:var(--r);padding:14px 16px;margin:10px 0;display:flex;gap:14px;align-items:flex-start}
 .lote .tx{flex:1;min-width:0}.lote .t{white-space:normal;word-break:break-word;font-weight:600}
@@ -239,6 +240,8 @@ main button:not(.mini):not(.caja):not(.comparar):not(.link):not(.ver):not(.nomLi
   <div class="top"><button class="listo" id="panelListo">Listo</button></div>
   <h1 style="margin-top:4px">Estado y temas</h1>
   <div class="gt">Redes</div><div class="grupo" id="estadoRedes"></div>
+  <div class="gt">Cuánto de cada lista ya tiene</div><div class="grupo" id="estLista"></div>
+  <div class="gt">Qué red trae más canciones</div><div class="grupo" id="estRed"></div>
   <div class="gt">Tu tema</div><div class="grupo" id="temas"></div>
   <div class="gt">Actualizar la página</div><div class="grupo" id="actGrupo"></div>
 </div></div>
@@ -306,6 +309,20 @@ async function pintarEstado(){const el=$('#estadoRedes');
   const ot=api('/api/p2p/redes',null,15000).then(rs=>arr(rs).map(r=>filaRed(r.nombre,r.programa||'',r.ok?'si':r.instalado?'no':'',r.ok?'Lista':r.instalado?(r.nota||'Apagada'):'No instalada')).join('')).catch(()=>'');
   if(!el.innerHTML)el.innerHTML='<div class="rvf"><span class="spin"></span><div class="tx"><div class="a">Revisando…</div></div></div>';
   const [a,b]=await Promise.all([sl,ot]);el.innerHTML=a+b}
+/* Estadisticas (solo mira): cuanto de cada lista ya esta en la biblioteca y de que red salieron las canciones ordenadas */
+const barra=p=>`<div class="barra"><i style="width:${Math.max(0,Math.min(100,p))}%"></i></div>`;
+const tamGB=b=>b>=1e9?(b/1e9).toFixed(1)+' GB':Math.round(b/1e6)+' MB';
+async function pintarEstadisticas(){const L=$('#estLista'),R=$('#estRed');
+  if(!L.innerHTML){L.innerHTML=R.innerHTML='<div class="fila"><span class="spin"></span><div class="tx"><div class="a">Contando…</div></div></div>'}
+  let d;try{d=await api('/api/estadisticas',null,30000)}catch(e){L.innerHTML=R.innerHTML='<div class="fila"><div class="tx"><div class="a">No se pudo contar.</div></div></div>';return}
+  const ls=arr(d.listas);
+  L.innerHTML=ls.length?ls.map(l=>{const p=l.total?Math.round(100*l.tiene/l.total):0;
+    return `<div class="fila"><div class="tx"><div class="t">${esc(l.nombre)}</div><div class="a">Ya tiene ${l.tiene} de ${l.total} (${p}%)${l.falta?' · faltan '+l.falta:''}</div>${barra(p)}</div></div>`}).join('')
+    :'<div class="fila"><div class="tx"><div class="a">No hay listas todavía.</div></div></div>';
+  const rs=arr(d.redes),max=Math.max(1,...rs.map(r=>r.canciones));
+  R.innerHTML=rs.length?rs.map(r=>`<div class="fila"><div class="tx"><div class="t">${esc(r.red)}</div><div class="a">${r.canciones} canción${r.canciones==1?'':'es'} · ${tamGB(r.bytes)}${r.ultimos30?' · '+r.ultimos30+' en los últimos 30 días':''}</div>${barra(100*r.canciones/max)}</div></div>`).join('')
+    +'<div class="fila"><div class="tx"><div class="a">Cuenta las canciones que entraron a la biblioteca con Ordenar, según la carpeta de donde salieron.</div></div></div>'
+    :'<div class="fila"><div class="tx"><div class="a">Todavía no se ha ordenado música. Cuando use Ordenar, aquí sale qué red trajo cada canción.</div></div></div>'}
 /* ---------- Actualizar la pagina desde el engranaje (en lugar de pegar bloques en la Terminal) ----------
    El server baja la version mas nueva de GitHub, la prueba en otro puerto, guarda copia y recien ahi la cambia. */
 let ACT=null,ACTCONF=null,ACTOCUP=false;
@@ -336,7 +353,7 @@ async function hacerAct(tipo){if(ACTOCUP)return;
     if(r.reinicia)await esperarReinicio(ACT&&ACT.arranque);else location.reload()}
   catch(e){ACTOCUP=false;try{ACT=await api('/api/actualizar/estado',null,30000)}catch(x){}pintarAct(errTexto(e,'No se pudo. No se cambió nada.'))}}
 $('#actGrupo').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.id=='actSi')hacerAct('aplicar');else if(b.id=='actAtras')hacerAct('deshacer');else if(b.id=='actOtra')revisarAct()};
-$('#btnAjustes').onclick=()=>{$('#panel').classList.add('on');pintarTemas();pintarEstado();revisarAct()};
+$('#btnAjustes').onclick=()=>{$('#panel').classList.add('on');pintarTemas();pintarEstado();revisarAct();pintarEstadisticas()};
 $('#panelListo').onclick=()=>$('#panel').classList.remove('on');
 $('#panel').onclick=e=>{if(e.target.id=='panel')$('#panel').classList.remove('on')};
 ponerTema(store('tv-tema')||'ola');

@@ -32,3 +32,33 @@ Reglas:
 - Para llevarlo al server: pegar `p2p/bajar-p2p.ps1` en la Terminal (Administrador) y después correr cada instalador.
 - **Prowlarr** (3.1.0, servicio de Windows en `C:\ProgramData\Prowlarr`) solo busca en los indexadores que Hernán agregue; lo que él escoge se manda a qBittorrent (categoría TicoVibes). Su clave de API se guarda cifrada en `prowlarr-cred.xml`. No se conecta a Lidarr ni a nada automático.
 - Para evitar la caché de GitHub, el bloque que se pega pone `$env:TV_RAMA` con el commit exacto y `bajar-p2p.ps1` baja todo de ese commit.
+
+## Ordenar descargas (pestaña "Ordenar")
+
+Hace lo mismo que la skill `ordenar-descargas-ticovibes`, pero desde el celular. Todo vive en `app-listas/ordenar.js` (rutas `/api/ordenar/...`).
+
+1. **Revisar descargas** solo mira y arma el plan: qué archivo va a dónde. No mueve nada.
+2. La página lo muestra por grupos (película, temporada, álbum, sencillos…). Hernán quita la marca de lo que no quiera y toca **Mover** dos veces.
+3. El servidor vuelve a revisar cada archivo antes de moverlo (que siga ahí, del mismo tamaño y fecha, y que el destino no exista). Nunca sobrescribe.
+4. **Deshacer** devuelve todo lo de la última vez a donde estaba. Cada vez queda un registro en `soulseek-movil\ordenar\registro-<fecha>.json`.
+
+Qué revisa: `Downloads` (menos `Movies` y `Series`, y menos `qBittorrent\incompleto`) y `Documents\Soulseek Downloads` (nunca `incomplete`). No toca lo que cambió en los últimos 2 minutos, archivos a medias (`.!qB`, `.part`, `.dctmp`…) ni torrents que qBittorrent todavía está bajando.
+
+Dónde pone cada cosa (todo en C:, porque D: está casi lleno):
+| Tipo | Destino |
+|---|---|
+| Película | `Downloads\Movies\Título (Año).mkv`, suelta. Si ya está en `D:\Movies`, no se toca |
+| Serie | `Downloads\Series\Serie (Año)\Season 01\Serie S01E01.mkv`. Usa el mismo nombre de carpeta si la serie ya está en `D:\Series` o `Downloads\Series` |
+| Subtítulos | Junto a su video, con el idioma (`.es.srt`) |
+| Álbum (FLAC/MP3 con etiquetas) | `Music\Artista\Álbum (Año)\NN - Título.flac` (`1-01 - …` si tiene varios discos) + `cover.jpg` (de la carpeta o sacada de la canción) |
+| Sencillo | `Music\Artista\Sencillos\Título.flac` (sin `cover.jpg`: la portada va adentro) |
+| Música sin etiquetas, M4A/WAV/OGG, recopilaciones | `Music\_Nuevos\<carpeta>\` tal como viene, para revisarla después |
+| Duplicado idéntico bit a bit (SHA256) | `_Duplicados\...` (se mueve, no se borra) |
+
+- El artista se junta con la carpeta que ya existe aunque esté escrito distinto (`Arcangel` → `Arcángel`).
+- Si en ese álbum ya hay una pista con el mismo número, o en `Sencillos` una canción con el mismo título, y no es idéntica, **no se toca** y aparece en "Para revisar" (puede ser otra versión: club, remix).
+- Solo borra carpetas que quedaron **vacías**, nunca `Downloads`, `Soulseek Downloads`, `complete`, `incomplete` ni las carpetas de qBittorrent, aMule o AirDC++.
+- Tope: 1500 archivos por vez. Un plan vale 30 minutos y se usa una sola vez.
+- No corrige etiquetas ni baja portadas: eso sigue con los scripts de `biblioteca-musica/`.
+
+Para llevarlo al server: `app-listas/actualizar-pagina.ps1` (pega en Terminal Administrador; usa `$env:TV_RAMA` con el commit exacto).

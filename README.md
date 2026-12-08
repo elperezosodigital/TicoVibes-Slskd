@@ -24,7 +24,7 @@ Reglas:
 ## Otras redes (AirDC++, qBittorrent, aMule)
 
 - `app-listas/p2p.js` agrega las rutas `/api/p2p/...` al servidor. Cada red tiene su propia fila: AirDC++ 1 búsqueda a la vez con 6 s entre una y otra (los hubs echan a quien busca mucho), qBittorrent 2 a la vez, aMule 1 a la vez.
-- En la pestaña **Buscar** aparecen botones Soulseek / DC++ / Torrents / eMule (solo si alguna está instalada). Las lupas de las listas siguen usando Soulseek.
+- En la pestaña **Buscar** aparecen botones Todas / Soulseek / DC++ / Torrents / eMule (solo si alguna está instalada). **Todas** (la de siempre) busca en todas las redes listas a la vez y une todo en una sola lista ordenada por calidad; cada resultado dice de qué red es y aparece apenas llega. Las lupas de las listas siguen usando Soulseek.
 - Solo se puede descargar un resultado que salió en una búsqueda, y hay que tocar **Descargar** dos veces. Nada se descarga solo.
 - Claves: qBittorrent no necesita (desde el mismo server no pide clave). AirDC++ y aMule guardan la suya cifrada en `airdc-cred.xml` y `amule-cred.xml` (DPAPI, usuario gguev), y `servidor.ps1` las pasa a Node. Si no existen, la página sigue igual.
 - Versiones oficiales, con la huella SHA256 revisada antes de instalar: AirDC++ 4.30 (airdcpp.net), qBittorrent 5.3.1 (qbittorrent.org), aMule 3.2.0 (amule-org.github.io, trae la API nueva `amuleapi`).

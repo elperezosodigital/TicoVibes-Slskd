@@ -150,6 +150,14 @@ nav svg{width:28px;height:28px}
 .ports .a{width:100%;font-size:13px}
 .cam{color:var(--txt)}.cam s{color:var(--mut)}
 .revisar div{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px;color:var(--mut);word-break:break-word}
+/* Barras más delgadas: buscador, selector de lista y "+ Nueva" de 34 px; la barra de abajo del mismo alto */
+select,input:not([type=checkbox]):not([type=radio]):not([type=range]){height:34px;padding-top:0;padding-bottom:0;font-size:15px}
+select{padding-left:14px;padding-right:36px;background-size:15px;background-position:right 12px center}
+input[type=search]{padding-left:38px;background-position:13px center;background-size:15px}
+#btnNueva,#btnBuscar{height:34px;padding:0 14px;font-size:15px;display:flex;align-items:center;justify-content:center}
+nav{height:34px;padding:0 3px;align-items:center}
+nav button{flex-direction:row;gap:5px;height:28px;width:auto;padding:0 10px;font-size:12px}
+nav svg{width:17px;height:17px}
 </style>
 </head>
 <body>

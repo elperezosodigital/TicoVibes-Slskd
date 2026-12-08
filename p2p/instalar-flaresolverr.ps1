@@ -1,7 +1,7 @@
 ﻿& {
 # Instala FlareSolverr (version oficial de github.com/FlareSolverr/FlareSolverr) en C:\FlareSolverr.
 # Sirve para que Prowlarr pueda buscar en indexadores protegidos por Cloudflare. Escucha solo en esta compu (127.0.0.1:8191).
-# Despues lo agrega en Prowlarr como proxy con la etiqueta "flaresolverr" y agrega con esa etiqueta los indexadores que antes no pasaban.
+# Lo de Prowlarr (proxy y etiqueta "flaresolverr") lo hace poner-indexadores.ps1 cuando hace falta.
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Write-Host "Abra la Terminal como Administrador y vuelva a correrlo." -ForegroundColor Red; return }

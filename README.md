@@ -30,7 +30,7 @@ Reglas:
 - Versiones oficiales, con la huella SHA256 revisada antes de instalar: AirDC++ 4.30 (airdcpp.net), qBittorrent 5.3.1 (qbittorrent.org), aMule 3.2.0 (amule-org.github.io, trae la API nueva `amuleapi`).
 - Descargas en C: (`Downloads\AirDC++`, `Downloads\qBittorrent`, `Downloads\aMule`).
 - Para llevarlo al server: pegar `p2p/bajar-p2p.ps1` en la Terminal (Administrador) y después correr cada instalador.
-- **Prowlarr** (3.1.0, servicio de Windows en `C:\ProgramData\Prowlarr`) solo busca en los indexadores que Hernán agregue; lo que él escoge se manda a qBittorrent (categoría TicoVibes). Su clave de API se guarda cifrada en `prowlarr-cred.xml`. No se conecta a Lidarr ni a nada automático.
+- **Prowlarr** (3.1.0, servicio de Windows en `C:\ProgramData\Prowlarr`) solo busca en los indexadores que Hernán agregue; lo que él escoge se manda a qBittorrent (categoría TicoVibes). Su clave de API se guarda cifrada en `prowlarr-cred.xml`. No se conecta a Lidarr ni a nada automático. `p2p/poner-indexadores.ps1` agrega los indexadores públicos (sin cuenta) que pasan la prueba de Prowlarr y los buscadores oficiales de qBittorrent.
 - Para evitar la caché de GitHub, el bloque que se pega pone `$env:TV_RAMA` con el commit exacto y `bajar-p2p.ps1` baja todo de ese commit.
 
 ## Ordenar descargas (pestaña "Ordenar")

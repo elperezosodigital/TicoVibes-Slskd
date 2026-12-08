@@ -36,6 +36,8 @@ const ordenar = require('./ordenar')({ log, carpetas: p2p.carpetas });
 // Portadas de las canciones de las listas (Deezer / iTunes): portadas.js, bajo /api/portada
 const portadas = require('./portadas')({ log, jsonWeb: ordenar.jsonWeb });
 const escuchar = require('./escuchar')({ log, etiquetas: ordenar.etiquetas, origenes: ordenar.origenesAhora });
+// Boton "Actualizar la pagina" del engranaje: actualizar.js, bajo /api/actualizar/
+const actualizar = require('./actualizar')({ log });
 // Revision automatica de lo bajado (falsos FLAC, canciones equivocadas): verificar.js, bajo /api/verificar/
 const verificar = require('./verificar')({ log, etiquetas: ordenar.etiquetas, jsonWeb: ordenar.jsonWeb, raices: escuchar.raices, idDe: escuchar.idDe,
   permitido: escuchar.permitido, enDescargas: escuchar.enDescargas, apartarRutas: escuchar.apartarRutas, quitarRech: escuchar.quitarRech });
@@ -185,6 +187,7 @@ async function atender(req, res) {
   if (p.startsWith('/api/ordenar/')) return ordenar.atender(req, res, u);
   if (p === '/api/portada') return portadas.atender(req, res, u);
   if (p.startsWith('/api/escuchar/')) return escuchar.atender(req, res, u);
+  if (p.startsWith('/api/actualizar/')) return actualizar.atender(req, res, u);
   if (p.startsWith('/api/verificar/')) return verificar.atender(req, res, u);
   if (p === '/api/v0/searches') {
     if (m !== 'POST') return enviarJson(res, 405, { error: 'no permitido' });

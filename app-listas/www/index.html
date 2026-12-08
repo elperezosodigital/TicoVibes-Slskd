@@ -136,6 +136,8 @@ nav svg{width:28px;height:28px}
 .estado{flex:none;font-size:15px;color:var(--mut)}.estado.si{color:var(--ok)}.estado.no{color:#e5484d}
 .franjas{flex:none;display:flex;width:62px;height:58px;border-radius:9px;overflow:hidden}.franjas i{flex:1}
 .check{flex:none;width:26px;color:var(--acc);font-size:26px;text-align:center}
+#panel .hoja{padding-bottom:calc(env(safe-area-inset-bottom) + 100px)}
+.act ul{margin:6px 0 0;padding-left:18px;color:var(--mut);font-size:14px}.act li{margin:3px 0}.act .bot{display:flex;gap:10px;padding:4px 0 14px}.act .bot button{flex:1}
 .fila.tema{cursor:pointer}
 /* Ordenar descargas */
 .lote{background:var(--card);border-radius:var(--r);padding:14px 16px;margin:10px 0;display:flex;gap:14px;align-items:flex-start}
@@ -232,6 +234,7 @@ nav svg{width:18px;height:18px}
   <h1 style="margin-top:4px">Estado y temas</h1>
   <div class="gt">Redes</div><div class="grupo" id="estadoRedes"></div>
   <div class="gt">Tu tema</div><div class="grupo" id="temas"></div>
+  <div class="gt">Actualizar la página</div><div class="grupo" id="actGrupo"></div>
 </div></div>
 <div class="panel" id="oir"><div class="hoja">
   <div class="top"><button class="listo" id="oirListo">Listo</button></div>
@@ -297,7 +300,37 @@ async function pintarEstado(){const el=$('#estadoRedes');
   const ot=api('/api/p2p/redes',null,15000).then(rs=>arr(rs).map(r=>filaRed(r.nombre,r.programa||'',r.ok?'si':r.instalado?'no':'',r.ok?'Lista':r.instalado?(r.nota||'Apagada'):'No instalada')).join('')).catch(()=>'');
   if(!el.innerHTML)el.innerHTML='<div class="rvf"><span class="spin"></span><div class="tx"><div class="a">Revisando…</div></div></div>';
   const [a,b]=await Promise.all([sl,ot]);el.innerHTML=a+b}
-$('#btnAjustes').onclick=()=>{$('#panel').classList.add('on');pintarTemas();pintarEstado()};
+/* ---------- Actualizar la pagina desde el engranaje (en lugar de pegar bloques en la Terminal) ----------
+   El server baja la version mas nueva de GitHub, la prueba en otro puerto, guarda copia y recien ahi la cambia. */
+let ACT=null,ACTCONF=null,ACTOCUP=false;
+const sha7=s=>String(s||'').slice(0,7);
+const fechaCorta=f=>{const d=f?new Date(f):null;return d&&!isNaN(d)?d.toLocaleString('es-CR',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):''};
+function pintarAct(msg,spin){const el=$('#actGrupo');const v=ACT;
+  if(spin||!v){el.innerHTML=`<div class="fila"><span class="spin"></span><div class="tx"><div class="a">${esc(msg||'Buscando la versión más nueva…')}</div></div></div>`;return}
+  const inst=v.instalada?`${sha7(v.instalada.sha)}${v.instalada.fecha?' · '+fechaCorta(v.instalada.fecha):''}`:'Sin anotar';
+  let h=`<div class="fila"><div class="tx"><div class="t">Instalada</div><div class="a">${esc(inst)}</div></div>${v.hayNueva?'':'<span class="estado si">Al día ✓</span>'}</div>`;
+  if(v.hayNueva){const cs=arr(v.cambios);
+    h+=`<div class="fila act"><div class="tx"><div class="t">Versión nueva: ${esc(sha7(v.nueva.sha))}</div><div class="a">${esc(fechaCorta(v.nueva.fecha))}</div>${cs.length?`<ul>${cs.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>`:`<div class="a">${esc(v.nueva.mensaje||'')}</div>`}</div></div>
+      <div class="act"><div class="bot"><button class="pri" id="actSi">${ACTCONF=='aplicar'?'Toque otra vez para confirmar':'Actualizar'}</button></div></div>`}
+  if(v.deshacer)h+=`<div class="act"><div class="bot"><button id="actAtras">${ACTCONF=='deshacer'?'Toque otra vez para volver':'Volver a la versión anterior'}</button></div></div>`;
+  if(msg)h+=`<div class="fila"><div class="tx"><div class="a">${esc(msg)}</div></div></div>`;
+  el.innerHTML=h}
+async function revisarAct(){if(ACTOCUP)return;ACT=null;ACTCONF=null;pintarAct();
+  try{ACT=await api('/api/actualizar/estado',null,30000);pintarAct()}
+  catch(e){$('#actGrupo').innerHTML=`<div class="fila"><span class="punto no"></span><div class="tx"><div class="a">${esc(errTexto(e,'No pude revisar GitHub'))}</div></div><button id="actOtra">Reintentar</button></div>`}}
+function errTexto(e,def){try{return JSON.parse(e.message).error||def}catch(x){return def}}
+async function esperarReinicio(antes){for(let i=0;i<45;i++){await dormir(2000);
+    try{const v=await api('/api/actualizar/estado?local=1',null,8000);if(v&&v.arranque&&v.arranque!=antes){location.reload();return}}catch(e){}}
+  pintarAct('La página tarda en volver. Ciérrela y ábrala de nuevo en un minuto.')}
+async function hacerAct(tipo){if(ACTOCUP)return;
+  if(ACTCONF!=tipo){ACTCONF=tipo;pintarAct();clearTimeout(hacerAct._t);hacerAct._t=setTimeout(()=>{ACTCONF=null;if(!ACTOCUP&&ACT)pintarAct()},6000);return}
+  ACTCONF=null;ACTOCUP=true;pintarAct(tipo=='aplicar'?'Bajando la versión nueva, revisándola y probándola… (hasta un minuto)':'Volviendo a la versión anterior…',true);
+  try{const r=await api('/api/actualizar/'+tipo,{method:'POST',headers:{'Content-Type':'application/json','X-TicoVibes':'1'},body:JSON.stringify(tipo=='aplicar'?{sha:ACT.nueva.sha}:{})},120000);
+    pintarAct(r.reinicia?'Listo. La página se reinicia (unos segundos)…':'Listo. Recargando…',true);
+    if(r.reinicia)await esperarReinicio(ACT&&ACT.arranque);else location.reload()}
+  catch(e){ACTOCUP=false;try{ACT=await api('/api/actualizar/estado',null,30000)}catch(x){}pintarAct(errTexto(e,'No se pudo. No se cambió nada.'))}}
+$('#actGrupo').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.id=='actSi')hacerAct('aplicar');else if(b.id=='actAtras')hacerAct('deshacer');else if(b.id=='actOtra')revisarAct()};
+$('#btnAjustes').onclick=()=>{$('#panel').classList.add('on');pintarTemas();pintarEstado();revisarAct()};
 $('#panelListo').onclick=()=>$('#panel').classList.remove('on');
 $('#panel').onclick=e=>{if(e.target.id=='panel')$('#panel').classList.remove('on')};
 ponerTema(store('tv-tema')||'ola');

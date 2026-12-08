@@ -120,7 +120,6 @@ foreach ($n in $quiero) {
   $d = $schema | ? { $_.name -eq $n } | select -First 1
   if (-not $d) { Write-Host "  - $n : no existe en esta version de Prowlarr" -ForegroundColor DarkGray; continue }
   if ($ya | ? { $_.name -eq $d.name -or ($d.definitionName -and $_.definitionName -eq $d.definitionName) }) { Write-Host "  = $n : ya estaba (funciona sin FlareSolverr)" -ForegroundColor Green; continue }
-  if ($d.privacy -and $d.privacy -ne 'public') { continue }
   Poner $d 'enable' $true; Poner $d 'appProfileId' $perfil; Poner $d 'priority' 25; Poner $d 'tags' @($tid)
   $d.PSObject.Properties.Remove('id')
   foreach ($f in @($d.fields)) { if ($f.name -eq 'baseUrl' -and -not $f.value -and @($d.indexerUrls).Count) { Poner $f 'value' (@($d.indexerUrls)[0]) } }

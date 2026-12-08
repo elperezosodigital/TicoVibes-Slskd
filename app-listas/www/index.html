@@ -73,6 +73,9 @@ button:disabled{opacity:.5}
 .l1+.l1:before{content:'';position:absolute;top:0;left:16px;right:0;border-top:1px solid rgba(255,255,255,.08)}
 .l1 .tx{flex:1;min-width:0}.l1 .t{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .l1 .a{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}.l1 .a b{font-weight:700}.l1 .a b.ll{color:var(--acc)}
+.l1{cursor:pointer}.l1.abierto{background:var(--card2)}.l1.abierto .t{white-space:normal;word-break:break-word}
+.det1{background:var(--card2);padding:4px 16px 12px;font-size:13.5px}.det1 div{display:flex;gap:10px;padding:5px 0;border-top:1px solid rgba(255,255,255,.06)}
+.det1 span{flex:none;width:42%;color:var(--mut)}.det1 b{flex:1;font-weight:600;word-break:break-word}
 .l1 .dl1{flex:none;min-width:44px;height:36px;padding:0 10px;font-size:18px;border-radius:999px}
 .bar{height:5px;border-radius:3px;background:var(--card2);overflow:hidden;margin-top:10px}
 .bar i{display:block;height:100%;background:var(--acc);border-radius:3px;transition:width .4s}
@@ -514,13 +517,30 @@ function durDe(r){if(r.len>0)return mm(Math.round(r.len));
   if(!r.carpeta&&r.br>0&&r.size>0&&!r.ll)return '~'+mm(Math.round(r.size*8/(r.br*1000)));return '—'}
 function calCorta(r){if(r.carpeta)return (TORR(r.red)?'Torrent':'Carpeta')+(esFlac(r)?' FLAC/WAV':'');
   const e=(r.ext||'').toUpperCase();return r.ll?e+(r.bd?' '+r.bd+'/'+(r.sr?r.sr/1000:'?'):''):e+(r.br?' '+r.br:'')}
+/* Al tocar un resultado se abren TODOS sus detalles */
+function detalle(r){const S=r.red=='slsk',T=TORR(r.red),fil=[];const add=(k,v)=>{if(v!==undefined&&v!==null&&v!=='')fil.push([k,v])};
+  add('Nombre',r.n);add('Ruta completa',S?r.fn:'');add('Carpeta',r.dir);add('Red',NOMRED[r.red]||r.red);
+  add('Usuario',S?r.u:'');add('Tipo',r.carpeta?(T?'Torrent (varios archivos)':'Carpeta completa'):'Archivo');
+  add('Formato',(r.ext||'').toUpperCase()||(r.carpeta?'(según el nombre) '+(esFlac(r)?'FLAC/WAV':'otro'):''));
+  add('Sin pérdida',r.ll?'Sí':'No');add('Bits',r.bd?r.bd+'-bit':'');add('Frecuencia',r.sr?(r.sr/1000)+' kHz':'');add('Bitrate',r.br?r.br+' kbps':'');
+  add('Duración',durDe(r)+(r.len>0?'':durDe(r)=='—'?' (esta red no la da)':' (aproximada)'));
+  add('Tamaño',r.size?(r.size>=1073741824?(r.size/1073741824).toFixed(2)+' GB':mb(r.size))+' ('+r.size.toLocaleString('es-CR')+' bytes)':'');
+  if(S){add('Espacio para bajar',r.free?'Libre ahora':'En cola');add('Cola del usuario',String(r.ql||0));add('Velocidad del usuario',r.spd?Math.round(r.spd/1024)+' KB/s':'')}
+  else{add(T?'Semillas':'Fuentes',String(r.fuentes||0));if(r.libre!==undefined)add(T?'Con semillas':'Completo en alguna fuente',r.libre?'Sí':'No')}
+  if(r.ya)add('Antes','Ya la pidió antes');
+  if(r.pares)add('Pares (bajando)',String(r.pares));if(r.archivos)add('Archivos en el torrent',String(r.archivos));
+  if(r.fecha){const d=new Date(r.fecha);add('Publicado',isNaN(d)?r.fecha:d.toLocaleDateString('es-CR',{dateStyle:'medium'}))}add('Sitio',r.sitio);
+  const sabidos=new Set('n fn dir red u carpeta ext ll bd sr br len size free ql spd fuentes libre ya k key sid pares archivos fecha sitio'.split(' '));
+  for(const k in r)if(!sabidos.has(k)&&!k.startsWith('_')&&['string','number','boolean'].includes(typeof r[k]))add(k,String(r[k]));
+  return `<div class="det1">${fil.map(([k,v])=>`<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>`}
 function pintarTodas(){const o=TODAS;if(!o){$('#resultados').innerHTML='<div class="empty">Busque una canción o tóquela en la lista.</div>';return}
   const rs=listaTodas().slice(0,150);
   $('#resultados').innerHTML=rs.length?'<div class="lista1">'+rs.map(r=>{const ok=o.ok[r.key],conf=o.conf===r.key;
-    return `<div class="l1"><div class="tx"><div class="t">${esc(r.n)}</div><div class="a">${esc(NOMRED[r.red]||r.red)} · <b class="${r.ll?'ll':''}">${esc(calCorta(r))}</b> · ${esc(durDe(r))}${r.size?' · '+(r.size>=1073741824?(r.size/1073741824).toFixed(1)+' GB':mb(r.size)):''}</div></div>
-    <button data-t="${esc(r.key)}" class="dl1 ${conf?'pri':''}" ${ok?'disabled':''} aria-label="Descargar">${ok?'✓':conf?'¿Sí?':'↓'}</button></div>`}).join('')+'</div>'
+    return `<div class="l1 ${o.abierto===r.key?'abierto':''}" data-v="${esc(r.key)}"><div class="tx"><div class="t">${esc(r.n)}</div><div class="a">${esc(NOMRED[r.red]||r.red)} · <b class="${r.ll?'ll':''}">${esc(calCorta(r))}</b> · ${esc(durDe(r))}${r.size?' · '+(r.size>=1073741824?(r.size/1073741824).toFixed(1)+' GB':mb(r.size)):''}</div></div>
+    <button data-t="${esc(r.key)}" class="dl1 ${conf?'pri':''}" ${ok?'disabled':''} aria-label="Descargar">${ok?'✓':conf?'¿Sí?':'↓'}</button></div>${o.abierto===r.key?detalle(r):''}`}).join('')+'</div>'
     :(Object.values(o.est).every(e=>/listo|no responde/.test(e.txt))?'<div class="empty">Nada que mostrar aquí.</div>':'')}
-async function clicTodas(e){const b=e.target.closest('button[data-t]');if(!b)return false;const o=TODAS;if(!o)return true;const k=b.dataset.t;
+async function clicTodas(e){const b=e.target.closest('button[data-t]');
+  if(!b){const f=e.target.closest('.l1[data-v]');if(!f||!TODAS)return false;const k=f.dataset.v;TODAS.abierto=TODAS.abierto===k?null:k;pintarRes();return true}const o=TODAS;if(!o)return true;const k=b.dataset.t;
   if(o.ok[k])return true;
   if(o.conf!==k){o.conf=k;pintarRes();setTimeout(()=>{if(TODAS===o&&o.conf===k){o.conf=null;pintarRes()}},4000);return true}
   const r=listaTodas().find(x=>x.key===k);if(!r)return true;

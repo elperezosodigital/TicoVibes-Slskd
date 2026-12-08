@@ -12,7 +12,7 @@ $pagina  = 'p2p.js', 'servidor.js', 'servidor.ps1', 'www/index.html'
 
 Write-Host "Se va a:" -ForegroundColor Yellow
 Write-Host "  - bajar a $p2p los scripts: $($scripts -join ', ')"
-Write-Host "  - actualizar en $movil: $($pagina -join ', ') (con copia de lo actual en respaldo-<fecha>)"
+Write-Host "  - actualizar en ${movil}: $($pagina -join ', ') (con copia de lo actual en respaldo-<fecha>)"
 Write-Host "  - reiniciar la pagina TicoVibes Listas"
 if ((Read-Host "Seguir? (S/N)") -notmatch '^[sS]') { Write-Host "No se hizo nada." -ForegroundColor Yellow; return }
 

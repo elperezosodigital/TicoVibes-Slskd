@@ -8,7 +8,7 @@ $rama  = if ($env:TV_RAMA) { $env:TV_RAMA } else { 'main' }
 $raw   = "https://raw.githubusercontent.com/elperezosodigital/TicoVibes-Slskd/$rama"
 $p2p   = 'C:\TicoVibes\recursos\p2p'
 $movil = 'C:\TicoVibes\recursos\soulseek-movil'
-$scripts = 'instalar-qbittorrent.ps1', 'instalar-amule.ps1', 'instalar-airdcpp.ps1', 'instalar-prowlarr.ps1'
+$scripts = 'instalar-qbittorrent.ps1', 'instalar-amule.ps1', 'instalar-airdcpp.ps1', 'instalar-prowlarr.ps1', 'arreglar-amule.ps1'
 $pagina  = 'p2p.js', 'servidor.js', 'servidor.ps1', 'www/index.html'
 
 Write-Host "Se va a:" -ForegroundColor Yellow

@@ -72,8 +72,11 @@ $md5 = [BitConverter]::ToString([Security.Cryptography.MD5]::Create().ComputeHas
 Poner 'eMule' 'Nick' 'TicoVibes'
 Poner 'eMule' 'Port' "$tcp"
 Poner 'eMule' 'UDPPort' "$udp"
-Poner 'eMule' 'TempDir' $tmp
-Poner 'eMule' 'IncomingDir' $inc
+# amule.conf usa \ como escape: las rutas van con \\ doble
+$esc = { param($r) $r -replace '\\', '\\' }
+Poner 'eMule' 'TempDir' (& $esc $tmp)
+Poner 'eMule' 'IncomingDir' (& $esc $inc)
+Poner 'eMule' 'UPnPEnabled' '1'
 Poner 'eMule' 'ConnectToKad' '1'
 Poner 'eMule' 'ConnectToED2K' '1'
 Poner 'eMule' 'Autoconnect' '1'
@@ -87,10 +90,10 @@ Poner 'WebServer' 'Enabled' '0'
 Poner 'AmuleApi' 'Enabled' '1'
 Poner 'AmuleApi' 'BindAddress' '0.0.0.0'
 Poner 'AmuleApi' 'HttpPort' "$web"
-Poner 'AmuleApi' 'Path' $amuleapi
+$k = $lineas.IndexOf(($lineas | ? { $_ -like 'Path=*amuleapi*' } | select -First 1)); if ($k -ge 0) { $lineas.RemoveAt($k) }
 [IO.File]::WriteAllLines($conf, $lineas, (New-Object Text.UTF8Encoding($false)))
 if ($static -and -not (Test-Path -LiteralPath "$cfg\amuleapi.conf")) {
-  [IO.File]::WriteAllLines("$cfg\amuleapi.conf", @('[Server]', "StaticRoot=$($static.FullName)"), (New-Object Text.UTF8Encoding($false))) }
+  [IO.File]::WriteAllLines("$cfg\amuleapi.conf", @('[Server]', "StaticRoot=$($static.FullName -replace '\\', '/')"), (New-Object Text.UTF8Encoding($false))) }
 
 # 4) Clave de la pagina web (la escribe usted). Se guarda en aMule solo como huella, y cifrada para TicoVibes Listas.
 Write-Host "`nClave para la PAGINA WEB de aMule (la escribe usted; no sale en el chat)." -ForegroundColor Yellow

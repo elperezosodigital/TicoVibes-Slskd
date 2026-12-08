@@ -145,12 +145,16 @@ async function recorrer(dir, out) {
   let ents; try { ents = await fsp.readdir(dir, { withFileTypes: true }) } catch { return }
   for (const e of ents) { const p = path.join(dir, e.name);
     if (e.isDirectory()) await recorrer(p, out); else if (e.isFile() && EXT.has(path.extname(e.name).toLowerCase())) out.push(p) } }
-async function biblioteca() {
-  if (lib && Date.now() - libT < 60e3) return lib;
+async function biblioteca(nuevo) {
+  if (lib && Date.now() - libT < (nuevo ? 0 : 60e3)) return lib;
   if (!libEnCurso) libEnCurso = (async () => {
     const fsl = []; await recorrer(MUSIC, fsl);
-    const items = fsl.map(f => { const rel = path.relative(MUSIC, f); const base = path.basename(f, path.extname(f));
-      return { a: rel.split(/[\\/]/)[0], t: base.replace(/^\d{1,2}(-\d{1,2})? - /, '') } });
+    const items = [];
+    for (const f of fsl) { const rel = path.relative(MUSIC, f); const base = path.basename(f, path.extname(f)), carp = rel.split(/[\\/]/)[0];
+      items.push({ a: carp, t: base.replace(/^\d{1,2}(-\d{1,2})? - /, '') });
+      // En carpetas como _Nuevos el archivo suele llamarse "Artista - Título": tambien cuenta para ese artista
+      const m = /^_/.test(carp) && /^(?:\d{1,3}\s*[-.]\s*)?(.+?)\s+[-–]\s+(.+)$/.exec(base.replace(/\{[^}]*\}|\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim());
+      if (m) items.push({ a: m[1], t: m[2] }); }
     lib = Buffer.from(JSON.stringify(items)); libT = Date.now();
   })().finally(() => { libEnCurso = null });
   await libEnCurso; return lib; }
@@ -193,7 +197,7 @@ async function atender(req, res) {
   if (/^\/api\/v0\/transfers\/downloads\/[^/]+\/[0-9a-fA-F-]{36}$/.test(p) && m === 'DELETE') {
     // Quitar de la lista una descarga fallida para poder pedirla de nuevo (no borra archivos)
     const r = await slskd('DELETE', p + '?remove=true'); return enviar(res, r.code, JT, r.bytes) }
-  if (p === '/lib' && m === 'GET') return enviar(res, 200, JT, await biblioteca());
+  if (p === '/lib' && m === 'GET') return enviar(res, 200, JT, await biblioteca(u.searchParams.get('nuevo') === '1'));
   if (p === '/listas' && m === 'GET') {
     let ns = []; try { ns = (await fsp.readdir(LISTAS, { withFileTypes: true })).filter(e => e.isFile() && path.extname(e.name).toLowerCase() === '.json').map(e => path.basename(e.name, path.extname(e.name))) } catch {}
     ns.sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' })); return enviarJson(res, 200, ns) }

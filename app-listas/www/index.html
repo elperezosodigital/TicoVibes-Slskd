@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TicoVibes Listas">
+<meta name="theme-color" content="#0e1d26">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
+<title>TicoVibes Listas</title>
+<style>
+:root{--bg:#0e1d26;--card:#152b36;--card2:#1b3644;--line:#233f4d;--txt:#e9f1f3;--mut:#8ea6b0;--acc:#f07470;--ok:#5fc4a0;--warn:#e8b45a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;background:linear-gradient(var(--bg) 85%,transparent);padding:calc(env(safe-area-inset-top) + 14px) 18px 10px}
+.atras{display:none;background:none;padding:4px 0 6px;color:var(--acc);font-size:17px;font-weight:600}.atras.on{display:inline-block}
+h1{font-size:30px;margin:0 0 10px;font-weight:800;letter-spacing:-.5px}
+main{padding:0 14px calc(env(safe-area-inset-bottom) + 110px)}
+.sec{display:none}.sec.on{display:block}
+.row{display:flex;gap:8px;align-items:center}
+select,input,textarea{width:100%;background:var(--card);border:1px solid var(--line);color:var(--txt);border-radius:12px;padding:12px 14px;font:inherit;outline:none}
+textarea{min-height:200px;resize:vertical}
+button{font:inherit;white-space:nowrap;border:0;border-radius:14px;padding:12px 16px;background:var(--card2);color:var(--acc);font-weight:700}
+button.pri{background:var(--acc);color:#fff}
+button:disabled{opacity:.5}
+.chips{display:flex;gap:8px;margin:10px 0;overflow-x:auto}
+.chip{flex:none;padding:8px 14px;border-radius:999px;background:var(--card);color:var(--mut);font-size:14px;font-weight:600}
+.chip.on{background:var(--acc);color:#fff}
+.stats{color:var(--mut);font-size:14px;margin:6px 2px 10px}
+.item{display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:1px solid var(--line)}
+.item .tx{flex:1;min-width:0}
+.t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.a{color:var(--mut);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{flex:none;font-size:12px;font-weight:700;padding:5px 10px;border-radius:999px;background:var(--card2);color:var(--mut)}
+.badge.ok{color:var(--ok)}.badge.falta{color:var(--acc)}.badge.dl{color:var(--warn)}
+.res{background:var(--card);border-radius:14px;padding:12px 14px;margin:10px 0}
+.res .t{white-space:normal;word-break:break-word}
+.meta{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.q{font-size:12px;font-weight:700;padding:4px 8px;border-radius:8px;background:var(--card2);color:var(--txt)}
+.q.ll{background:var(--acc);color:#fff}
+.bar{height:6px;border-radius:3px;background:var(--card2);overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;background:var(--acc)}
+.empty{color:var(--mut);text-align:center;padding:40px 10px}
+nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 12px);display:flex;gap:4px;background:#1a3240;border:1px solid var(--line);border-radius:999px;padding:6px;box-shadow:0 8px 30px #0008}
+nav button{display:flex;flex-direction:column;align-items:center;gap:2px;background:transparent;color:var(--txt);padding:8px 18px;border-radius:999px;font-size:12px;font-weight:600}
+nav button.on{background:#0f2430;color:var(--acc)}
+nav svg{width:24px;height:24px}
+.sheet{position:fixed;inset:0;background:#000a;display:none;align-items:flex-end;z-index:20}
+.sheet.on{display:flex}
+.sheet .box{background:var(--bg);width:100%;border-radius:20px 20px 0 0;padding:20px 16px calc(env(safe-area-inset-bottom) + 20px);border-top:1px solid var(--line)}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 92px);background:var(--card2);padding:10px 16px;border-radius:12px;display:none;z-index:30;max-width:90%}
+.hint{color:var(--mut);font-size:13px;margin:6px 2px}
+.mini{flex:none;width:40px;height:34px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:12px}
+.mini svg{width:20px;height:20px}.mini.verde{background:var(--ok);color:#0e1d26}.mini.vacio{color:var(--mut)}.mini.equis{background:#e5484d;color:#fff}
+.spin{width:18px;height:18px;border:2.5px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:g .8s linear infinite}@keyframes g{to{transform:rotate(360deg)}}
+.inl{background:var(--card);border-radius:14px;padding:8px 12px;margin:2px 0 10px}
+.inl .r{padding:8px 0;border-bottom:1px solid var(--line)}.inl .r:last-of-type{border-bottom:0}
+.inl .r .t{font-size:14px}.inl button{padding:8px 12px;font-size:14px}
+.link{background:none;padding:8px 0;width:100%;text-align:center}
+</style>
+</head>
+<body>
+<header><button class="atras" id="atras">‹ Listas</button><h1 id="titulo">Listas</h1></header>
+<main>
+  <!-- LISTAS -->
+  <section id="s-listas" class="sec on">
+    <div class="row"><select id="selLista"></select><button id="btnNueva">+ Nueva</button></div>
+    <div class="chips" id="chips">
+      <span class="chip on" data-f="faltan">Faltan</span><span class="chip" data-f="todas">Todas</span>
+      <span class="chip" data-f="ok">Ya están</span><span class="chip" data-f="dl">Descargando</span>
+    </div>
+    <input id="filtro" placeholder="Buscar en la lista" type="search">
+    <div class="stats" id="stats"></div>
+    <div id="lista"></div>
+  </section>
+  <!-- BUSCAR -->
+  <section id="s-buscar" class="sec">
+    <div class="row"><input id="q" placeholder="Artista y canción" type="search" enterkeyhint="search"><button class="pri" id="btnBuscar">Buscar</button></div>
+    <div class="chips"><span class="chip on" id="soloLL">Solo sin pérdida (FLAC/WAV)</span></div>
+    <div class="hint" id="estadoBusq"></div>
+    <div id="resultados"></div>
+  </section>
+  <!-- DESCARGAS -->
+  <section id="s-desc" class="sec">
+    <div id="descargas"></div>
+  </section>
+</main>
+
+<nav>
+  <button data-s="listas" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Listas</button>
+  <button data-s="buscar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Buscar</button>
+  <button data-s="desc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Descargas</button>
+</nav>
+
+<div class="sheet" id="sheet"><div class="box">
+  <h2 style="margin:0 0 12px">Nueva lista</h2>
+  <input id="nNombre" placeholder="Nombre (ej. Fiesta diciembre)">
+  <div class="hint">Una canción por línea: <b>Artista - Canción</b></div>
+  <textarea id="nTexto" placeholder="KAROL G - Provenza&#10;Yuridia - Cobarde"></textarea>
+  <div class="row" style="margin-top:12px"><button id="nCancelar" style="flex:1">Cancelar</button><button class="pri" id="nGuardar" style="flex:1">Guardar</button></div>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const norm=s=>(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+const baseT=t=>norm((t||'').replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]/ig,''));
+const arts=a=>(a||'').split(/,|&| y | x /i).map(norm).filter(Boolean);
+const keyOf=s=>norm(s.t)+'|'+norm(s.a);
+function uuid(){return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c=='x'?r:(r&3|8)).toString(16)})}
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2500)}
+async function api(p,o){const r=await fetch(p,o);const tx=await r.text();if(!r.ok)throw new Error(tx||r.status);return tx?JSON.parse(tx):null}
+const arr=x=>Array.isArray(x)?x:(x==null?[]:[x]);
+function store(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k)||'null');localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}
+
+let LIB=new Map(), LIST=[], FILT='faltan', MINE=store('tv-mine')||{}, ACK=store('tv-ack')||{}, XFERS=[], fromSong=null;
+
+/* ---------- navegación ---------- */
+const TIT={listas:'Listas',buscar:'Buscar',desc:'Descargas'};
+let CUR='listas', PREV=null, LSCROLL=0;
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>go(b.dataset.s));
+$('#atras').onclick=()=>{if(history.state&&history.state.s)history.back();else go(PREV||'listas')};
+window.onpopstate=e=>go((e.state&&e.state.s)||'listas',false);
+function go(s,push=true){if(s==CUR)return;
+  if(CUR=='listas')LSCROLL=window.scrollY; PREV=CUR; CUR=s;
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.s==s));
+  document.querySelectorAll('.sec').forEach(x=>x.classList.toggle('on',x.id=='s-'+s));$('#titulo').textContent=TIT[s];
+  const back=s!='listas'; $('#atras').classList.toggle('on',back); $('#atras').textContent='‹ '+TIT[PREV&&PREV!=s?PREV:'listas'];
+  if(push)try{history.pushState({s},'')}catch(e){}
+  if(s=='desc')cargarDescargas();
+  if(s=='listas'){pintarLista();window.scrollTo(0,LSCROLL)}else window.scrollTo(0,0)}
+try{history.replaceState({s:'listas'},'')}catch(e){}
+
+/* ---------- biblioteca y listas ---------- */
+async function cargarLib(){const l=arr(await api('/lib'));LIB=new Map();for(const x of l){const k=baseT(x.t);if(!LIB.has(k))LIB.set(k,[]);LIB.get(k).push(norm(x.a))}}
+function estado(s){
+  const fs=LIB.get(baseT(s.t)); const as=arts(s.a);
+  if(fs&&fs.some(f=>as.some(a=>f.includes(a)||a.includes(f))))return['ok','Ya está'];
+  const m=MINE[keyOf(s)];
+  if(m){const x=XFERS.find(f=>f.filename==m.filename&&f.username==m.username);
+    if(x){if(/Succeeded/.test(x.state))return['dl','Descargado'];if(/Errored|Rejected|Failed|Cancelled|TimedOut/.test(x.state))return['falta','Falló'];
+      return['dl',/InProgress/.test(x.state)?Math.round(x.percentComplete||0)+'%':'En cola']}
+    return['dl','Pedida']}
+  return['falta','Falta']}
+async function cargarListas(){const ns=arr(await api('/listas'));const sel=$('#selLista');const prev=store('tv-lista');
+  sel.innerHTML=ns.map(n=>`<option>${esc(n)}</option>`).join('')||'<option value="">(sin listas)</option>';
+  if(prev&&ns.includes(prev))sel.value=prev; await abrirLista()}
+async function abrirLista(){for(const k in OPEN)delete OPEN[k];const n=$('#selLista').value;store('tv-lista',n);LIST=n?arr(await api('/listas/'+encodeURIComponent(n))):[];pintarLista();retomarLupas()}
+function pintarLista(){
+  const q=norm($('#filtro').value); let c={ok:0,falta:0,dl:0}; const rows=[];
+  for(const s of LIST){const [cl0,tx]=estado(s);const k=keyOf(s);
+    const pend=cl0!='ok'&&MINE[k]&&!ACK[k]; const cl=pend?'falta':cl0; c[cl]++;
+    if(FILT=='faltan'&&cl!='falta')continue; if(FILT=='ok'&&cl!='ok')continue; if(FILT=='dl'&&cl!='dl')continue;
+    if(q&&!norm(s.t+s.a).includes(q))continue;
+    const i=LIST.indexOf(s); const o=OPEN[i];
+    const LUPA='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>';
+    const EQUIS='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+    let btn='';
+    if(pend) btn=`<button class="mini equis" data-x="${i}" aria-label="Listo, sacar de Faltan">${EQUIS}</button>`;
+    else if(cl0=='falta'){ if(!o) btn=`<button class="mini" data-b="${i}" aria-label="Buscar">${LUPA}</button>`;
+      else if(!o.done&&!o.res.length) btn=`<button class="mini" data-b="${i}" aria-label="Buscando"><span class="spin"></span></button>`;
+      else if(o.res.length) btn=`<button class="mini verde" data-b="${i}" aria-label="Ver resultados">${LUPA}</button>`;
+      else btn=`<button class="mini vacio" data-b="${i}" aria-label="Sin resultados, buscar de nuevo">${LUPA}</button>`}
+    rows.push(`<div class="item" data-i="${i}"><div class="tx"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div></div><span class="badge ${pend?'dl':cl}">${esc(pend?tx:tx)}</span>${btn}</div>${o&&o.open&&!pend?panelHTML(i):''}`)}
+  $('#stats').textContent=LIST.length?`${LIST.length} canciones · ${c.ok} ya están · ${c.dl} en descarga · ${c.falta} faltan`:'';
+  $('#lista').innerHTML=rows.join('')||'<div class="empty">Nada que mostrar aquí.</div>';
+}
+$('#lista').onclick=async e=>{
+  const bx=e.target.closest('button[data-x]'); if(bx){const i=+bx.dataset.x;const k=keyOf(LIST[i]);ACK[k]=1;store('tv-ack',ACK);delete OPEN[i];guardarLupa(LIST[i],null);pintarLista();toast('Pasó a Descargando');return}
+  const bb=e.target.closest('button[data-b]'); if(bb){e.stopPropagation();const i=+bb.dataset.b;const o=OPEN[i];
+    if(!o){buscarAqui(i);return}
+    if(!o.done&&!o.res.length){toast('Todavía buscando…');return}
+    if(!o.res.length){buscarAqui(i);return}
+    o.open=!o.open;pintarLista();return}
+  const bd=e.target.closest('button[data-dl]'); if(bd){const [i,j]=bd.dataset.dl.split(':').map(Number);const o=OPEN[i];if(!o)return;const r=o.res[j];
+    if(o.ok[j])return; if(o.conf!==j){o.conf=j;pintarLista();setTimeout(()=>{if(OPEN[i]&&o.conf===j){o.conf=null;pintarLista()}},4000);return}
+    o.conf=null;bd.disabled=true;bd.textContent='Pidiendo…';
+    try{await pedirDescarga(r,LIST[i]);o.ok[j]=1;o.open=false;delete ACK[keyOf(LIST[i])];store('tv-ack',ACK);toast('Agregada a descargas')}catch(err){toast('No se pudo pedir la descarga')} pintarLista();return}
+  const ba=e.target.closest('button[data-all]'); if(ba){const i=+ba.dataset.all;const o=OPEN[i];fromSong=LIST[i];$('#q').value=qDe(LIST[i]);RES=o.res;go('buscar');pintarRes();$('#estadoBusq').textContent=`${RES.length} archivos encontrados`;return}
+  if(e.target.closest('.inl'))return;
+  const it=e.target.closest('.item');if(!it)return;const s=LIST[+it.dataset.i];if(estado(s)[0]=='ok'){toast('Esa ya está en la biblioteca');return}
+  fromSong=s; const a=s.a.split(/,|&/)[0].trim(); $('#q').value=`${a} ${s.t.replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]/ig,'')}`; go('buscar'); buscar()};
+$('#selLista').onchange=abrirLista; $('#filtro').oninput=pintarLista;
+$('#chips').onclick=e=>{const c=e.target.closest('.chip');if(!c)return;FILT=c.dataset.f;document.querySelectorAll('#chips .chip').forEach(x=>x.classList.toggle('on',x==c));pintarLista()};
+
+/* nueva lista */
+$('#btnNueva').onclick=()=>$('#sheet').classList.add('on'); $('#nCancelar').onclick=()=>$('#sheet').classList.remove('on');
+$('#nGuardar').onclick=async()=>{const n=$('#nNombre').value.trim();if(!/^[\p{L}\p{N} _-]{1,60}$/u.test(n)){toast('Ponga un nombre con letras y números');return}
+  const items=$('#nTexto').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const i=l.indexOf(' - ');return i>0?{a:l.slice(0,i).trim(),t:l.slice(i+3).trim()}:{a:'',t:l}});
+  if(!items.length){toast('La lista está vacía');return}
+  try{await api('/listas/'+encodeURIComponent(n),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(items)});$('#sheet').classList.remove('on');store('tv-lista',n);await cargarListas();toast('Lista guardada')}catch(e){toast('No se pudo guardar')}};
+
+/* ---------- buscar en slskd ---------- */
+const AUD=['flac','wav','aiff','aif','alac','ape','mp3','m4a','aac','ogg','opus','wma'], LL=['flac','wav','aiff','aif','alac','ape'];
+let soloLL=true, busq=null, RES=[];
+$('#soloLL').onclick=()=>{soloLL=!soloLL;$('#soloLL').classList.toggle('on',soloLL);pintarRes()};
+$('#btnBuscar').onclick=()=>{fromSong=null;buscar()}; $('#q').onkeydown=e=>{if(e.key=='Enter'){fromSong=null;buscar()}};
+const OPEN={};
+const qDe=s=>`${s.a.split(/,|&/)[0].trim()} ${s.t.replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]/ig,'')}`.trim();
+async function hacerBusqueda(q,onUpd,vivo,id=uuid()){
+  await api('/api/v0/searches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,searchText:q})});
+  let res=[];for(let i=0;i<20&&vivo();i++){await new Promise(r=>setTimeout(r,1500));
+    try{res=aplanar(await api(`/api/v0/searches/${id}/responses`));const st=await api(`/api/v0/searches/${id}`);const done=/Completed/.test(st.state);onUpd(res,done);if(done)break}catch(e){}}
+  return res}
+async function pedirDescarga(r,song){await api('/api/v0/transfers/downloads/'+encodeURIComponent(r.u),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([{filename:r.fn,size:r.size}])});
+  if(song){MINE[keyOf(song)]={username:r.u,filename:r.fn};store('tv-mine',MINE)}}
+function calidad(r){return r.ll?`${r.ext.toUpperCase()}${r.bd?' '+r.bd+'-bit':''}${r.sr?' / '+(r.sr/1000)+' kHz':''}`:`${r.ext.toUpperCase()}${r.br?' '+r.br+' kbps':''}`}
+function panelHTML(i){const o=OPEN[i];const vis=o.res.filter(r=>!soloLL||r.ll);const rs=vis.slice(0,5);
+  return `<div class="inl">${o.msg?`<div class="hint">${esc(o.msg)}</div>`:''}${rs.map(r=>{const j=o.res.indexOf(r);
+    return `<div class="r"><div class="t">${esc(r.fn.split(/[\\/]/).pop())}</div><div class="meta"><span class="q ${r.ll?'ll':''}">${esc(calidad(r))}</span><span class="q">${mb(r.size)}</span><span class="q">${r.free?'Libre':'En cola: '+r.ql}</span></div>
+    <div class="row"><span class="a" style="flex:1">de ${esc(r.u)}</span><button data-dl="${i}:${j}" class="${o.conf===j?'pri':''}" ${o.ok[j]?'disabled':''}>${o.ok[j]?'En descargas ✓':o.conf===j?'¿Bajar esta?':'Descargar'}</button></div></div>`}).join('')}
+    ${vis.length>5?`<button class="link" data-all="${i}">Ver los ${vis.length} resultados</button>`:''}</div>`}
+function lupasGuardadas(){return store('tv-lupas')||{}}
+function guardarLupa(s,id){const L=lupasGuardadas();if(id)L[keyOf(s)]={id,t:Date.now()};else delete L[keyOf(s)];
+  for(const k in L)if(Date.now()-L[k].t>6*3600e3)delete L[k]; store('tv-lupas',L)}
+function msgDe(res,done){const n=res.filter(r=>!soloLL||r.ll).length;
+  return res.length?`${n} ${soloLL?'sin pérdida':'archivos'}${done?'':' · sigue buscando…'}`+(soloLL&&!n?` (hay ${res.length} en otros formatos: quite el filtro en Buscar)`:''):(done?'No se encontró nada':'Buscando en Soulseek…')}
+async function retomarLupas(){const L=lupasGuardadas();
+  for(let i=0;i<LIST.length;i++){const g=L[keyOf(LIST[i])];if(!g)continue;
+    const o=OPEN[i]&&OPEN[i].id==g.id?OPEN[i]:{res:[],msg:'Recuperando resultados…',conf:null,ok:{},id:g.id,open:false,done:false};OPEN[i]=o;
+    try{o.res=aplanar(await api(`/api/v0/searches/${g.id}/responses`));const st=await api(`/api/v0/searches/${g.id}`);o.done=/Completed/.test(st.state);o.msg=msgDe(o.res,o.done)}
+    catch(e){delete OPEN[i];guardarLupa(LIST[i],null)}}
+  pintarLista(); if(Object.values(OPEN).some(o=>!o.done)){clearTimeout(retomarLupas._t);retomarLupas._t=setTimeout(retomarLupas,3000)}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&$('#s-listas').classList.contains('on'))retomarLupas()});
+async function buscarAqui(i){const s=LIST[i];const id=uuid();const o={res:[],msg:'Buscando en Soulseek…',conf:null,ok:{},id,open:false,done:false};OPEN[i]=o;guardarLupa(s,id);pintarLista();
+  try{await hacerBusqueda(qDe(s),(res,done)=>{o.res=res;o.done=done;o.msg=msgDe(res,done);if(OPEN[i]===o)pintarLista()},()=>OPEN[i]===o,id)}
+  catch(e){o.msg='No se pudo buscar (¿slskd está encendido?)'}
+  o.done=true; if(OPEN[i]===o){if(!o.res.length)o.msg='No se encontró nada';pintarLista()}}
+async function buscar(){
+  const q=$('#q').value.trim(); if(!q)return; const id=uuid(); busq=id; RES=[]; pintarRes(); store('tv-busq',{id,q,song:fromSong});
+  $('#estadoBusq').textContent='Buscando en Soulseek…';
+  try{await api('/api/v0/searches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,searchText:q})})}catch(e){$('#estadoBusq').textContent='No se pudo buscar (¿slskd está encendido?)';return}
+  for(let i=0;i<20&&busq==id;i++){await new Promise(r=>setTimeout(r,1500));
+    try{const r=await api(`/api/v0/searches/${id}/responses`);RES=aplanar(r);pintarRes();
+      const s=await api(`/api/v0/searches/${id}`);$('#estadoBusq').textContent=`${RES.length} archivos encontrados${/Completed/.test(s.state)?'':' · sigue buscando…'}`;if(/Completed/.test(s.state))break}catch(e){}}
+}
+function aplanar(rs){const out=[];for(const r of rs||[])for(const f of r.files||[]){const ext=(f.extension||f.filename.split('.').pop()||'').toLowerCase().replace('.','');if(!AUD.includes(ext))continue;
+  out.push({u:r.username,free:r.hasFreeUploadSlot,spd:r.uploadSpeed||0,ql:r.queueLength||0,fn:f.filename,size:f.size,ext,bd:f.bitDepth||0,sr:f.sampleRate||0,br:f.bitRate||0,len:f.length||0,ll:LL.includes(ext)})}
+  out.sort((a,b)=>(b.ll-a.ll)||(b.bd-a.bd)||(b.sr-a.sr)||(b.br-a.br)||(b.free-a.free)||(b.spd-a.spd)||(a.ql-b.ql));return out}
+const mb=b=>(b/1048576).toFixed(1)+' MB', mm=s=>s?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'';
+function pintarRes(){const rs=RES.filter(r=>!soloLL||r.ll).slice(0,80);
+  $('#resultados').innerHTML=rs.map((r,i)=>{const leaf=r.fn.split(/[\\/]/).pop();const dir=r.fn.split(/[\\/]/).slice(-2,-1)[0]||'';
+    const q=r.ll?`${r.ext.toUpperCase()}${r.bd?' '+r.bd+'-bit':''}${r.sr?' / '+(r.sr/1000)+' kHz':''}`:`${r.ext.toUpperCase()}${r.br?' '+r.br+' kbps':''}`;
+    return `<div class="res"><div class="t">${esc(leaf)}</div><div class="a">${esc(dir)}</div>
+    <div class="meta"><span class="q ${r.ll?'ll':''}">${esc(q)}</span><span class="q">${mb(r.size)}</span>${r.len?`<span class="q">${mm(r.len)}</span>`:''}
+    <span class="q">${r.free?'Libre':'En cola: '+r.ql}</span><span class="q">${r.spd?Math.round(r.spd/1024)+' KB/s':''}</span></div>
+    <div class="row"><span class="a" style="flex:1">de ${esc(r.u)}</span><button data-r="${RES.indexOf(r)}">Descargar</button></div></div>`}).join('')
+    ||(busq?'':'<div class="empty">Busque una canción o tóquela en la lista.</div>')}
+$('#resultados').onclick=async e=>{const b=e.target.closest('button[data-r]');if(!b)return;const r=RES[+b.dataset.r];
+  if(!b.dataset.ok){b.dataset.ok=1;b.textContent='¿Bajar esta?';b.classList.add('pri');setTimeout(()=>{if(b.isConnected&&!b.disabled){delete b.dataset.ok;b.textContent='Descargar';b.classList.remove('pri')}},4000);return}
+  b.disabled=true;b.textContent='Pidiendo…';
+  try{await api('/api/v0/transfers/downloads/'+encodeURIComponent(r.u),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([{filename:r.fn,size:r.size}])});
+    b.textContent='En descargas ✓';if(fromSong){MINE[keyOf(fromSong)]={username:r.u,filename:r.fn};store('tv-mine',MINE)}toast('Agregada a descargas')}
+  catch(err){b.disabled=false;delete b.dataset.ok;b.classList.remove('pri');b.textContent='Descargar';toast('No se pudo pedir la descarga')}};
+
+/* ---------- descargas ---------- */
+async function traerXfers(){try{const us=await api('/api/v0/transfers/downloads');XFERS=[];for(const u of us||[])for(const d of u.directories||[])for(const f of d.files||[])XFERS.push({id:f.id,username:u.username,filename:f.filename,state:f.state||'',percentComplete:f.percentComplete||0,size:f.size})}catch(e){}}
+function txEstado(s){if(/Succeeded/.test(s))return'Listo';if(/InProgress/.test(s))return'Bajando';if(/Queued/.test(s))return'En cola';if(/Initializing|Requested/.test(s))return'Iniciando';if(/Errored|Rejected|Failed|TimedOut/.test(s))return'Falló';if(/Cancelled/.test(s))return'Cancelada';return s}
+const FALLO=/Errored|Rejected|Failed|TimedOut|Cancelled/;
+async function cargarDescargas(){await traerXfers();const xs=[...XFERS].reverse();
+  $('#descargas').innerHTML=xs.map(x=>{const k=XFERS.indexOf(x);const mal=FALLO.test(x.state);
+    return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}
+    ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>`:''}</div>`}).join('')||'<div class="empty">No hay descargas.</div>'}
+function cancionDe(x){for(const s of LIST){const m=MINE[keyOf(s)];if(m&&m.filename==x.filename&&m.username==x.username)return s}return null}
+$('#descargas').onclick=async e=>{
+  const re=e.target.closest('button[data-re]'); if(re){const x=XFERS[+re.dataset.re];if(!x)return;re.disabled=true;re.textContent='Pidiendo…';
+    try{if(x.id)await api(`/api/v0/transfers/downloads/${encodeURIComponent(x.username)}/${x.id}`,{method:'DELETE'})}catch(err){}
+    try{await pedirDescarga({u:x.username,fn:x.filename,size:x.size},cancionDe(x));toast('Se pidió de nuevo')}catch(err){toast('No se pudo reintentar; pruebe Buscar otra')}
+    cargarDescargas();return}
+  const ot=e.target.closest('button[data-otra]'); if(ot){const x=XFERS[+ot.dataset.otra];if(!x)return;const s=cancionDe(x);fromSong=s;
+    $('#q').value=s?qDe(s):x.filename.split(/[\\/]/).pop().replace(/\.[^.]+$/,'').replace(/^\d{1,3}[\s.\-_]+/,'').replace(/[_]+/g,' ');
+    go('buscar');buscar()}};
+setInterval(async()=>{if($('#s-desc').classList.contains('on'))cargarDescargas();else if($('#s-listas').classList.contains('on')&&Object.keys(MINE).length){await traerXfers();pintarLista()}},4000);
+setInterval(async()=>{try{await cargarLib();if($('#s-listas').classList.contains('on'))pintarLista()}catch(e){}},120000);
+
+async function retomarBusqueda(){const b=store('tv-busq');if(!b||!b.id)return;
+  try{const r=await api(`/api/v0/searches/${b.id}/responses`);busq=b.id;$('#q').value=b.q;fromSong=b.song||null;RES=aplanar(r);pintarRes();
+    const st=await api(`/api/v0/searches/${b.id}`);$('#estadoBusq').textContent=`${RES.length} archivos encontrados (última búsqueda)`;
+    if(!/Completed/.test(st.state)){const id=b.id;for(let i=0;i<20&&busq==id;i++){await new Promise(r=>setTimeout(r,1500));try{RES=aplanar(await api(`/api/v0/searches/${id}/responses`));pintarRes();if(/Completed/.test((await api(`/api/v0/searches/${id}`)).state))break}catch(e){}}}}
+  catch(e){}}
+(async()=>{pintarRes();retomarBusqueda();try{await cargarLib()}catch(e){toast('No pude leer la biblioteca')}await traerXfers();try{await cargarListas()}catch(e){toast('No pude leer las listas: '+e.message)}})();
+</script>
+</body>
+</html>

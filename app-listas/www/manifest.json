@@ -1,0 +1,12 @@
+{
+  "name": "TicoVibes Listas",
+  "short_name": "Listas",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0e1d26",
+  "theme_color": "#0e1d26",
+  "icons": [
+    { "src": "icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

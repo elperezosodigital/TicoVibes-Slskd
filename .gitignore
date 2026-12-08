@@ -1,0 +1,9 @@
+# Claves y datos de cuenta: nunca al repositorio
+slskd-cred.xml
+slskd.yml
+*.log
+# Datos personales
+listas/
+reportes/
+*.xlsx
+*.csv

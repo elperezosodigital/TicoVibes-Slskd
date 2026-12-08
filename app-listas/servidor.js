@@ -176,6 +176,8 @@ async function atender(req, res) {
     return enviarJson(res, r.code, r.obj, r.code === 429 ? { 'Retry-After': '5' } : null); }
   if ((mm = p.match(/^\/api\/v0\/searches\/([0-9a-fA-F-]{36})(\/responses)?$/)) && m === 'GET') {
     const r = await estadoBusqueda(mm[1], !!mm[2]); return enviar(res, r.code, JT, r.bytes); }
+  // Estado de slskd (conectado a Soulseek, sesion iniciada): solo lectura, para el panel del engranaje
+  if (p === '/api/v0/server' && m === 'GET') { const r = await slskd('GET', '/api/v0/server'); return enviar(res, r.code, JT, r.bytes) }
   if (p === '/api/v0/transfers/downloads' && m === 'GET') { const r = await slskd('GET', p + u.search); return enviar(res, r.code, JT, r.bytes) }
   if (/^\/api\/v0\/transfers\/downloads\/[^/]+$/.test(p) && m === 'POST') {
     const b = await leerCuerpo(req, 256 * 1024); const r = await slskd('POST', p, b); return enviar(res, r.code, JT, r.bytes) }

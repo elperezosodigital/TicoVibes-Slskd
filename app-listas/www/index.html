@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="TicoVibes Listas">
-<meta name="theme-color" content="#0e1d26">
+<meta name="theme-color" content="#0e212b" id="metaColor">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="manifest" href="manifest.json">
 <title>TicoVibes Listas</title>
@@ -18,8 +18,10 @@ html,body{margin:0;background:var(--bg);color:var(--txt);font:17px/1.3 -apple-sy
 header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(env(safe-area-inset-top) + 8px) 20px 10px}
 .top{display:flex;align-items:center;justify-content:space-between;min-height:62px}
 .atras{visibility:hidden;background:none;padding:6px 0;color:var(--acc);font-size:17px;font-weight:600}.atras.on{visibility:visible}
-.avatar{display:flex;align-items:center;justify-content:center;width:96px;height:62px;border-radius:999px;background:rgba(39,65,77,.7);border:1px solid rgba(255,255,255,.1);padding:0}
-.avatar i{width:46px;height:46px;border-radius:50%;background:linear-gradient(160deg,#e04545,#f07470);display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:700;font-size:20px;color:#fff}
+.avatar{display:flex;align-items:center;justify-content:center;width:96px;height:62px;border-radius:999px;background:color-mix(in srgb,var(--campo) 75%,transparent);border:1px solid rgba(255,255,255,.1);padding:0}
+
+.avatar svg{width:26px;height:26px}
+.avatar i{width:46px;height:46px;border-radius:50%;background:linear-gradient(160deg,color-mix(in srgb,var(--acc) 80%,#000),var(--acc));display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:700;font-size:20px;color:#fff}
 h1{font:800 40px/1.1 -apple-system,BlinkMacSystemFont,"SF Pro Display",system-ui,sans-serif;margin:14px 2px 4px;letter-spacing:-.6px}
 main{padding:6px 20px calc(env(safe-area-inset-bottom) + 120px)}
 .sec{display:none}.sec.on{display:block}
@@ -34,7 +36,7 @@ button{font:inherit;font-weight:600;white-space:nowrap;border:0;border-radius:12
 button:active{opacity:.7}
 button.pri{background:var(--acc);color:#fff}
 button:disabled{opacity:.5}
-#btnNueva{border-radius:999px;background:rgba(39,65,77,.7);border:1px solid rgba(255,255,255,.1)}
+#btnNueva{border-radius:999px;background:color-mix(in srgb,var(--campo) 75%,transparent);border:1px solid rgba(255,255,255,.1)}
 .chips{display:flex;gap:8px;margin:14px 0;overflow-x:auto;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
 .chip{flex:none;padding:9px 16px;border-radius:999px;background:var(--card);color:var(--txt);font-size:15px;font-weight:600}
 .chip.on{background:var(--acc);color:#fff}
@@ -42,7 +44,7 @@ button:disabled{opacity:.5}
 #redes{gap:4px;padding:4px;margin:14px 0 4px;background:var(--card);border-radius:999px}
 #redes .chip{background:transparent}#redes .chip.on{background:var(--acc)}
 .stats{margin:14px 0 6px}
-.hero{border-radius:var(--r);padding:16px 18px;background:linear-gradient(100deg,#1a323f 0%,#2b3640 55%,#4a3a42 100%)}
+.hero{border-radius:var(--r);padding:16px 18px;background:linear-gradient(100deg,var(--card) 0%,color-mix(in srgb,var(--acc) 24%,var(--card)) 100%)}
 .hero .lbl{color:var(--mut);font-size:15px}
 .hero .big{font-size:21px;font-weight:600;margin:4px 0 2px}
 .hero .tres{display:flex;gap:18px;margin-top:12px;font-size:15px;color:var(--mut)}
@@ -70,9 +72,9 @@ button:disabled{opacity:.5}
 .bar i{display:block;height:100%;background:var(--acc);border-radius:3px;transition:width .4s}
 .empty{color:var(--mut);text-align:center;padding:50px 10px}
 nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 10px);display:flex;gap:0;padding:6px;border-radius:999px;z-index:10;
-  background:rgba(48,72,84,.62);border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);box-shadow:0 10px 30px rgba(0,0,0,.35)}
+  background:color-mix(in srgb,var(--campo) 72%,transparent);border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);box-shadow:0 10px 30px rgba(0,0,0,.35)}
 nav button{display:flex;flex-direction:column;align-items:center;gap:3px;background:transparent;color:#fff;padding:8px 0;width:92px;border-radius:999px;font-size:13px;font-weight:500}
-nav button.on{background:rgba(14,33,43,.6);color:var(--acc)}
+nav button.on{background:color-mix(in srgb,var(--bg) 65%,transparent);color:var(--acc)}
 nav svg{width:28px;height:28px}
 .sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:flex-end;z-index:20}
 .sheet.on{display:flex}
@@ -87,10 +89,27 @@ nav svg{width:28px;height:28px}
 .inl .r{padding:10px 0;border-bottom:1px solid var(--line)}.inl .r:last-of-type{border-bottom:0}
 .inl .r .t{font-size:15px}.inl button{padding:8px 14px;font-size:15px}
 .link{background:none;padding:10px 0;width:100%;text-align:center}
+.panel{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.5);display:none;align-items:flex-end}
+.panel.on{display:flex}
+.panel .hoja{width:100%;max-height:calc(100% - env(safe-area-inset-top) - 10px);overflow-y:auto;background:color-mix(in srgb,var(--bg) 80%,#000);border-radius:30px 30px 0 0;padding:18px 20px calc(env(safe-area-inset-bottom) + 30px);animation:sube .25s ease}
+@keyframes sube{from{transform:translateY(60px);opacity:.4}to{transform:none;opacity:1}}
+.panel .top{min-height:56px;justify-content:flex-end}
+.listo{border-radius:999px;background:color-mix(in srgb,var(--campo) 75%,transparent);border:1px solid rgba(255,255,255,.1);font-size:19px;padding:12px 22px}
+.grupo{background:var(--card);border-radius:24px;padding:4px 20px;margin:0 0 6px}
+.gt{color:var(--mut);font-size:17px;font-weight:600;margin:24px 22px 10px}
+.fila{display:flex;align-items:center;gap:16px;padding:14px 0;border-bottom:1px solid var(--line)}
+.grupo .fila:last-child{border-bottom:0}
+.fila .tx{flex:1;min-width:0}.fila .t{white-space:normal}.fila .a{white-space:normal;font-size:14px}
+.punto{flex:none;width:12px;height:12px;border-radius:50%;background:var(--mut)}
+.punto.si{background:var(--ok);box-shadow:0 0 8px var(--ok)}.punto.no{background:#e5484d}
+.estado{flex:none;font-size:15px;color:var(--mut)}.estado.si{color:var(--ok)}.estado.no{color:#e5484d}
+.franjas{flex:none;display:flex;width:62px;height:58px;border-radius:9px;overflow:hidden}.franjas i{flex:1}
+.check{flex:none;width:26px;color:var(--acc);font-size:26px;text-align:center}
+.fila.tema{cursor:pointer}
 </style>
 </head>
 <body>
-<header><div class="top"><button class="atras" id="atras">‹ Listas</button><button class="avatar" aria-label="Hernán"><i>H</i></button></div><h1 id="titulo">Listas</h1></header>
+<header><div class="top"><button class="atras" id="atras">‹ Listas</button><button class="avatar" id="btnAjustes" aria-label="Estado y temas"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></i></button></div><h1 id="titulo">Listas</h1></header>
 <main>
   <!-- LISTAS -->
   <section id="s-listas" class="sec on">
@@ -130,6 +149,12 @@ nav svg{width:28px;height:28px}
   <textarea id="nTexto" placeholder="KAROL G - Provenza&#10;Yuridia - Cobarde"></textarea>
   <div class="row" style="margin-top:12px"><button id="nCancelar" style="flex:1">Cancelar</button><button class="pri" id="nGuardar" style="flex:1">Guardar</button></div>
 </div></div>
+<div class="panel" id="panel"><div class="hoja">
+  <div class="top"><button class="listo" id="panelListo">Listo</button></div>
+  <h1 style="margin-top:4px">Estado y temas</h1>
+  <div class="gt">Redes</div><div class="grupo" id="estadoRedes"></div>
+  <div class="gt">Tu tema</div><div class="grupo" id="temas"></div>
+</div></div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -151,6 +176,33 @@ async function api(p,o,ms=20000){const c=new AbortController();const t=setTimeou
 const dormir=ms=>new Promise(r=>setTimeout(r,ms));
 const arr=x=>Array.isArray(x)?x:(x==null?[]:[x]);
 function store(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k)||'null');localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}
+
+
+/* ---------- engranaje: estado de las redes y temas de color (los mismos 5 de TicoVibes) ---------- */
+const TEMAS={
+  volcan:{n:'Volcán al amanecer',d:'Azul noche, dorado y los colores de la bandera',f:['#ce1126','#002b7f','#3d4f6e','#f5a623'],c:{bg:'#0b1530',card:'#152244',card2:'#1d2c54',campo:'#26365e',acc:'#f5a623',ok:'#5fc4a0'}},
+  carreta:{n:'La rueda de carreta',d:'Rojo, naranja y madera, como las carretas de Sarchí',f:['#ce1126','#2251a3','#8b5a2b','#f39c45'],c:{bg:'#1b120e',card:'#2a1c15',card2:'#36251c',campo:'#3f2c22',acc:'#f08a3c',ok:'#6cc49a'}},
+  guaria:{n:'Guaria Morada',d:'Morado y lila de la flor nacional, con verde hoja',f:['#6b2fa0','#2f6b4f','#c77dff','#4a2165'],c:{bg:'#160e22',card:'#231734',card2:'#2d1e42',campo:'#36264d',acc:'#c77dff',ok:'#5fbf8a'}},
+  yiguirro:{n:'El yigüirro que canta',d:'Café, crema y verde montaña, cálido y cercano',f:['#8b5a2b','#3e5a35','#d98c10','#5a4632'],c:{bg:'#19140f',card:'#272019',card2:'#322920',campo:'#3b3127',acc:'#e09a2a',ok:'#86b86e'}},
+  ola:{n:'La ola del Pacífico',d:'Turquesa, coral y atardecer de playa',f:['#11a5b5','#f07470','#f5cf5a','#0e5560'],c:{bg:'#0e212b',card:'#17303c',card2:'#1f3a47',campo:'#27414d',acc:'#f07470',ok:'#5fc4a0'}}};
+function ponerTema(id){const t=TEMAS[id]||TEMAS.ola;const r=document.documentElement.style;for(const k in t.c)r.setProperty('--'+k,t.c[k]);
+  $('#metaColor').setAttribute('content',t.c.bg);store('tv-tema',TEMAS[id]?id:'ola');pintarTemas()}
+function pintarTemas(){const cur=store('tv-tema')||'ola';
+  $('#temas').innerHTML=Object.entries(TEMAS).map(([id,t])=>`<div class="fila tema" data-tema="${id}"><div class="franjas">${t.f.map(c=>`<i style="background:${c}"></i>`).join('')}</div>
+    <div class="tx"><div class="t">${esc(t.n)}</div><div class="a">${esc(t.d)}</div></div><div class="check">${cur==id?'✓':''}</div></div>`).join('')}
+$('#temas').onclick=e=>{const f=e.target.closest('[data-tema]');if(f)ponerTema(f.dataset.tema)};
+function filaRed(nombre,prog,est,txt){return `<div class="fila"><span class="punto ${est}"></span><div class="tx"><div class="t">${esc(nombre)}</div><div class="a">${esc(prog)}</div></div><span class="estado ${est}">${esc(txt)}</span></div>`}
+async function pintarEstado(){const el=$('#estadoRedes');
+  const sl=api('/api/v0/server',null,8000).then(v=>{const st=String(v&&v.state||'');const con=v&&(v.isConnected??/Connected/.test(st)),ses=v&&(v.isLoggedIn??/LoggedIn/.test(st));
+      return filaRed('Soulseek','slskd',con&&ses?'si':'no',con&&ses?'Conectado':con?'Sin sesión':'Desconectado')})
+    .catch(e=>filaRed('Soulseek','slskd',e.status==404?'':'no',e.status==404?'Sin datos':'No responde'));
+  const ot=api('/api/p2p/redes',null,15000).then(rs=>arr(rs).map(r=>filaRed(r.nombre,r.programa||'',r.ok?'si':r.instalado?'no':'',r.ok?'Lista':r.instalado?(r.nota||'Apagada'):'No instalada')).join('')).catch(()=>'');
+  if(!el.innerHTML)el.innerHTML='<div class="fila"><span class="spin"></span><div class="tx"><div class="a">Revisando…</div></div></div>';
+  const [a,b]=await Promise.all([sl,ot]);el.innerHTML=a+b}
+$('#btnAjustes').onclick=()=>{$('#panel').classList.add('on');pintarTemas();pintarEstado()};
+$('#panelListo').onclick=()=>$('#panel').classList.remove('on');
+$('#panel').onclick=e=>{if(e.target.id=='panel')$('#panel').classList.remove('on')};
+ponerTema(store('tv-tema')||'ola');
 
 let LIB=new Map(), LIST=[], FILT='faltan', MINE=store('tv-mine')||{}, ACK=store('tv-ack')||{}, XFERS=[], fromSong=null;
 

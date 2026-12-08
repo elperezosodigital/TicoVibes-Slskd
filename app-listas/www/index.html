@@ -103,7 +103,7 @@ nav svg{width:28px;height:28px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 100px);background:rgba(48,72,84,.92);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);padding:11px 18px;border-radius:999px;display:none;z-index:30;max-width:90%;font-size:15px}
 .hint{color:var(--mut);font-size:14px;margin:8px 4px}
 .mini{flex:none;width:40px;height:40px;padding:0;display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--card)}
-.mini svg{width:19px;height:19px}.mini.verde{background:var(--ok);color:#0e212b}.mini.vacio{color:var(--mut)}.mini.equis{background:#e5484d;color:#fff}
+.mini svg{width:19px;height:19px}.mini.verde{background:var(--ok);color:#0e212b}.mini.vacio{color:var(--mut)}.mini.amarilla{background:var(--warn);color:#0e212b}.mini.roja{background:#e5484d;color:#fff}.mini.equis{background:#e5484d;color:#fff}
 .spin{width:18px;height:18px;border:2.5px solid var(--card2);border-top-color:var(--acc);border-radius:50%;animation:g .8s linear infinite}@keyframes g{to{transform:rotate(360deg)}}
 .lupaRes{margin:2px 0 12px}.lupaRes .hint{margin:4px 4px 0}.lupaRes .lista1{margin:6px 0 0}
 .inl{background:var(--card);border-radius:var(--r);padding:6px 16px;margin:4px 0 12px}
@@ -394,8 +394,9 @@ function pintarLista(){
     if(pend&&!cola) btn=`<button class="mini equis" data-x="${i}" aria-label="Listo, sacar de Faltan">${EQUIS}</button>`;
     else if(cl0=='falta'||cola){ if(!o) btn=`<button class="mini" data-b="${i}" aria-label="Buscar">${LUPA}</button>`;
       else if(!o.done&&!o.res.length) btn=`<button class="mini" data-b="${i}" aria-label="Buscando"><span class="spin"></span></button>`;
-      else if(o.res.length) btn=`<button class="mini verde" data-b="${i}" aria-label="Ver resultados">${LUPA}</button>`;
-      else btn=`<button class="mini vacio" data-b="${i}" aria-label="Sin resultados, buscar de nuevo">${LUPA}</button>`}
+      else if(o.res.some(r=>!soloLL||esFlac(r))) btn=`<button class="mini verde" data-b="${i}" aria-label="Ver resultados">${LUPA}</button>`;
+      else if(o.res.length) btn=`<button class="mini amarilla" data-b="${i}" aria-label="Hay resultados, pero ninguno en FLAC o WAV">${LUPA}</button>`;
+      else btn=`<button class="mini roja" data-b="${i}" aria-label="Sin resultados, buscar de nuevo">${LUPA}</button>`}
     rows.push(`<div class="item" data-i="${i}">${cover(s.a,s.t,cl0=='ok')}<div class="tx"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div></div><span class="badge ${pend?'dl':cl}">${esc(pend?tx:tx)}</span>${btn}</div>${o&&o.open&&(!pend||cola)?panelHTML(i):''}`)}
   {const T=LIST.length||1,p=x=>(x/T*100).toFixed(1)+'%';
   const NOM=`<button class="nomLista" id="btnListas" aria-label="Cambiar de lista"><span>${esc(LISTA||'Sin listas')}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>`;

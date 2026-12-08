@@ -82,6 +82,8 @@ button:disabled{opacity:.5}
 .empty{color:var(--mut);text-align:center;padding:50px 10px}
 nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 10px);display:flex;gap:0;padding:6px;border-radius:999px;z-index:10;
   background:color-mix(in srgb,var(--campo) 72%,transparent);border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);box-shadow:0 10px 30px rgba(0,0,0,.35)}
+nav{transition:transform .25s ease,opacity .25s ease}
+nav.oculta{transform:translate(-50%,calc(100% + 40px));opacity:0;pointer-events:none}
 nav button{display:flex;flex-direction:column;align-items:center;gap:3px;background:transparent;color:#fff;padding:8px 0;width:80px;border-radius:999px;font-size:13px;font-weight:500}
 nav button.on{background:color-mix(in srgb,var(--bg) 65%,transparent);color:var(--acc)}
 nav svg{width:28px;height:28px}
@@ -290,6 +292,16 @@ function go(s,push=true){if(s==CUR)return;
   if(s=='ordenar')ordUltimo();
   if(s=='listas'){pintarLista();window.scrollTo(0,LSCROLL)}else window.scrollTo(0,0)}
 try{history.replaceState({s:'listas'},'')}catch(e){}
+/* La barra de abajo se esconde al bajar y vuelve al subir (basta moverse unos 10 px) */
+(()=>{let ancla=window.scrollY,prev=ancla,dir=0;const nav=document.querySelector('nav');
+  window.addEventListener('scroll',()=>{const y=Math.max(0,window.scrollY),d=y>prev?1:y<prev?-1:0;
+    if(d&&d!==dir){dir=d;ancla=prev}prev=y;            // cambió de dirección: se empieza a contar de nuevo
+    if(y<10){nav.classList.remove('oculta');ancla=y;return}
+    if(dir>0&&y-ancla>=10)nav.classList.add('oculta');
+    else if(dir<0&&ancla-y>=10)nav.classList.remove('oculta');
+    if(Math.abs(y-ancla)>=10)ancla=y},{passive:true});
+  document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>nav.classList.remove('oculta')))})();
+
 
 /* ---------- biblioteca y listas ---------- */
 async function cargarLib(nuevo){const l=arr(await api('/lib'+(nuevo?'?nuevo=1':'')));LIB=new Map();for(const x of l){const k=baseT(x.t);if(!LIB.has(k))LIB.set(k,[]);LIB.get(k).push(norm(x.a))}}

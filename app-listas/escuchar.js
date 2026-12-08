@@ -13,6 +13,9 @@ const HOME = E.USERPROFILE || os.homedir();
 const DESCARGAS = E.TV_DESCARGAS || path.join(HOME, 'Downloads');
 const SOULSEEK = E.TV_SOULSEEK || path.join(HOME, 'Documents', 'Soulseek Downloads');
 const NOERA = path.join(DESCARGAS, '_No era esta');
+const MUSIC = E.TV_MUSIC || 'C:\\TicoVibes\\recursos\\Music';
+const DUPS = E.TV_DUPLICADOS || 'C:\\TicoVibes\\recursos\\_Duplicados';
+const REGISTROS = path.join(E.TV_ROOT || 'C:\\TicoVibes\\recursos\\soulseek-movil', 'ordenar');
 const RAICES = [path.join(SOULSEEK, 'complete'), DESCARGAS];
 // Nunca se entra aqui: peliculas, series, lo que todavia baja, y lo que ya se aparto
 const FUERA = [path.join(DESCARGAS, 'Movies'), path.join(DESCARGAS, 'Series'), path.join(DESCARGAS, 'qBittorrent', 'incompleto'), path.join(SOULSEEK, 'incomplete'), NOERA];
@@ -26,11 +29,13 @@ let log = () => {}, etiquetas = async () => ({});
 const lc = s => String(s).toLowerCase();
 const mismo = (a, b) => lc(path.resolve(a)) === lc(path.resolve(b));
 const dentro = (hijo, padre) => { const h = lc(path.resolve(hijo)), p = lc(path.resolve(padre)); return h === p || h.startsWith(p.endsWith(path.sep) ? p : p + path.sep) };
-const permitido = p => RAICES.some(r => dentro(p, r)) && !FUERA.some(f => dentro(p, f));
+const enDescargas = p => RAICES.some(r => dentro(p, r)) && !FUERA.some(f => dentro(p, f));
+// Lo que Ordenar ya paso a la biblioteca (o a _Duplicados) tambien se puede escuchar y apartar
+const permitido = p => enDescargas(p) || dentro(p, MUSIC) || dentro(p, DUPS);
 const existe = async p => { try { await fsp.lstat(p); return true } catch { return false } };
 const sinTilde = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 function corto(p) {
-  for (const [r, n] of [[NOERA, 'Descargas\\_No era esta'], [path.join(SOULSEEK, 'complete'), 'Soulseek'], [DESCARGAS, 'Descargas']])
+  for (const [r, n] of [[MUSIC, 'Music'], [DUPS, '_Duplicados'], [NOERA, 'Descargas\\_No era esta'], [path.join(SOULSEEK, 'complete'), 'Soulseek'], [DESCARGAS, 'Descargas']])
     if (dentro(p, r)) { const rel = path.relative(r, p); return rel ? n + '\\' + rel.split(path.sep).join('\\') : n }
   return p; }
 
@@ -94,29 +99,63 @@ const rutaDe = id => { const v = IDS.get(String(id || '')); return v && permitid
 
 async function datos(p) {
   const st = await fsp.stat(p), [t, a] = await Promise.all([etiquetas(p).catch(() => ({})), infoAudio(p)]);
-  return { id: idDe(p), nombre: path.basename(p), carpeta: corto(path.dirname(p)), size: st.size, fecha: st.mtime.toISOString(), ext: lc(path.extname(p)).slice(1),
+  return { id: idDe(p), nombre: path.basename(p), carpeta: corto(path.dirname(p)), ordenado: !enDescargas(p), size: st.size, fecha: st.mtime.toISOString(), ext: lc(path.extname(p)).slice(1),
     titulo: t.title || '', artista: t.artist || '', albumartista: t.albumartist || '', album: t.album || '', anio: t.year || '', pista: t.track || '', disco: t.disc || '',
     portada: !!(t.foto && t.foto.len > 0), dur: a.dur || 0, aprox: !!a.aprox, bits: a.bits || 0, khz: a.khz || 0, canales: a.canales || 0, kbps: a.kbps || 0 }; }
 
-async function buscar(n, size, tipo) {
+/* Si Ordenar ya lo movio (y quiza le cambio el nombre), se sigue la pista en sus registros */
+let REGS = null, REGS_T = 0;
+async function traerRegistros() {
+  if (REGS && Date.now() - REGS_T < 20e3) return REGS;
+  let ns = []; try { ns = (await fsp.readdir(REGISTROS)).filter(x => /^registro-\d{8}-\d{6}\.json$/.test(x)).sort().reverse().slice(0, 60) } catch {}
+  const regs = []; for (const x of ns) { try { const r = JSON.parse(await fsp.readFile(path.join(REGISTROS, x), 'utf8')); if (!r.deshecho) regs.push(r) } catch {} }
+  const sig = new Map(); // a donde fue a parar cada ruta (por si se movio dos veces)
+  for (const r of [...regs].reverse()) for (const m of r.movidos || []) if (m && m.de && m.a) sig.set(lc(path.resolve(m.de)), m.a);
+  REGS = { regs, sig }; REGS_T = Date.now(); return REGS; }
+async function enRegistros(nn, nt, tipo, igualNombre) {
+  const { regs, sig } = await traerRegistros();
+  const final = a => { for (let i = 0; i < 10 && sig.has(lc(path.resolve(a))); i++) a = sig.get(lc(path.resolve(a))); return a };
+  const out = new Set();
+  for (const r of regs) for (const m of r.movidos || []) {
+    if (!m || !m.de || !m.a || !AUD.has(lc(path.extname(m.de)))) continue;
+    const ok = igualNombre(m.de) || (tipo !== 'archivo' && path.dirname(m.de).split(/[\\/]/).some(seg => sinTilde(seg) === nn));
+    if (ok) { const a = final(m.a); if (permitido(a) && await existe(a)) out.add(a) } }
+  return [...out]; }
+async function encontrar(n, size, tipo) {
   const nn = sinTilde(n); if (!nn) return [];
   const ix = await traerIndice();
   const base = s => sinTilde(path.basename(s)), tronco = s => base(s).replace(/\.[^.]+$/, '');
   const nt = nn.replace(/\.[^.]+$/, '');
   let hall = [];
   // slskd agrega "_<numeros>" si ya habia un archivo con ese nombre
-  const igual = x => !x.dir && (base(x.p) === nn || (tronco(x.p).startsWith(nt + '_') && /^_\d{6,}$/.test(tronco(x.p).slice(nt.length))));
-  hall = ix.filter(igual).map(x => x.p);
+  const exacto = p => base(p) === nn;
+  const igualNombre = p => exacto(p) || (tronco(p).startsWith(nt + '_') && /^_\d{6,}$/.test(tronco(p).slice(nt.length)));
+  // primero el nombre exacto (en Descargas y luego en lo que movio Ordenar); despues las copias "_<numeros>" de slskd
+  hall = ix.filter(x => !x.dir && exacto(x.p)).map(x => x.p);
+  if (!hall.length) hall = await enRegistros(nn, nt, 'archivo', exacto);
+  if (!hall.length) hall = ix.filter(x => !x.dir && igualNombre(x.p)).map(x => x.p);
   if (!hall.length && tipo !== 'archivo') {
     const d = ix.find(x => x.dir && base(x.p) === nn);
     if (d) hall = ix.filter(x => !x.dir && dentro(x.p, d.p)).map(x => x.p);
     else hall = ix.filter(x => !x.dir && tronco(x.p) === nt).map(x => x.p); }
+  if (!hall.length) hall = await enRegistros(nn, nt, tipo, igualNombre);
   let lista = await Promise.all(hall.slice(0, 400).map(async p => { try { return { p, st: await fsp.stat(p) } } catch { return null } }));
   lista = lista.filter(Boolean);
   if (size > 0 && lista.some(x => x.st.size === size)) lista = lista.filter(x => x.st.size === size);
   if (tipo === 'archivo') lista.sort((a, b) => b.st.mtimeMs - a.st.mtimeMs), lista = lista.slice(0, 1);
   else lista.sort((a, b) => a.p.localeCompare(b.p, 'es', { numeric: true }));
-  return Promise.all(lista.slice(0, MAX_RES).map(x => datos(x.p))); }
+  return lista.slice(0, MAX_RES).map(x => x.p); }
+async function buscar(n, size, tipo) { return Promise.all((await encontrar(n, size, tipo)).map(datos)) }
+// Para la lista de Descargas: donde quedo cada descarga terminada (y con que nombre, si Ordenar la renombro)
+async function ubicar(items) {
+  const out = [];
+  for (const it of items.slice(0, 300)) {
+    const ps = await encontrar(String(it.n || '').slice(0, 400), +it.size || 0, it.tipo === 'archivo' ? 'archivo' : 'nombre');
+    if (!ps.length) { out.push({ k: it.k, lugar: 'ninguno' }); continue }
+    const p = ps[0], lugar = enDescargas(p) ? 'descargas' : dentro(p, DUPS) ? 'duplicados' : 'biblioteca';
+    const dirs = [...new Set(ps.map(x => path.dirname(x)))];
+    out.push({ k: it.k, lugar, archivos: ps.length, nombre: ps.map(x => path.basename(x)).join(' · ').slice(0, 300), carpeta: dirs.map(corto).join(' · ').slice(0, 300) }); }
+  return out; }
 
 /* ---------- "No era esta": apartar (nunca borrar) ---------- */
 async function libre(dest) { if (!(await existe(dest))) return dest; const e = path.extname(dest), b = dest.slice(0, -e.length || undefined);
@@ -139,10 +178,10 @@ async function apartar(ids) {
     } catch (e) { r.errores.push({ archivo: corto(p), error: e.message }) } }
   // Solo se quitan carpetas que quedaron completamente vacias (nunca las fijas)
   for (let d of [...padres].sort((a, b) => b.length - a.length)) {
-    while (permitido(d) && !FIJAS.some(f => mismo(f, d)) && !RAICES.some(f => mismo(f, d))) {
+    while (permitido(d) && !FIJAS.some(f => mismo(f, d)) && !RAICES.some(f => mismo(f, d)) && ![MUSIC, path.join(MUSIC, '_Nuevos'), DUPS].some(f => mismo(f, d))) {
       try { if ((await fsp.readdir(d)).length) break; await fsp.rmdir(d) } catch { break }
       d = path.dirname(d); } }
-  indice = null; return r; }
+  indice = null; REGS = null; return r; }
 
 /* ---------- rutas ---------- */
 function enviarJson(res, code, obj) { if (res.headersSent || res.destroyed) return; const b = Buffer.from(JSON.stringify(obj));
@@ -174,6 +213,8 @@ async function atender(req, res, u) {
       const t = await etiquetas(r).catch(() => ({})); if (!t.foto || !(t.foto.len > 0) || t.foto.len > 16 * 1048576) return enviarJson(res, 404, { error: 'sin portada' });
       const fd = await fsp.open(r, 'r'); let b; try { b = await leer(fd, t.foto.pos, t.foto.len) } finally { await fd.close() }
       res.writeHead(200, { 'Content-Type': t.foto.mime || 'image/jpeg', 'Content-Length': b.length, 'Cache-Control': 'no-store' }); return res.end(b); }
+    if (p === '/api/escuchar/ubicar' && m === 'POST') {
+      const b = await cuerpo(req) || {}; return enviarJson(res, 200, await ubicar(Array.isArray(b.items) ? b.items : [])); }
     if (p === '/api/escuchar/noera' && m === 'POST') {
       const b = await cuerpo(req) || {}; const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
       if (!ids.length) return enviarJson(res, 400, { error: 'no escogió ningún archivo' });

@@ -396,7 +396,8 @@ setInterval(async()=>{try{await cargarLib();if($('#s-listas').classList.contains
 /* ---------- otras redes: AirDC++ (Direct Connect), qBittorrent (Torrents) y aMule (eMule) ----------
    El servidor las pone en fila igual que Soulseek. Nada se descarga solo: hay que tocar Descargar dos veces. */
 let RED='slsk', REDES=[], P2P=null;
-const NOMRED={slsk:'Soulseek',airdc:'DC++',qbt:'Torrents',amule:'eMule'};
+const NOMRED={slsk:'Soulseek',airdc:'DC++',qbt:'Torrents',amule:'eMule',prowlarr:'Prowlarr'};
+const TORR=r=>r=='qbt'||r=='prowlarr';
 const msgErr=e=>{try{return JSON.parse(e.message).error||''}catch(x){return ''}};
 async function cargarRedes(){try{REDES=arr(await api('/api/p2p/redes'))}catch(e){REDES=[]}pintarRedes()}
 function pintarRedes(){const el=$('#redes');
@@ -422,9 +423,9 @@ async function buscarP2P(){const q=$('#q').value.trim();if(!q)return;const red=R
     if(v.estado=='lista'||v.estado=='error')break;await dormir(2500)}}
 function pintarP2P(){const o=P2P;if(!o){$('#resultados').innerHTML='<div class="empty">Busque una canción o tóquela en la lista.</div>';return}
   const rs=o.res.filter(r=>!soloLL||r.ll).slice(0,80);
-  $('#resultados').innerHTML=rs.map(r=>{const tipo=r.carpeta?(o.red=='qbt'?'Torrent':'Carpeta'):r.ext.toUpperCase()+(r.br?' '+r.br+' kbps':'');const ok=o.ok[r.k],conf=o.conf===r.k;
+  $('#resultados').innerHTML=rs.map(r=>{const tipo=r.carpeta?(TORR(o.red)?'Torrent':'Carpeta'):r.ext.toUpperCase()+(r.br?' '+r.br+' kbps':'');const ok=o.ok[r.k],conf=o.conf===r.k;
     return `<div class="res"><div class="t">${esc(r.n)}</div>${r.dir?`<div class="a">${esc(r.dir)}</div>`:''}
-    <div class="meta"><span class="q ${r.ll?'ll':''}">${esc(tipo)}${r.ll&&r.carpeta?' · sin pérdida':''}</span>${r.size?`<span class="q">${mb(r.size)}</span>`:''}<span class="q">${r.fuentes} ${o.red=='qbt'?'semillas':'fuentes'}</span>${o.red=='airdc'&&r.libre?'<span class="q">Libre</span>':''}${r.ya?'<span class="q">Ya la pidió antes</span>':''}</div>
+    <div class="meta"><span class="q ${r.ll?'ll':''}">${esc(tipo)}${r.ll&&r.carpeta?' · sin pérdida':''}</span>${r.size?`<span class="q">${mb(r.size)}</span>`:''}<span class="q">${r.fuentes} ${TORR(o.red)?'semillas':'fuentes'}</span>${o.red=='airdc'&&r.libre?'<span class="q">Libre</span>':''}${r.ya?'<span class="q">Ya la pidió antes</span>':''}</div>
     <div class="row"><span class="a" style="flex:1">${esc(NOMRED[o.red]||'')}</span><button data-p="${esc(r.k)}" class="${conf?'pri':''}" ${ok?'disabled':''}>${ok?'En descargas ✓':conf?'¿Bajar esta?':'Descargar'}</button></div></div>`}).join('')
     ||(o.estado=='lista'||o.estado=='error'?'<div class="empty">Nada que mostrar aquí.</div>':'')}
 async function clicP2P(e){const b=e.target.closest('button[data-p]');if(!b)return false;const o=P2P;if(!o||!o.id)return true;const k=b.dataset.p;

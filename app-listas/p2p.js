@@ -22,11 +22,11 @@ const extDe = n => { const m = /\.([a-z0-9]{2,5})$/i.exec(n || ''); return m ? m
 const llEnNombre = n => /\b(flac|lossless|alac|wav|24[ -]?bit|hi-?res)\b/i.test(n || '');
 
 /* ---------- llamada HTTP generica ---------- */
-function pedir(base, method, p, { body, headers = {}, tipo } = {}) {
+function pedir(base, method, p, { body, headers = {}, tipo, espera: limite = ESPERA } = {}) {
   return new Promise(res => {
     const b = body == null ? null : Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
     const h = Object.assign({ Accept: 'application/json' }, b ? { 'Content-Type': tipo || 'application/json; charset=utf-8', 'Content-Length': b.length } : {}, headers);
-    const r = http.request({ host: base.hostname, port: base.port || 80, path: base.pathname.replace(/\/$/, '') + p, method, headers: h, timeout: ESPERA, agent: false }, resp => {
+    const r = http.request({ host: base.hostname, port: base.port || 80, path: base.pathname.replace(/\/$/, '') + p, method, headers: h, timeout: limite, agent: false }, resp => {
       const ch = []; resp.on('data', c => ch.push(c));
       resp.on('end', () => res({ code: resp.statusCode, bytes: Buffer.concat(ch), headers: resp.headers }));
       resp.on('error', () => res({ code: 502, bytes: Buffer.alloc(0), headers: {} })); });
@@ -203,7 +203,43 @@ const amule = {
       estado: x.status === 'completed' ? 'listo' : /erroneous|insufficient_disk/.test(x.status) ? 'fallo' : x.status === 'downloading' ? 'bajando' : 'cola', txt: x.status || '' })); },
 };
 
-const REDES = { airdc, qbt, amule };
+/* ---------- Prowlarr (buscador de torrents en los indexadores que usted agregue) ----------
+   Prowlarr solo busca. La descarga que usted escoge se manda a qBittorrent (categoria TicoVibes). */
+const prowlarr = {
+  id: 'prowlarr', nombre: 'Prowlarr', programa: 'Prowlarr',
+  base: new URL(E.TV_PROWLARR || 'http://127.0.0.1:9696/api/v1'),
+  activas: 1, pausa: 3000,                 // cada busqueda pregunta a todos los indexadores a la vez
+  key: E.TV_PROWLARR_KEY || '',
+  configurado() { return !!this.key },
+  async api(method, p, opciones = {}) {
+    const r = await pedir(this.base, method, p, Object.assign({}, opciones, { headers: { 'X-Api-Key': this.key } }));
+    if (r.code >= 300) throw caido(this.programa, r);
+    return r.bytes.length ? json(r.bytes) : null; },
+  async estado() {
+    const ix = (await this.api('GET', '/indexer')) || [];
+    const on = ix.filter(x => x && x.enable && (x.protocol || 'torrent') === 'torrent').length;
+    return on ? { ok: true, nota: `${on} indexador${on > 1 ? 'es' : ''}` } : { ok: false, nota: 'Prowlarr no tiene indexadores de torrents agregados' }; },
+  async buscar(b) {
+    b.estado = 'buscando';
+    // 3000 = Audio. Prowlarr contesta cuando terminan todos los indexadores (puede tardar).
+    const rs = await this.api('GET', '/search?' + form({ query: b.q, type: 'search', categories: 3000, limit: 200 }), { espera: 100e3 });
+    b.res = this.normalizar(rs); },
+  normalizar(rs) {
+    const out = [];
+    for (const r of rs || []) {
+      if (!r || (r.protocol && r.protocol !== 'torrent')) continue;
+      const url = [r.magnetUrl, r.downloadUrl].find(u => u && /^(magnet:|https?:)/i.test(u)); if (!url) continue;
+      out.push({ k: crypto.createHash('sha1').update(String(r.guid || url)).digest('hex').slice(0, 16), n: r.title || '', dir: r.indexer || '',
+        size: r.size > 0 ? r.size : 0, ext: '', ll: llEnNombre(r.title), carpeta: true, fuentes: r.seeders > 0 ? r.seeders : 0, libre: r.seeders > 0, _url: url }); }
+    out.sort((a, b) => b.fuentes - a.fuentes);
+    return out; },
+  async descargar(r) {
+    try { return await qbt.descargar(r) }
+    catch (e) { if (e instanceof ErrorRed && e.code >= 500) throw new ErrorRed('Prowlarr solo busca: para bajar hay que tener qBittorrent abierto', e.code); throw e } },
+  async descargas() { return [] },        // lo que se pide desde Prowlarr aparece en qBittorrent
+};
+
+const REDES = { airdc, qbt, amule, prowlarr };
 
 /* ---------- cola de busquedas (una por red) ---------- */
 const busquedas = new Map();   // id -> {id, red, q, estado, res, msg, t, pos}
@@ -270,7 +306,7 @@ async function atender(req, res, u) {
   if (p === '/api/p2p/descargas' && m === 'GET') {
     const listas = await Promise.all(Object.values(REDES).filter(r => r.configurado()).map(r => r.descargas().catch(() => [])));
     return enviar(res, 200, [].concat(...listas)); }
-  if ((mm = p.match(/^\/api\/p2p\/(airdc|qbt|amule)\/busquedas$/)) && m === 'POST') {
+  if ((mm = p.match(/^\/api\/p2p\/(airdc|qbt|amule|prowlarr)\/busquedas$/)) && m === 'POST') {
     const red = REDES[mm[1]]; if (!red.configurado()) return enviar(res, 409, { error: `Falta instalar ${red.programa} o guardar su clave` });
     const o = json(await leer(req, 16 * 1024)) || {}; const q = String(o.q || '').replace(/\s+/g, ' ').trim().slice(0, 150);
     if (!q) return enviar(res, 400, { error: 'busqueda vacia' });
@@ -289,4 +325,4 @@ async function atender(req, res, u) {
 
 module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, REDES }; };
 // Las claves ya se leyeron: se borran del ambiente para que no las vea ningun otro proceso.
-delete E.TV_AIRDC_PASS; delete E.TV_AMULE_PASS; delete E.TV_QBT_PASS;
+delete E.TV_AIRDC_PASS; delete E.TV_AMULE_PASS; delete E.TV_QBT_PASS; delete E.TV_PROWLARR_KEY;

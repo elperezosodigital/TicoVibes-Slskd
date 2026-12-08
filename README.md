@@ -6,6 +6,7 @@ Scripts del server TicoVibes (Windows 11, PowerShell 5.1).
 |---|---|
 | `app-listas/` | **TicoVibes Listas**, la página para el celular (puerto 8765). En el server va en `C:\TicoVibes\recursos\soulseek-movil` |
 | `slskd/` | Instalación y arranque de slskd (puerto 5030 web, 50300 Soulseek) |
+| `p2p/` | Instalación de **AirDC++** (Direct Connect, web 5600), **qBittorrent** (torrents, web 8095) y **aMule** (eMule, web 4713) para buscar también en esas redes desde TicoVibes Listas |
 | `biblioteca-musica/` | Scripts para ordenar, revisar y etiquetar la música |
 
 Reglas:
@@ -19,3 +20,13 @@ Reglas:
 - Si en el server no hay Node, `servidor.ps1` usa el respaldo en PowerShell, **`servidor-ps.ps1`**.
 - Las búsquedas van a una **fila** en el servidor: hasta 400 esperando, 3 arrancando a la vez y como mucho 30 por minuto, para que Soulseek no las frene. Si una canción ya se buscó en las últimas 6 horas, se reusan los resultados.
 - `vigilante.ps1` revisa cada 5 minutos que la página conteste con su contenido. Si no contesta dos veces seguidas, la reinicia.
+
+## Otras redes (AirDC++, qBittorrent, aMule)
+
+- `app-listas/p2p.js` agrega las rutas `/api/p2p/...` al servidor. Cada red tiene su propia fila: AirDC++ 1 búsqueda a la vez con 6 s entre una y otra (los hubs echan a quien busca mucho), qBittorrent 2 a la vez, aMule 1 a la vez.
+- En la pestaña **Buscar** aparecen botones Soulseek / DC++ / Torrents / eMule (solo si alguna está instalada). Las lupas de las listas siguen usando Soulseek.
+- Solo se puede descargar un resultado que salió en una búsqueda, y hay que tocar **Descargar** dos veces. Nada se descarga solo.
+- Claves: qBittorrent no necesita (desde el mismo server no pide clave). AirDC++ y aMule guardan la suya cifrada en `airdc-cred.xml` y `amule-cred.xml` (DPAPI, usuario gguev), y `servidor.ps1` las pasa a Node. Si no existen, la página sigue igual.
+- Versiones oficiales, con la huella SHA256 revisada antes de instalar: AirDC++ 4.30 (airdcpp.net), qBittorrent 5.3.1 (qbittorrent.org), aMule 3.2.0 (amule-org.github.io, trae la API nueva `amuleapi`).
+- Descargas en C: (`Downloads\AirDC++`, `Downloads\qBittorrent`, `Downloads\aMule`).
+- Para llevarlo al server: pegar `p2p/bajar-p2p.ps1` en la Terminal (Administrador) y después correr cada instalador.

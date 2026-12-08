@@ -28,6 +28,8 @@ const LOG = path.join(ROOT, 'servidor.log');
 function log(m) { const d = new Date(), p = n => String(n).padStart(2, '0');
   const s = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${m}\n`;
   fs.appendFile(LOG, s, () => {}); }
+// Otras redes (AirDC++, qBittorrent, aMule): todo vive en p2p.js, bajo /api/p2p/
+const p2p = require('./p2p')({ log });
 
 /* ---------- hablar con slskd ---------- */
 let token = null, loginEnCurso = null;
@@ -165,6 +167,7 @@ function leerCuerpo(req, max) {
 async function atender(req, res) {
   const u = new URL(req.url, 'http://x'), p = u.pathname, m = req.method;
   let mm;
+  if (p.startsWith('/api/p2p/')) return p2p.atender(req, res, u);
   if (p === '/api/v0/searches') {
     if (m !== 'POST') return enviarJson(res, 405, { error: 'no permitido' });
     const o = json(await leerCuerpo(req, 64 * 1024)) || {};

@@ -33,6 +33,8 @@ const p2p = require('./p2p')({ log });
 // Ordenar descargas (como la skill ordenar-descargas-ticovibes): todo vive en ordenar.js, bajo /api/ordenar/
 const ordenar = require('./ordenar')({ log });
 // Escuchar lo bajado y apartar lo que no era: escuchar.js, bajo /api/escuchar/
+// Portadas de las canciones de las listas (Deezer / iTunes): portadas.js, bajo /api/portada
+const portadas = require('./portadas')({ log, jsonWeb: ordenar.jsonWeb });
 const escuchar = require('./escuchar')({ log, etiquetas: ordenar.etiquetas });
 
 /* ---------- hablar con slskd ---------- */
@@ -173,6 +175,7 @@ async function atender(req, res) {
   let mm;
   if (p.startsWith('/api/p2p/')) return p2p.atender(req, res, u);
   if (p.startsWith('/api/ordenar/')) return ordenar.atender(req, res, u);
+  if (p === '/api/portada') return portadas.atender(req, res, u);
   if (p.startsWith('/api/escuchar/')) return escuchar.atender(req, res, u);
   if (p === '/api/v0/searches') {
     if (m !== 'POST') return enviarJson(res, 405, { error: 'no permitido' });

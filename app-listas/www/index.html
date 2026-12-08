@@ -216,9 +216,24 @@ const baseT=t=>norm((t||'').replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]
 const arts=a=>(a||'').split(/,|&| y | x /i).map(norm).filter(Boolean);
 const keyOf=s=>norm(s.t)+'|'+norm(s.a);
 /* "Portada" de colores para cada canción, según el artista (siempre el mismo color para el mismo artista) */
-function cover(a,t,ok){let h=0;const k=norm(a)||norm(t);for(const ch of k)h=(h*31+ch.charCodeAt(0))>>>0;const h1=h%360,h2=(h1+40+(h>>8)%80)%360;
+/* Portada de cada canción: la real (Deezer o iTunes, la busca el server) o, mientras tanto, una de colores según el artista */
+let PORT=store('tv-portadas')||{};
+const pkDe=(a,t)=>norm(String(a||'').split(/,|&| x | y | feat\.? /i)[0])+'|'+norm(String(t||'').replace(/\s*[\(\[](feat\.?|ft\.?|featuring|con|with)\s[^\)\]]*[\)\]]/ig,''));
+function cover(a,t,ok){const pk=pkDe(a,t),u=PORT[pk];
+  if(u)return `<div class="cov${ok?' ok':''}" style="background:#0003 url('${esc(u)}') center/cover"></div>`;
+  let h=0;const k=norm(a)||norm(t);for(const ch of k)h=(h*31+ch.charCodeAt(0))>>>0;const h1=h%360,h2=(h1+40+(h>>8)%80)%360;
   const ini=((a||t||'?').replace(/[^\p{L}\p{N}]/gu,'').slice(0,1)||'♪').toUpperCase();
-  return `<div class="cov${ok?' ok':''}" style="background:linear-gradient(135deg,hsl(${h1} 65% 58%),hsl(${h2} 55% 32%))">${esc(ini)}</div>`}
+  return `<div class="cov${ok?' ok':''}"${u===''?'':` data-pk="${esc(pk)}" data-pa="${esc(a)}" data-pt="${esc(t)}"`} style="background:linear-gradient(135deg,hsl(${h1} 65% 58%),hsl(${h2} 55% 32%))">${esc(ini)}</div>`}
+const PCOLA=[],PPIDIENDO=new Set();let PACT=0,PGUARDAR=null;
+const PVER='IntersectionObserver' in window?new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){PVER.unobserve(e.target);pedirPortada(e.target)}},{rootMargin:'300px'}):null;
+function observarPortadas(){if(!PVER)return;document.querySelectorAll('.cov[data-pk]').forEach(el=>{if(!PPIDIENDO.has(el.dataset.pk))PVER.observe(el)})}
+function pedirPortada(el){const pk=el.dataset.pk;if(PPIDIENDO.has(pk)||pk in PORT)return;PPIDIENDO.add(pk);PCOLA.push({pk,a:el.dataset.pa,t:el.dataset.pt});sigPortada()}
+async function sigPortada(){while(PACT<3&&PCOLA.length){const x=PCOLA.shift();PACT++;
+  (async()=>{try{const r=await api(`/api/portada?a=${encodeURIComponent(x.a)}&t=${encodeURIComponent(x.t)}`,null,60000);
+      if(r&&r.url){PORT[x.pk]=r.url;document.querySelectorAll('.cov[data-pk]').forEach(el=>{if(el.dataset.pk==x.pk){el.removeAttribute('data-pk');el.textContent='';el.style.background=`#0003 url('${r.url.replace(/'/g,'%27')}') center/cover`}})}
+      else if(r&&!r.luego)PORT[x.pk]='';
+      clearTimeout(PGUARDAR);PGUARDAR=setTimeout(()=>store('tv-portadas',PORT),1500)}catch(e){}
+    finally{PACT--;PPIDIENDO.delete(x.pk);sigPortada()}})()}}
 function uuid(){return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c=='x'?r:(r&3|8)).toString(16)})}
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2500)}
 async function api(p,o,ms=20000){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);
@@ -310,6 +325,7 @@ function pintarLista(){
     <div class="prog"><i style="width:${p(c.ok)};background:var(--ok)"></i><i style="width:${p(c.dl)};background:var(--warn)"></i></div>
     <div class="tres"><span><b style="color:var(--ok)">${Math.round(c.ok/T*100)}%</b>listo</span><span><b style="color:var(--warn)">${c.dl}</b>bajando</span><span><b style="color:var(--acc)">${c.falta}</b>faltan</span></div></div>`:''}
   $('#lista').innerHTML=rows.join('')||'<div class="empty">Nada que mostrar aquí.</div>';
+  observarPortadas();
 }
 $('#lista').onclick=async e=>{
   const bx=e.target.closest('button[data-x]'); if(bx){const i=+bx.dataset.x;const k=keyOf(LIST[i]);ACK[k]=1;store('tv-ack',ACK);delete OPEN[i];guardarLupa(LIST[i],null);pintarLista();toast('Pasó a Descargando');return}

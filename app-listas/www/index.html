@@ -68,6 +68,12 @@ button:disabled{opacity:.5}
 .q{font-size:13px;font-weight:600;padding:4px 10px;border-radius:999px;background:var(--card2);color:var(--txt)}
 .q:empty{display:none}
 .q.ll{background:var(--acc);color:#fff}
+.lista1{background:var(--card);border-radius:var(--r);margin:12px 0;overflow:hidden}
+.l1{display:flex;align-items:center;gap:10px;padding:9px 12px 9px 16px;position:relative}
+.l1+.l1:before{content:'';position:absolute;top:0;left:16px;right:0;border-top:1px solid rgba(255,255,255,.08)}
+.l1 .tx{flex:1;min-width:0}.l1 .t{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.l1 .a{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}.l1 .a b{font-weight:700}.l1 .a b.ll{color:var(--acc)}
+.l1 .dl1{flex:none;min-width:44px;height:36px;padding:0 10px;font-size:18px;border-radius:999px}
 .bar{height:5px;border-radius:3px;background:var(--card2);overflow:hidden;margin-top:10px}
 .bar i{display:block;height:100%;background:var(--acc);border-radius:3px;transition:width .4s}
 .empty{color:var(--mut);text-align:center;padding:50px 10px}
@@ -300,7 +306,7 @@ $('#lista').onclick=async e=>{
     if(o.ok[j])return; if(o.conf!==j){o.conf=j;pintarLista();setTimeout(()=>{if(OPEN[i]&&o.conf===j){o.conf=null;pintarLista()}},4000);return}
     o.conf=null;bd.disabled=true;bd.textContent='Pidiendo…';
     try{await pedirDescarga(r,LIST[i]);o.ok[j]=1;o.open=false;delete ACK[keyOf(LIST[i])];store('tv-ack',ACK);toast('Agregada a descargas')}catch(err){toast('No se pudo pedir la descarga')} pintarLista();return}
-  const ba=e.target.closest('button[data-all]'); if(ba){if(RED!='slsk'){RED='slsk';TODAS=null;pintarRedes()}const i=+ba.dataset.all;const o=OPEN[i];fromSong=LIST[i];$('#q').value=qDe(LIST[i]);RES=o.res;go('buscar');pintarRes();$('#estadoBusq').textContent=`${RES.length} archivos encontrados`;return}
+  const ba=e.target.closest('button[data-all]'); if(ba){const i=+ba.dataset.all;fromSong=LIST[i];$('#q').value=qDe(LIST[i]);go('buscar');buscarTodas();return}
   if(e.target.closest('.inl'))return;
   const it=e.target.closest('.item');if(!it)return;const s=LIST[+it.dataset.i];if(estado(s)[0]=='ok'){toast('Esa ya está en la biblioteca');return}
   fromSong=s; const a=s.a.split(/,|&/)[0].trim(); $('#q').value=`${a} ${s.t.replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]/ig,'')}`; go('buscar'); buscar()};
@@ -384,7 +390,7 @@ async function buscarAqui(i){const s=LIST[i];const id=uuid();const o={res:[],msg
   catch(e){o.msg=e.status==404?'La búsqueda se perdió; toque para buscar de nuevo':'No se pudo buscar (¿slskd está encendido?)'}
   o.vivo=false;o.done=true; if(OPEN[i]===o){if(!o.res.length&&!/No se pudo|perdió/.test(o.msg))o.msg='No se encontró nada';pintarLista()}}
 async function buscar(){
-  if(RED=='todas')return buscarTodas();
+  return buscarTodas();
   TODAS=null;
   if(RED!='slsk')return buscarP2P();
   P2P=null; const q=$('#q').value.trim(); if(!q)return; const id=uuid(); busq=id; RES=[]; pintarRes(); store('tv-busq',{id,q,song:fromSong});
@@ -398,7 +404,7 @@ function aplanar(rs){const out=[];for(const r of arr(rs))for(const f of r.files|
   out.push({u:r.username,free:r.hasFreeUploadSlot,spd:r.uploadSpeed||0,ql:r.queueLength||0,fn:f.filename,size:f.size,ext,bd:f.bitDepth||0,sr:f.sampleRate||0,br:f.bitRate||0,len:f.length||0,ll:LL.includes(ext)})}
   out.sort(porCalidad);return out}
 const mb=b=>(b/1048576).toFixed(1)+' MB', mm=s=>s?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'';
-function pintarRes(){if(RED=='todas')return pintarTodas();if(RED!='slsk')return pintarP2P();const rs=RES.filter(r=>!soloLL||esFlac(r)).slice(0,80);
+function pintarRes(){return pintarTodas();if(RED!='slsk')return pintarP2P();const rs=RES.filter(r=>!soloLL||esFlac(r)).slice(0,80);
   $('#resultados').innerHTML=rs.map((r,i)=>{const leaf=r.fn.split(/[\\/]/).pop();const dir=r.fn.split(/[\\/]/).slice(-2,-1)[0]||'';
     const q=r.ll?`${r.ext.toUpperCase()}${r.bd?' '+r.bd+'-bit':''}${r.sr?' / '+(r.sr/1000)+' kHz':''}`:`${r.ext.toUpperCase()}${r.br?' '+r.br+' kbps':''}`;
     return `<div class="res"><div class="t">${esc(leaf)}</div><div class="a">${esc(dir)}</div>
@@ -439,14 +445,12 @@ setInterval(async()=>{try{await cargarLib();if($('#s-listas').classList.contains
 
 /* ---------- otras redes: AirDC++ (Direct Connect), qBittorrent (Torrents) y aMule (eMule) ----------
    El servidor las pone en fila igual que Soulseek. Nada se descarga solo: hay que tocar Descargar dos veces. */
-let RED=store('tv-red')||'todas', REDES=[], P2P=null;
+let RED='todas', REDES=[], P2P=null; // siempre busca en todas las redes a la vez
 const NOMRED={todas:'Todas',slsk:'Soulseek',airdc:'DC++',qbt:'Torrents',amule:'eMule',prowlarr:'Prowlarr'};
 const TORR=r=>r=='qbt'||r=='prowlarr';
 const msgErr=e=>{try{return JSON.parse(e.message).error||''}catch(x){return ''}};
 async function cargarRedes(){try{REDES=arr(await api('/api/p2p/redes'))}catch(e){REDES=[]}pintarRedes()}
-function pintarRedes(){const el=$('#redes');
-  if(!REDES.some(r=>r.instalado)){el.style.display='none';if(RED!='slsk'){RED='slsk';pintarRes()}return}
-  el.style.display='';
+function pintarRedes(){const el=$('#redes');el.style.display='none';RED='todas';return;
   el.innerHTML=`<span class="chip ${RED=='todas'?'on':''}" data-red="todas">Todas</span><span class="chip ${RED=='slsk'?'on':''}" data-red="slsk">Soulseek</span>`+REDES.filter(r=>r.instalado).map(r=>`<span class="chip ${RED==r.id?'on':''} ${r.ok?'':'apagada'}" data-red="${esc(r.id)}">${esc(r.nombre)}</span>`).join('')}
 $('#redes').onclick=e=>{const c=e.target.closest('.chip');if(!c||c.dataset.red==RED)return;RED=c.dataset.red;store('tv-red',RED);TODAS=null;pintarRedes();
   const info=REDES.find(x=>x.id==RED);if(info&&!info.ok)toast(info.nota||'Esa red no está lista');
@@ -506,15 +510,16 @@ function listaTodas(){const o=TODAS,out=[];
   return out.filter(r=>!soloLL||esFlac(r)).sort(porCalidad)}
 function estadoTodas(){if(!TODAS)return;const L=listaTodas().length;
   $('#estadoBusq').textContent=`${L} resultado${L==1?'':'s'}${soloLL?' en FLAC/WAV':''} · `+Object.entries(TODAS.est).map(([r,e])=>`${NOMRED[r]||r}: ${e.txt=='listo'||e.n?e.n:''}${e.txt=='listo'?'':(e.n?' ':'')+e.txt}`).join(' · ')}
+function durDe(r){if(r.len>0)return mm(Math.round(r.len));
+  if(!r.carpeta&&r.br>0&&r.size>0&&!r.ll)return '~'+mm(Math.round(r.size*8/(r.br*1000)));return '—'}
+function calCorta(r){if(r.carpeta)return (TORR(r.red)?'Torrent':'Carpeta')+(esFlac(r)?' FLAC/WAV':'');
+  const e=(r.ext||'').toUpperCase();return r.ll?e+(r.bd?' '+r.bd+'/'+(r.sr?r.sr/1000:'?'):''):e+(r.br?' '+r.br:'')}
 function pintarTodas(){const o=TODAS;if(!o){$('#resultados').innerHTML='<div class="empty">Busque una canción o tóquela en la lista.</div>';return}
-  const rs=listaTodas().slice(0,100);
-  $('#resultados').innerHTML=rs.map(r=>{const ok=o.ok[r.key],conf=o.conf===r.key;
-    const tipo=r.red=='slsk'||!r.carpeta?calidad(Object.assign({bd:0,sr:0,br:0},r,{ext:r.ext||''})):(TORR(r.red)?'Torrent':'Carpeta')+(esFlac(r)?' · FLAC/WAV':'');
-    return `<div class="res"><div class="t">${esc(r.n)}</div>${r.dir?`<div class="a">${esc(r.dir)}</div>`:''}
-    <div class="meta"><span class="q ${r.ll?'ll':''}">${esc(tipo)}</span>${r.size?`<span class="q">${mb(r.size)}</span>`:''}${r.len?`<span class="q">${mm(r.len)}</span>`:''}
-    ${r.red=='slsk'?`<span class="q">${r.free?'Libre':'En cola: '+r.ql}</span>`:`<span class="q">${r.fuentes} ${TORR(r.red)?'semillas':'fuentes'}</span>`}</div>
-    <div class="row"><span class="a" style="flex:1">${esc(NOMRED[r.red]||r.red)}${r.red=='slsk'?' · de '+esc(r.u):''}</span><button data-t="${esc(r.key)}" class="${conf?'pri':''}" ${ok?'disabled':''}>${ok?'En descargas ✓':conf?'¿Bajar esta?':'Descargar'}</button></div></div>`}).join('')
-    ||(Object.values(o.est).every(e=>/listo|no responde/.test(e.txt))?'<div class="empty">Nada que mostrar aquí.</div>':'')}
+  const rs=listaTodas().slice(0,150);
+  $('#resultados').innerHTML=rs.length?'<div class="lista1">'+rs.map(r=>{const ok=o.ok[r.key],conf=o.conf===r.key;
+    return `<div class="l1"><div class="tx"><div class="t">${esc(r.n)}</div><div class="a">${esc(NOMRED[r.red]||r.red)} · <b class="${r.ll?'ll':''}">${esc(calCorta(r))}</b> · ${esc(durDe(r))}${r.size?' · '+(r.size>=1073741824?(r.size/1073741824).toFixed(1)+' GB':mb(r.size)):''}</div></div>
+    <button data-t="${esc(r.key)}" class="dl1 ${conf?'pri':''}" ${ok?'disabled':''} aria-label="Descargar">${ok?'✓':conf?'¿Sí?':'↓'}</button></div>`}).join('')+'</div>'
+    :(Object.values(o.est).every(e=>/listo|no responde/.test(e.txt))?'<div class="empty">Nada que mostrar aquí.</div>':'')}
 async function clicTodas(e){const b=e.target.closest('button[data-t]');if(!b)return false;const o=TODAS;if(!o)return true;const k=b.dataset.t;
   if(o.ok[k])return true;
   if(o.conf!==k){o.conf=k;pintarRes();setTimeout(()=>{if(TODAS===o&&o.conf===k){o.conf=null;pintarRes()}},4000);return true}

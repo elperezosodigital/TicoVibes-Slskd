@@ -193,6 +193,7 @@ const amule = {
       const m = r.media || {};
       out.push({ k: r.hash.toLowerCase(), n: r.name, dir: [m.artist, m.album].filter(Boolean).join(' · '), size: r.size_bytes || 0, ext, ll: LL.includes(ext),
         carpeta: false, fuentes: (r.sources && r.sources.total) || 0, libre: !!(r.sources && r.sources.complete > 0), br: m.bitrate_kilobits_per_second || 0,
+        len: +(m.length_seconds || m.duration_seconds || m.length || m.duration) || 0,
         ya: !!r.already_downloaded }); }
     out.sort((a, b) => b.fuentes - a.fuentes);
     return out; },

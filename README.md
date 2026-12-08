@@ -59,6 +59,10 @@ Dónde pone cada cosa (todo en C:, porque D: está casi lleno):
 - Si en ese álbum ya hay una pista con el mismo número, o en `Sencillos` una canción con el mismo título, y no es idéntica, **no se toca** y aparece en "Para revisar" (puede ser otra versión: club, remix).
 - Solo borra carpetas que quedaron **vacías**, nunca `Downloads`, `Soulseek Downloads`, `complete`, `incomplete` ni las carpetas de qBittorrent, aMule o AirDC++.
 - Tope: 1500 archivos por vez. Un plan vale 30 minutos y se usa una sola vez.
-- No corrige etiquetas ni baja portadas: eso sigue con los scripts de `biblioteca-musica/`.
+- **Varias versiones de la misma pista** (misma posición en el álbum, o mismo título en `Sencillos`, y sin palabras como remix/club/extended/edit que la hagan otra versión): se queda la de mejor calidad (sin pérdida, luego bits, kHz y kbps). La otra se mueve a `_Duplicados`. Si duran más de 10 s distinto, no se toca.
+- **Portadas que faltan** (álbumes nuevos o de la biblioteca sin `cover.jpg`, y sencillos FLAC sin imagen adentro): el servidor las busca en iTunes (`country=us`, 1200x1200) y Deezer (`cover_xl`) y la página muestra hasta 4 para escoger (o "Ninguna"). Solo baja imágenes de `mzstatic.com` y `dzcdn.net`. Hasta 40 búsquedas por revisión.
+- **Etiquetas (solo FLAC)**: se comparan con iTunes/Deezer y se proponen arreglos seguros: tildes y mayúsculas del título, artista y álbum cuando son el mismo nombre, artista del álbum vacío o "Various Artists", año o número de pista que faltan, separador de artistas `; `, y el mismo nombre que la carpeta del artista (`Arcangel` → `Arcángel`). Nunca cambia una canción por otra distinta.
+- Portada adentro y etiquetas: solo se reescriben los bloques de metadatos; el audio se copia tal cual y se verifica con SHA256 que quedó idéntico antes de reemplazar. La cabecera original (sin el audio) se guarda en `C:\TicoVibes\recursos\_Respaldo-portadas\<fecha>\` para poder deshacer; ocupa pocos KB.
+- Las etiquetas de MP3/M4A no se cambian (se avisa en "Para revisar").
 
 Para llevarlo al server: `app-listas/actualizar-pagina.ps1` (pega en Terminal Administrador; usa `$env:TV_RAMA` con el commit exacto).

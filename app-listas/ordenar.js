@@ -137,12 +137,12 @@ function texto(b) {
   else if (enc === 2) s = Buffer.from(d.subarray(0, d.length & ~1)).swap16().toString('utf16le');
   else s = d.toString('latin1');
   return s.split('\0').filter(Boolean).join('; '); }
-async function etiquetasId3(fd) {
-  const t = {}; const h = await leer(fd, 0, 10);
+async function etiquetasId3(fd, base = 0) {
+  const t = {}; const h = await leer(fd, base, 10);
   if (h.length < 10 || h.toString('latin1', 0, 3) !== 'ID3') return t;
   const ver = h[3], flags = h[4], tam = syncsafe(h.subarray(6, 10));
   if (tam > 16 * 1048576) return t;
-  let b = await leer(fd, 10, tam); let o = 0;
+  let b = await leer(fd, base + 10, tam); let o = 0;
   const unsync = !!(flags & 0x80);
   if (unsync && ver < 4) { const out = []; for (let i = 0; i < b.length; i++) { out.push(b[i]); if (b[i] === 0xff && b[i + 1] === 0) i++ } b = Buffer.from(out) }
   if (flags & 0x40) o += ver === 4 ? syncsafe(b.subarray(0, 4)) : 4 + b.readUInt32BE(0);
@@ -164,14 +164,30 @@ async function etiquetasId3(fd) {
         else { const z = d.indexOf(0, 1); mime = d.toString('latin1', 1, z); p = z + 1 }
         const ptipo = d[p]; p++;
         if (enc === 1 || enc === 2) { while (p + 1 < d.length && !(d[p] === 0 && d[p + 1] === 0)) p += 2; p += 2 } else { while (p < d.length && d[p] !== 0) p++; p++ }
-        if ((ptipo === 3 || ptipo === 0) && p < d.length && !(flags & 0x40)) t.foto = { pos: 10 + o + cab + p, len: d.length - p, mime: /png/i.test(mime) ? 'image/png' : 'image/jpeg' }; } }
+        if ((ptipo === 3 || ptipo === 0) && p < d.length && !(flags & 0x40)) t.foto = { pos: base + 10 + o + cab + p, len: d.length - p, mime: /png/i.test(mime) ? 'image/png' : 'image/jpeg' }; } }
     o += cab + n; }
   return t; }
+// WAV: etiquetas en el bloque "id3 " (las que pone Mp3tag/foobar) o en LIST/INFO (las de Windows)
+async function etiquetasWav(fd) {
+  const h = await leer(fd, 0, 12); if (h.length < 12 || h.toString('latin1', 0, 4) !== 'RIFF' || h.toString('latin1', 8, 12) !== 'WAVE') return {};
+  let t = {}; const info = {}; let pos = 12;
+  for (let i = 0; i < 64; i++) {
+    const c = await leer(fd, pos, 8); if (c.length < 8) break;
+    const id = c.toString('latin1', 0, 4), len = c.readUInt32LE(4);
+    if (/^id3 $/i.test(id) && len < 16 * 1048576) { const x = await etiquetasId3(fd, pos + 8); if (x.title || x.artist) t = x }
+    else if (id === 'LIST' && len < 1048576) { const b = await leer(fd, pos + 8, len);
+      if (b.toString('latin1', 0, 4) === 'INFO') for (let o = 4; o + 8 <= b.length;) { const k = b.toString('latin1', o, o + 4), n = b.readUInt32LE(o + 4);
+        info[k] = b.subarray(o + 8, o + 8 + n).toString('utf8').replace(/\0+$/, ''); o += 8 + n + (n & 1) } }
+    pos += 8 + len + (len & 1); }
+  const M = { INAM: 'TITLE', IART: 'ARTIST', IPRD: 'ALBUM', ICRD: 'DATE', ITRK: 'TRACKNUMBER', IPRT: 'TRACKNUMBER' };
+  for (const [k, v] of Object.entries(M)) if (info[k]) ponerEtiqueta(t, v, info[k]);
+  return t; }
 async function etiquetas(ruta) {
-  const ext = lc(path.extname(ruta)); if (ext !== '.flac' && ext !== '.mp3') return {};
+  const ext = lc(path.extname(ruta)); if (ext !== '.flac' && ext !== '.mp3' && ext !== '.wav') return {};
   let fd; try {
     fd = await fsp.open(ruta, 'r');
     if (ext === '.mp3') return await etiquetasId3(fd);
+    if (ext === '.wav') return await etiquetasWav(fd);
     let inicio = 0; const h = await leer(fd, 0, 10);
     if (h.toString('latin1', 0, 3) === 'ID3') inicio = 10 + syncsafe(h.subarray(6, 10));
     const m = await leer(fd, inicio, 4); if (m.toString('latin1') !== 'fLaC') return {};
@@ -183,6 +199,16 @@ const anioDe = s => { const m = /\b((?:19|20)\d{2})\b/.exec(s || ''); return m ?
 // Artista principal: ALBUMARTIST, o el primero de ARTIST (sin "feat.", ni ";", ni "/", ni ",")
 const principal = s => String(s || '').split(/\s*(?:;|\/|,|\s(?:feat\.?|ft\.?|featuring|con)\s)\s*/i)[0].trim();
 const VARIOS = /^(various( artists)?|varios( artistas)?|va)$/i;
+// "Adele [2011] - Someone Like You {Live}.wav" -> { artista: 'Adele', titulo: 'Someone Like You', anio: '2011' }
+function delNombre(nombre) {
+  let b = path.basename(nombre, path.extname(nombre)).replace(/_/g, ' ');
+  const anio = anioDe((b.match(/[\[(]((?:19|20)\d{2})[\])]/) || [])[1]);
+  b = b.replace(/\{[^}]*\}|\[[^\]]*\]/g, ' ').replace(/\((?:19|20)\d{2}\)/g, ' ').replace(/\((?:official|audio|video|lyric|hq|hd|flac|wav)[^)]*\)/ig, ' ')
+    .replace(/^\s*\d{1,3}\s*[-.)]\s*/, '').replace(/\s+/g, ' ').trim();
+  const m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(b); if (!m) return null;
+  const artista = m[1].trim(), titulo = m[2].replace(/\s+[-–—]\s+.*$/, '').trim();
+  if (!artista || !titulo || /^\d+$/.test(artista)) return null;
+  return { artista, titulo, anio }; }
 
 /* ---------- hashes ---------- */
 function sha256(ruta) { return new Promise((ok, mal) => { const h = crypto.createHash('sha256'); fs.createReadStream(ruta).on('data', c => h.update(c)).on('end', () => ok(h.digest('hex'))).on('error', mal) }) }
@@ -523,6 +549,27 @@ async function armarPlan() {
     // Hernan quiere solo FLAC y WAV (sin perdida) en la biblioteca: lo demas (MP3, M4A...) no se mueve y queda en "Para revisar"
     for (const f of aud) { if (f.ext !== '.flac' && f.ext !== '.wav') { revisar.push(`No es FLAC ni WAV (${f.ext.slice(1).toUpperCase()}), no se pasa a la biblioteca: ${corto(f.ruta)}`); continue }
       canciones.push({ f, t: await etiquetas(f.ruta), suelto: esFija(dir) }) } }
+  // Lo que una vuelta anterior dejó suelto en Music\_Nuevos por no traer etiquetas (ej. WAV de aMule) se intenta ubicar otra vez
+  for (const n of await archivosDe(NUEVOS)) {
+    const ext = lc(path.extname(n)); if (ext !== '.flac' && ext !== '.wav') continue;
+    const ruta = path.join(NUEVOS, n); let st; try { st = await fsp.lstat(ruta) } catch { continue } if (!st.isFile()) continue;
+    const t = await etiquetas(ruta); if (t.title && (t.artist || t.albumartist)) continue;
+    canciones.push({ f: { ruta, nombre: n, ext, dir: NUEVOS, tam: st.size, mt: st.mtimeMs }, t, suelto: true, deNuevos: true }) }
+  // ---- SIN ETIQUETAS (casi siempre WAV de aMule/qBittorrent): se lee "Artista - Título" del nombre del archivo
+  // y se confirma en iTunes/Deezer. Si no se puede confirmar, va a la carpeta del artista solo si esa carpeta ya existe.
+  let consultasNombre = 0; const porCarpeta = new Map(); for (const c of canciones) porCarpeta.set(lc(c.f.dir), (porCarpeta.get(lc(c.f.dir)) || 0) + 1);
+  for (const c of canciones) {
+    if (c.t.title && (c.t.artist || c.t.albumartist)) continue;
+    if (!c.suelto && porCarpeta.get(lc(c.f.dir)) > 2) continue; // un album entero sin etiquetas se revisa a mano
+    const g = delNombre(c.f.nombre); if (!g) continue;
+    let ok = null;
+    if (consultasNombre < MAX_BUSQ) { consultasNombre++; ok = await datosSencillo(g.artista, g.titulo).catch(() => null) }
+    if (ok) { c.t = Object.assign({}, c.t, { artist: ok.artista, title: ok.titulo, year: c.t.year || ok.anio || g.anio, album: c.t.album || '' });
+      c.adivinado = `sin etiquetas: por el nombre del archivo, confirmado en ${ok.fuente}` }
+    else if (artistas.has(norm(g.artista))) { c.t = Object.assign({}, c.t, { artist: g.artista, title: g.titulo, year: c.t.year || g.anio });
+      c.adivinado = 'sin etiquetas: por el nombre del archivo (no se pudo confirmar en internet)' }
+    else c.pareceSer = `${g.artista} – ${g.titulo}`; }
+  for (let i = canciones.length - 1; i >= 0; i--) if (canciones[i].deNuevos && !canciones[i].adivinado) canciones.splice(i, 1); // si no se supo de quién es, se queda en _Nuevos
   // ---- ETIQUETAS: comparar con iTunes/Deezer (solo FLAC, que es lo que se puede reescribir sin tocar el audio) ----
   let consultas = 0;
   const gruposEt = new Map();
@@ -551,14 +598,14 @@ async function armarPlan() {
     const anio = anioDe(t.year0) || anioDe(t.year);
     const aNuevos = nota => planM.push({ c, tipo: 'nuevo', dest: c.suelto ? path.join(NUEVOS, f.nombre) : path.join(NUEVOS, nombreSeguro(path.basename(f.dir)), f.nombre), nota,
       lote: c.suelto ? 'Music\\_Nuevos' : 'Music\\_Nuevos\\' + nombreSeguro(path.basename(f.dir)) });
-    if (!titulo || !art) { aNuevos(f.ext === '.flac' || f.ext === '.mp3' ? 'sin etiquetas de artista o título' : `etiquetas de ${f.ext.slice(1).toUpperCase()} no se leen aquí`); continue }
+    if (!titulo || !art) { aNuevos(c.pareceSer ? `sin etiquetas; parece «${c.pareceSer}» pero no lo encontré en iTunes ni Deezer` : 'sin etiquetas de artista o título'); continue }
     if (VARIOS.test(t.albumartist || '') || /^1$/.test(t.compilation || '')) { aNuevos('recopilación (Various Artists): revisar'); continue }
     let carpArt = artistas.get(norm(art)) || nombreSeguro(art);
     const juntar = artistas.has(norm(art)) && artistas.get(norm(art)) !== art ? `se junta con la carpeta «${carpArt}»` : '';
     const sinSingle = album.replace(/\s*[-–(\[]\s*(single|sencillo)\s*[)\]]?\s*$/i, '');
     const variasDelAlbum = (cuenta.get(lc(f.dir) + '|' + norm(album)) || 0) >= 3;
     const esSencillo = !album || /single/i.test(t.releasetype || '') || (norm(sinSingle) === norm(t.title) && !variasDelAlbum) || /[-(\[]\s*(single|sencillo)\s*[)\]]?\s*$/i.test(album);
-    if (esSencillo) { planM.push({ c, tipo: 'sencillo', dest: path.join(MUSIC, carpArt, 'Sencillos', titulo + f.ext), nota: juntar, lote: `Music\\${carpArt}\\Sencillos` }); continue }
+    if (esSencillo) { planM.push({ c, tipo: 'sencillo', dest: path.join(MUSIC, carpArt, 'Sencillos', titulo + f.ext), nota: [c.adivinado, juntar].filter(Boolean).join(' · '), lote: `Music\\${carpArt}\\Sencillos` }); continue }
     const pista = numero(t.track);
     if (!pista) { aNuevos('álbum sin número de pista'); continue }
     const albs = await albumesDe(carpArt);
@@ -665,6 +712,7 @@ async function armarPlan() {
 let plan = null, armando = null, trabajando = false;
 async function moverUno(it) {
   if (it.tipo === 'reemplazo') { if (!dentro(it.de, MUSIC) || !dentro(it.a, DUPS)) throw new Error('ruta fuera de lugar') }
+  else if (mismo(path.dirname(it.de), NUEVOS) && dentro(it.a, MUSIC) && !dentro(it.a, NUEVOS)) { /* de Music\_Nuevos a la carpeta del artista */ }
   else if (!ORIGENES.some(o => dentro(it.de, o)) || FUERA.some(f => dentro(it.de, f))) throw new Error('el origen está fuera de Descargas/Soulseek');
   if (!DESTINOS.some(d => dentro(it.a, d))) throw new Error('el destino está fuera de las bibliotecas');
   const st = await fsp.lstat(it.de).catch(() => null);
@@ -725,7 +773,7 @@ async function aplicar(id, elegidos, escogidas) {
       const r = await moverUno(it); (r === 'creado' ? reg.creados : reg.movidos).push({ tipo: it.tipo, de: it.de, a: it.a }) }
     catch (e) { if (it.de) fallaron.add(lc(it.a)); reg.errores.push({ de: it.de || it.a, a: it.a, error: e.message }) } }
 
-  await borrarVacias(reg.movidos.map(m => path.dirname(m.de)), ORIGENES, reg.quedan);
+  await borrarVacias(reg.movidos.map(m => path.dirname(m.de)).filter(d => !dentro(d, MUSIC)), ORIGENES, reg.quedan);
   await fsp.mkdir(REGISTROS, { recursive: true });
   reg.archivo = `registro-${fecha()}.json`;
   await fsp.writeFile(path.join(REGISTROS, reg.archivo), JSON.stringify(reg, null, 1), 'utf8');
@@ -752,7 +800,7 @@ async function deshacer(archivo) {
     } catch (e) { r.errores.push({ de: corto(m.archivo), error: e.message }) } }
   for (const m of [...reg.movidos].reverse()) {
     try {
-      if (!([...ORIGENES, ...(reg.origenes || [])].some(o => dentro(m.de, o)) || (m.tipo === 'reemplazo' && dentro(m.de, MUSIC))) || !DESTINOS.some(d => dentro(m.a, d))) throw new Error('ruta fuera de lugar');
+      if (!([...ORIGENES, ...(reg.origenes || [])].some(o => dentro(m.de, o)) || mismo(path.dirname(m.de), NUEVOS) || (m.tipo === 'reemplazo' && dentro(m.de, MUSIC))) || !DESTINOS.some(d => dentro(m.a, d))) throw new Error('ruta fuera de lugar');
       if (!(await existe(m.a))) throw new Error('ya no está en ' + corto(m.a));
       if (await existe(m.de)) throw new Error('ya hay algo en ' + corto(m.de));
       await fsp.mkdir(path.dirname(m.de), { recursive: true }); await fsp.rename(m.a, m.de); r.devueltos++;

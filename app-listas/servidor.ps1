@@ -20,7 +20,7 @@ $cred = Import-Clixml "$root\slskd-cred.xml"
 $env:TV_SLSKD_USER = $cred.UserName
 $env:TV_SLSKD_PASS = $cred.GetNetworkCredential().Password
 # Otras redes (opcional): si no estan instaladas, la pagina sigue igual
-foreach ($x in @(@{ f = 'airdc-cred.xml'; u = 'TV_AIRDC_USER'; p = 'TV_AIRDC_PASS' }, @{ f = 'amule-cred.xml'; u = ''; p = 'TV_AMULE_PASS' })) {
+foreach ($x in @(@{ f = 'airdc-cred.xml'; u = 'TV_AIRDC_USER'; p = 'TV_AIRDC_PASS' }, @{ f = 'amule-cred.xml'; u = ''; p = 'TV_AMULE_PASS' }, @{ f = 'prowlarr-cred.xml'; u = ''; p = 'TV_PROWLARR_KEY' })) {
   $f = Join-Path $root $x.f
   if (Test-Path -LiteralPath $f) {
     try { $c = Import-Clixml $f; if ($x.u) { Set-Item -Path "env:$($x.u)" -Value $c.UserName }; Set-Item -Path "env:$($x.p)" -Value $c.GetNetworkCredential().Password }

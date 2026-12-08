@@ -6,7 +6,7 @@ Scripts del server TicoVibes (Windows 11, PowerShell 5.1).
 |---|---|
 | `app-listas/` | **TicoVibes Listas**, la página para el celular (puerto 8765). En el server va en `C:\TicoVibes\recursos\soulseek-movil` |
 | `slskd/` | Instalación y arranque de slskd (puerto 5030 web, 50300 Soulseek) |
-| `p2p/` | Instalación de **AirDC++** (Direct Connect, web 5600), **qBittorrent** (torrents, web 8095) y **aMule** (eMule, web 4713) para buscar también en esas redes desde TicoVibes Listas |
+| `p2p/` | Instalación de **AirDC++** (Direct Connect, web 5600), **qBittorrent** (torrents, web 8095) **aMule** (eMule, web 4713) y **Prowlarr** (buscador de torrents, web 9696) para buscar también en esas redes desde TicoVibes Listas |
 | `biblioteca-musica/` | Scripts para ordenar, revisar y etiquetar la música |
 
 Reglas:
@@ -30,3 +30,5 @@ Reglas:
 - Versiones oficiales, con la huella SHA256 revisada antes de instalar: AirDC++ 4.30 (airdcpp.net), qBittorrent 5.3.1 (qbittorrent.org), aMule 3.2.0 (amule-org.github.io, trae la API nueva `amuleapi`).
 - Descargas en C: (`Downloads\AirDC++`, `Downloads\qBittorrent`, `Downloads\aMule`).
 - Para llevarlo al server: pegar `p2p/bajar-p2p.ps1` en la Terminal (Administrador) y después correr cada instalador.
+- **Prowlarr** (3.1.0, servicio de Windows en `C:\ProgramData\Prowlarr`) solo busca en los indexadores que Hernán agregue; lo que él escoge se manda a qBittorrent (categoría TicoVibes). Su clave de API se guarda cifrada en `prowlarr-cred.xml`. No se conecta a Lidarr ni a nada automático.
+- Para evitar la caché de GitHub, el bloque que se pega pone `$env:TV_RAMA` con el commit exacto y `bajar-p2p.ps1` baja todo de ese commit.

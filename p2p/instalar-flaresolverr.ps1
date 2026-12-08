@@ -106,7 +106,7 @@ if (-not $px) { $px = @(Invoke-RestMethod "$pw/api/v1/indexerproxy/schema" -Head
 else { $metodo = 'Put'; $ruta = "/api/v1/indexerproxy/$($px.id)" }
 if (-not $px) { Write-Host "  Esta version de Prowlarr no trae el proxy FlareSolverr. Mande una captura." -ForegroundColor Red; return }
 Poner $px 'name' 'FlareSolverr'; Poner $px 'tags' @($tid)
-foreach ($f in @($px.fields)) { if ($f.name -eq 'host') { $f.value = "http://localhost:$port/" } }
+foreach ($f in @($px.fields)) { if ($f.name -eq 'host') { Poner $f 'value' "http://localhost:$port/" } }
 try { Mandar $ruta $metodo $px | Out-Null; Write-Host "  + FlareSolverr (etiqueta 'flaresolverr') probado y guardado" -ForegroundColor Green }
 catch { Write-Host "  x Prowlarr no acepto el proxy: $(Motivo $_)" -ForegroundColor Red; return }
 
@@ -123,7 +123,7 @@ foreach ($n in $quiero) {
   if ($d.privacy -and $d.privacy -ne 'public') { continue }
   Poner $d 'enable' $true; Poner $d 'appProfileId' $perfil; Poner $d 'priority' 25; Poner $d 'tags' @($tid)
   $d.PSObject.Properties.Remove('id')
-  foreach ($f in @($d.fields)) { if ($f.name -eq 'baseUrl' -and -not $f.value -and @($d.indexerUrls).Count) { $f.value = @($d.indexerUrls)[0] } }
+  foreach ($f in @($d.fields)) { if ($f.name -eq 'baseUrl' -and -not $f.value -and @($d.indexerUrls).Count) { Poner $f 'value' (@($d.indexerUrls)[0]) } }
   try { $r = Mandar '/api/v1/indexer' Post $d; Write-Host "  + $n : agregado y probado" -ForegroundColor Green; $probar += $r }
   catch { Write-Host "  x $n : no paso la prueba, se salta ($(Motivo $_))" -ForegroundColor Yellow; $saltados += $n }
 }

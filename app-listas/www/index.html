@@ -88,8 +88,8 @@ button:disabled{opacity:.5}
 .empty{color:var(--mut);text-align:center;padding:50px 10px}
 nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 10px);display:flex;gap:0;padding:6px;border-radius:999px;z-index:10;
   background:color-mix(in srgb,var(--campo) 72%,transparent);border:1px solid rgba(255,255,255,.14);-webkit-backdrop-filter:blur(24px) saturate(1.8);backdrop-filter:blur(24px) saturate(1.8);box-shadow:0 10px 30px rgba(0,0,0,.35)}
-nav{transition:transform .25s ease,opacity .25s ease}
-nav.oculta{transform:translate(-50%,calc(100% + 40px));opacity:0;pointer-events:none}
+nav{transition:opacity .9s ease}
+nav.oculta{opacity:0;pointer-events:none}  /* se desvanece despacio, sin moverse */
 nav button{display:flex;flex-direction:column;align-items:center;gap:3px;background:transparent;color:#fff;padding:8px 0;width:80px;border-radius:999px;font-size:13px;font-weight:500}
 nav button.on{background:color-mix(in srgb,var(--bg) 65%,transparent);color:var(--acc)}
 nav svg{width:28px;height:28px}

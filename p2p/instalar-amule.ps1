@@ -132,10 +132,10 @@ Write-Host "`naMule esta corriendo." -ForegroundColor Green
 
 # 8) Primera conexion a Kad (lista de nodos de la direccion que aMule trae por defecto)
 try {
-  $tok = (Invoke-RestMethod "http://127.0.0.1:$web/api/v1/auth/login?include_token=true" -Method Post -ContentType 'application/json' -Body (@{ password = (New-Object Management.Automation.PSCredential('x', $s1)).GetNetworkCredential().Password } | ConvertTo-Json)).token
+  $tok = (Invoke-RestMethod "http://127.0.0.1:$web/api/v1/auth/login?include_token=true" -Method Post -TimeoutSec 15 -ContentType 'application/json' -Body (@{ password = (New-Object Management.Automation.PSCredential('x', $s1)).GetNetworkCredential().Password } | ConvertTo-Json)).token
   $h = @{ Authorization = "Bearer $tok" }
-  Invoke-RestMethod "http://127.0.0.1:$web/api/v1/kad/update" -Method Post -Headers $h -ContentType 'application/json' -Body '{"url":"https://upd.emule-security.org/nodes.dat"}' | Out-Null
-  Invoke-RestMethod "http://127.0.0.1:$web/api/v1/networks/connect" -Method Post -Headers $h -ContentType 'application/json' -Body '{"network":"both"}' | Out-Null
+  Invoke-RestMethod "http://127.0.0.1:$web/api/v1/kad/update" -TimeoutSec 15 -Method Post -Headers $h -ContentType 'application/json' -Body '{"url":"https://upd.emule-security.org/nodes.dat"}' | Out-Null
+  Invoke-RestMethod "http://127.0.0.1:$web/api/v1/networks/connect" -TimeoutSec 15 -Method Post -Headers $h -ContentType 'application/json' -Body '{"network":"both"}' | Out-Null
   Write-Host "  Conectando a Kad (tarda unos minutos la primera vez)." -ForegroundColor Green
 } catch { Write-Host "  No pude pedir la conexion a Kad ($($_.Exception.Message)). Se puede hacer desde la pagina de aMule." -ForegroundColor Yellow }
 $s1 = $null; $s2 = $null

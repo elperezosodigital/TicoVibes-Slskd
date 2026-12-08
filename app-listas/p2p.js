@@ -131,7 +131,7 @@ const qbt = {
       if (!r || !r.fileUrl || !/^(magnet:|https?:)/i.test(r.fileUrl)) continue;
       out.push({ k: crypto.createHash('sha1').update(r.fileUrl).digest('hex').slice(0, 16), n: r.fileName, dir: String(r.siteUrl || '').replace(/^https?:\/\/(www\.)?/, '').replace(/\/.*$/, ''),
         size: r.fileSize > 0 ? r.fileSize : 0, ext: '', ll: llEnNombre(r.fileName), carpeta: true, fuentes: r.nbSeeders > 0 ? r.nbSeeders : 0, libre: r.nbSeeders > 0,
-        _url: r.fileUrl }); }
+        pares: r.nbLeechers > 0 ? r.nbLeechers : 0, sitio: r.siteUrl || '', _url: r.fileUrl }); }
     out.sort((a, b) => b.fuentes - a.fuentes);
     return out; },
   async descargar(r) {
@@ -193,6 +193,7 @@ const amule = {
       const m = r.media || {};
       out.push({ k: r.hash.toLowerCase(), n: r.name, dir: [m.artist, m.album].filter(Boolean).join(' · '), size: r.size_bytes || 0, ext, ll: LL.includes(ext),
         carpeta: false, fuentes: (r.sources && r.sources.total) || 0, libre: !!(r.sources && r.sources.complete > 0), br: m.bitrate_kilobits_per_second || 0,
+        len: +(m.length_seconds || m.duration_seconds || m.length || m.duration) || 0,
         ya: !!r.already_downloaded }); }
     out.sort((a, b) => b.fuentes - a.fuentes);
     return out; },
@@ -230,7 +231,8 @@ const prowlarr = {
       if (!r || (r.protocol && r.protocol !== 'torrent')) continue;
       const url = [r.magnetUrl, r.downloadUrl].find(u => u && /^(magnet:|https?:)/i.test(u)); if (!url) continue;
       out.push({ k: crypto.createHash('sha1').update(String(r.guid || url)).digest('hex').slice(0, 16), n: r.title || '', dir: r.indexer || '',
-        size: r.size > 0 ? r.size : 0, ext: '', ll: llEnNombre(r.title), carpeta: true, fuentes: r.seeders > 0 ? r.seeders : 0, libre: r.seeders > 0, _url: url }); }
+        size: r.size > 0 ? r.size : 0, ext: '', ll: llEnNombre(r.title), carpeta: true, fuentes: r.seeders > 0 ? r.seeders : 0, libre: r.seeders > 0,
+        pares: r.leechers > 0 ? r.leechers : 0, archivos: r.files > 0 ? r.files : 0, fecha: r.publishDate || '', sitio: r.infoUrl || '', _url: url }); }
     out.sort((a, b) => b.fuentes - a.fuentes);
     return out; },
   async descargar(r) {

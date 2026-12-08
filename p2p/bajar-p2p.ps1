@@ -9,7 +9,7 @@ $raw   = "https://raw.githubusercontent.com/elperezosodigital/TicoVibes-Slskd/$r
 $p2p   = 'C:\TicoVibes\recursos\p2p'
 $movil = 'C:\TicoVibes\recursos\soulseek-movil'
 $scripts = 'instalar-qbittorrent.ps1', 'instalar-amule.ps1', 'instalar-airdcpp.ps1', 'instalar-prowlarr.ps1', 'arreglar-amule.ps1', 'poner-indexadores.ps1', 'instalar-flaresolverr.ps1'
-$pagina  = 'p2p.js', 'ordenar.js', 'escuchar.js', 'portadas.js', 'servidor.js', 'servidor.ps1', 'www/index.html'
+$pagina  = 'p2p.js', 'ordenar.js', 'escuchar.js', 'verificar.js', 'portadas.js', 'servidor.js', 'servidor.ps1', 'www/index.html'
 
 Write-Host "Se va a:" -ForegroundColor Yellow
 Write-Host "  - bajar a $p2p los scripts: $($scripts -join ', ')"

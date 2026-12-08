@@ -475,7 +475,7 @@ function arreglosSencillo(t, s) {
 
 /* ---------- armar el plan (no mueve nada) ---------- */
 const ETIQ = { pelicula: 'Películas', serie: 'Series', subtitulo: 'Subtítulos', album: 'Álbumes', sencillo: 'Sencillos', nuevo: 'Música para revisar (a _Nuevos)',
-  etiquetas: 'Etiquetas', reemplazo: 'Versión con menos calidad (a _Duplicados)', portada: 'Portadas', 'portada-web': 'Portadas de internet', 'portada-dentro': 'Portada adentro del sencillo', duplicado: 'Duplicados (a _Duplicados)' };
+  etiquetas: 'Etiquetas', reemplazo: 'Versión con menos calidad (a _Duplicados)', portada: 'Portadas', 'portada-web': 'Portadas de internet', 'portada-dentro': 'Portada adentro del sencillo', duplicado: 'Duplicados (a _Duplicados)', resto: 'Restos que no son canciones (a _Duplicados)' };
 function corto(p) {
   const raices = [[PELIS, 'Descargas\\Movies'], [SERIES, 'Descargas\\Series'], [NUEVOS, 'Music\\_Nuevos'], [MUSIC, 'Music'], [DUPS, '_Duplicados'],
     [path.join(SOULSEEK, 'complete'), 'Soulseek'], [SOULSEEK, 'Soulseek'], [DESCARGAS, 'Descargas']];
@@ -717,6 +717,18 @@ async function armarPlan() {
     items.push({ i: items.length, tipo: web ? 'portada-web' : 'portada-dentro', grupo: ETIQ[web ? 'portada-web' : 'portada-dentro'], de: null, a, deC: 'iTunes / Deezer',
       aC: corto(a) + (web ? '' : ' (adentro; el audio no se toca)'), tam: 0, mt: 0, nota: '', lote: x.lote, bib: !!x.bib, opciones: x.opciones }); }
 
+  // ---- RESTOS: lo que queda en una carpeta de album cuando sus canciones se van (.txt, .nfo, .cue, .log, imagenes...).
+  // Nunca audio ni video. Van a _Duplicados (no se borran), en el mismo grupo que el album, y solo se mueven si al final
+  // la carpeta ya no tiene ninguna cancion ni video (se revisa otra vez al mover).
+  { const yaEnPlan = new Set(items.filter(x => x.de).map(x => lc(x.de))), loteDe = new Map();
+    for (const x of items) if (x.de && ['album', 'sencillo', 'nuevo', 'pelicula', 'serie', 'duplicado'].includes(x.tipo)) { const d = path.dirname(x.de); if (!esFija(d) && !loteDe.has(lc(d))) loteDe.set(lc(d), { d, lote: x.lote }) }
+    for (const { d, lote } of loteDe.values()) {
+      if (notaQbt(d)) continue;                                                                   // qBittorrent la sigue compartiendo
+      if (recientes.some(f => dentro(f.ruta, d))) continue;                                       // todavia baja algo ahi
+      const todos = archivos.filter(f => dentro(f.ruta, d));
+      if (todos.some(f => (AUD.has(f.ext) || VID.has(f.ext)) && !yaEnPlan.has(lc(f.ruta)))) continue; // quedaria musica o video: no se toca nada
+      for (const f of todos) if (!AUD.has(f.ext) && !VID.has(f.ext) && !yaEnPlan.has(lc(f.ruta)))
+        agrega('resto', f, aDuplicados(f.ruta), 'no es canción', lote, { carpeta: d }); } }
   if (items.length > MAX_PLAN) { revisar.unshift(`Hay ${items.length} cosas para mover; por seguridad solo se muestran las primeras ${MAX_PLAN}. Ordene estas y revise de nuevo.`); items.length = MAX_PLAN }
   const lotes = [...new Set(items.map(x => x.lote))].length;
   return { id: crypto.randomBytes(8).toString('hex'), creado: Date.now(), seg: Math.round((Date.now() - t0) / 100) / 10,
@@ -725,7 +737,9 @@ async function armarPlan() {
 
 /* ---------- mover lo aprobado ---------- */
 let plan = null, armando = null, trabajando = false;
+async function quedaMusica(d) { const fs_ = []; await recorrer(d, fs_, []); return fs_.some(f => AUD.has(f.ext) || VID.has(f.ext)) }
 async function moverUno(it) {
+  if (it.tipo === 'resto' && (!it.carpeta || !dentro(it.de, it.carpeta) || await quedaMusica(it.carpeta))) throw new Error('en esa carpeta todavía quedan canciones o videos: el resto no se movió');
   if (it.tipo === 'reemplazo') { if (!dentro(it.de, MUSIC) || !dentro(it.a, DUPS)) throw new Error('ruta fuera de lugar') }
   else if (mismo(path.dirname(it.de), NUEVOS) && dentro(it.a, MUSIC) && !dentro(it.a, NUEVOS)) { /* de Music\_Nuevos a la carpeta del artista */ }
   else if (!ORIGENES.some(o => dentro(it.de, o)) || FUERA.some(f => dentro(it.de, f))) throw new Error('el origen está fuera de Descargas/Soulseek');
@@ -757,7 +771,7 @@ async function aplicar(id, elegidos, escogidas) {
   if (set.size > MAX_PLAN) return { code: 400, obj: { error: 'Demasiados a la vez' } };
   // Orden: 1) portadas que vienen adentro de una cancion, 2) apartar la version peor de la biblioteca, 3) mover,
   // 4) corregir etiquetas, 5) portadas de internet (cuando ya existen las carpetas y archivos)
-  const orden = x => x.extraer ? 0 : x.tipo === 'reemplazo' ? 1 : x.tipo === 'etiquetas' ? 3 : x.tipo === 'portada-web' ? 4 : x.tipo === 'portada-dentro' ? 5 : 2;
+  const orden = x => x.extraer ? 0 : x.tipo === 'reemplazo' ? 1 : x.tipo === 'etiquetas' ? 3 : x.tipo === 'portada-web' ? 4 : x.tipo === 'portada-dentro' ? 5 : x.tipo === 'resto' ? 6 : 2;
   const lista = plan.items.filter(x => set.has(x.i)).sort((a, b) => orden(a) - orden(b) || a.i - b.i);
   plan = null; // un plan se usa una sola vez
   const esc = escogidas && typeof escogidas === 'object' ? escogidas : {};

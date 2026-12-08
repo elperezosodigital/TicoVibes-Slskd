@@ -145,7 +145,7 @@ nav svg{width:28px;height:28px}
   <section id="s-buscar" class="sec">
     <div class="row"><input id="q" placeholder="Artista y canción" type="search" enterkeyhint="search"><button class="pri" id="btnBuscar">Buscar</button></div>
     <div class="chips" id="redes" style="display:none"></div>
-    <div class="chips"><span class="chip on" id="soloLL">Solo sin pérdida (FLAC/WAV)</span></div>
+    <div class="chips"><span class="chip on" id="soloLL">Solo FLAC y WAV</span></div>
     <div class="hint" id="estadoBusq"></div>
     <div id="resultados"></div>
   </section>
@@ -316,6 +316,18 @@ $('#nGuardar').onclick=async()=>{const n=$('#nNombre').value.trim();if(!/^[\p{L}
 
 /* ---------- buscar en slskd ---------- */
 const AUD=['flac','wav','aiff','aif','alac','ape','mp3','m4a','aac','ogg','opus','wma'], LL=['flac','wav','aiff','aif','alac','ape'];
+/* Hernán quiere solo FLAC y WAV (sin pérdida): el filtro deja pasar .flac y .wav, y en torrents/carpetas los que dicen FLAC o WAV en el nombre */
+/* Orden por calidad, siempre la mejor primero: FLAC/WAV > otro sin pérdida > con pérdida; luego bits, kHz y kbps (y FLAC antes que WAV si empatan).
+   En torrents y carpetas (sin esos datos) se lee el nombre: 24-bit, 96/192 kHz, 320 kbps. Si empatan: libre/más fuentes y velocidad. */
+function puntosNombre(r){const t=((r.n||r.fn||'')+' '+(r.dir||'')).toLowerCase();
+  return {bd:r.bd||(/\b24[ -]?bits?\b|hi-?res/.test(t)?24:/\b16[ -]?bits?\b/.test(t)?16:0),
+    sr:r.sr||((t.match(/\b(192|176[.,]4|96|88[.,]2|48|44[.,]1)\s?khz\b/)||[])[1]?parseFloat(t.match(/\b(192|176[.,]4|96|88[.,]2|48|44[.,]1)\s?khz\b/)[1].replace(',','.'))*1000:0),
+    br:r.br||(+(t.match(/\b(320|256|192|160|128)\s?k(bps)?\b/)||[])[1]||0)}}
+function porCalidad(a,b){const pa=puntosNombre(a),pb=puntosNombre(b);
+  return (esFlac(b)-esFlac(a))||((b.ll?1:0)-(a.ll?1:0))||(pb.bd-pa.bd)||(pb.sr-pa.sr)||(pb.br-pa.br)||(esFlacSolo(b)-esFlacSolo(a))
+    ||((b.free??b.libre?1:0)-(a.free??a.libre?1:0))||((b.fuentes||0)-(a.fuentes||0))||((b.spd||0)-(a.spd||0))||((a.ql||0)-(b.ql||0))}
+const esFlac=r=>r.ext=='flac'||r.ext=='wav'||(!r.ext&&/\b(flac|wav)\b/i.test((r.n||r.fn||'')+' '+(r.dir||'')));
+const esFlacSolo=r=>r.ext=='flac'||(!r.ext&&/\bflac\b/i.test((r.n||r.fn||'')+' '+(r.dir||'')));
 let soloLL=true, busq=null, RES=[];
 $('#soloLL').onclick=()=>{soloLL=!soloLL;$('#soloLL').classList.toggle('on',soloLL);pintarRes()};
 $('#btnBuscar').onclick=()=>{fromSong=null;buscar()}; $('#q').onkeydown=e=>{if(e.key=='Enter'){fromSong=null;buscar()}};
@@ -339,7 +351,7 @@ async function hacerBusqueda(q,onUpd,vivo,id=uuid(),prio=false){await iniciarBus
 async function pedirDescarga(r,song){await api('/api/v0/transfers/downloads/'+encodeURIComponent(r.u),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([{filename:r.fn,size:r.size}])});
   if(song){MINE[keyOf(song)]={username:r.u,filename:r.fn};store('tv-mine',MINE)}}
 function calidad(r){return r.ll?`${r.ext.toUpperCase()}${r.bd?' '+r.bd+'-bit':''}${r.sr?' / '+(r.sr/1000)+' kHz':''}`:`${r.ext.toUpperCase()}${r.br?' '+r.br+' kbps':''}`}
-function panelHTML(i){const o=OPEN[i];const vis=o.res.filter(r=>!soloLL||r.ll);const rs=vis.slice(0,5);
+function panelHTML(i){const o=OPEN[i];const vis=o.res.filter(r=>!soloLL||esFlac(r));const rs=vis.slice(0,5);
   return `<div class="inl">${o.msg?`<div class="hint">${esc(o.msg)}</div>`:''}${rs.map(r=>{const j=o.res.indexOf(r);
     return `<div class="r"><div class="t">${esc(r.fn.split(/[\\/]/).pop())}</div><div class="meta"><span class="q ${r.ll?'ll':''}">${esc(calidad(r))}</span><span class="q">${mb(r.size)}</span><span class="q">${r.free?'Libre':'En cola: '+r.ql}</span></div>
     <div class="row"><span class="a" style="flex:1">de ${esc(r.u)}</span><button data-dl="${i}:${j}" class="${o.conf===j?'pri':''}" ${o.ok[j]?'disabled':''}>${o.ok[j]?'En descargas ✓':o.conf===j?'¿Bajar esta?':'Descargar'}</button></div></div>`}).join('')}
@@ -347,9 +359,9 @@ function panelHTML(i){const o=OPEN[i];const vis=o.res.filter(r=>!soloLL||r.ll);c
 function lupasGuardadas(){return store('tv-lupas')||{}}
 function guardarLupa(s,id){const L=lupasGuardadas();if(id)L[keyOf(s)]={id,t:Date.now()};else delete L[keyOf(s)];
   for(const k in L)if(Date.now()-L[k].t>6*3600e3)delete L[k]; store('tv-lupas',L)}
-function msgDe(res,done,pos){const n=res.filter(r=>!soloLL||r.ll).length;
+function msgDe(res,done,pos){const n=res.filter(r=>!soloLL||esFlac(r)).length;
   if(!res.length&&!done&&pos)return pos>0?`En espera (puesto ${pos} en la fila)…`:'En espera…';
-  return res.length?`${n} ${soloLL?'sin pérdida':'archivos'}${done?'':' · sigue buscando…'}`+(soloLL&&!n?` (hay ${res.length} en otros formatos: quite el filtro en Buscar)`:''):(done?'No se encontró nada':'Buscando en Soulseek…')}
+  return res.length?`${n} ${soloLL?'en FLAC/WAV':'archivos'}${done?'':' · sigue buscando…'}`+(soloLL&&!n?` (hay ${res.length} en otros formatos: quite el filtro en Buscar)`:''):(done?'No se encontró nada':'Buscando en Soulseek…')}
 /* Recupera las lupas guardadas (por ejemplo, si el teléfono suspendió la página). Una sola vuelta a la vez,
    y solo pregunta por las que no han terminado ni están siendo seguidas ya. */
 let RETOMANDO=false;
@@ -382,9 +394,9 @@ async function buscar(){
 }
 function aplanar(rs){const out=[];for(const r of arr(rs))for(const f of r.files||[]){const ext=(f.extension||f.filename.split('.').pop()||'').toLowerCase().replace('.','');if(!AUD.includes(ext))continue;
   out.push({u:r.username,free:r.hasFreeUploadSlot,spd:r.uploadSpeed||0,ql:r.queueLength||0,fn:f.filename,size:f.size,ext,bd:f.bitDepth||0,sr:f.sampleRate||0,br:f.bitRate||0,len:f.length||0,ll:LL.includes(ext)})}
-  out.sort((a,b)=>(b.ll-a.ll)||(b.bd-a.bd)||(b.sr-a.sr)||(b.br-a.br)||(b.free-a.free)||(b.spd-a.spd)||(a.ql-b.ql));return out}
+  out.sort(porCalidad);return out}
 const mb=b=>(b/1048576).toFixed(1)+' MB', mm=s=>s?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'';
-function pintarRes(){if(RED!='slsk')return pintarP2P();const rs=RES.filter(r=>!soloLL||r.ll).slice(0,80);
+function pintarRes(){if(RED!='slsk')return pintarP2P();const rs=RES.filter(r=>!soloLL||esFlac(r)).slice(0,80);
   $('#resultados').innerHTML=rs.map((r,i)=>{const leaf=r.fn.split(/[\\/]/).pop();const dir=r.fn.split(/[\\/]/).slice(-2,-1)[0]||'';
     const q=r.ll?`${r.ext.toUpperCase()}${r.bd?' '+r.bd+'-bit':''}${r.sr?' / '+(r.sr/1000)+' kHz':''}`:`${r.ext.toUpperCase()}${r.br?' '+r.br+' kbps':''}`;
     return `<div class="res"><div class="t">${esc(leaf)}</div><div class="a">${esc(dir)}</div>
@@ -447,12 +459,12 @@ async function buscarP2P(){const q=$('#q').value.trim();if(!q)return;const red=R
   if(!vivo())return;P2P.id=id;
   for(const t0=Date.now();vivo()&&Date.now()-t0<20*60e3;){let v;
     try{v=await api('/api/p2p/busquedas/'+id)}catch(e){if(e.status==404){if(vivo())$('#estadoBusq').textContent='La búsqueda se perdió; busque de nuevo';break}await dormir(3000);continue}
-    if(!vivo())break;Object.assign(P2P,v);pintarRes();const n=v.res.filter(r=>r.ll).length;
+    if(!vivo())break;Object.assign(P2P,v);pintarRes();const n=v.res.filter(esFlac).length;
     $('#estadoBusq').textContent=v.estado=='cola'?`En espera (puesto ${v.pos} en la fila de ${nom})…`:v.estado=='error'?(v.msg||`No se pudo buscar en ${nom}`):
-      `${v.res.length} resultado${v.res.length==1?'':'s'} en ${nom}${n?` · ${n} sin pérdida`:''}${v.estado=='buscando'?' · sigue buscando…':''}`+(soloLL&&v.res.length&&!n&&v.estado=='lista'?' (quite el filtro para verlos)':'');
+      `${v.res.length} resultado${v.res.length==1?'':'s'} en ${nom}${n?` · ${n} en FLAC/WAV`:''}${v.estado=='buscando'?' · sigue buscando…':''}`+(soloLL&&v.res.length&&!n&&v.estado=='lista'?' (quite el filtro para verlos)':'');
     if(v.estado=='lista'||v.estado=='error')break;await dormir(2500)}}
 function pintarP2P(){const o=P2P;if(!o){$('#resultados').innerHTML='<div class="empty">Busque una canción o tóquela en la lista.</div>';return}
-  const rs=o.res.filter(r=>!soloLL||r.ll).slice(0,80);
+  const rs=o.res.filter(r=>!soloLL||esFlac(r)).sort(porCalidad).slice(0,80);
   $('#resultados').innerHTML=rs.map(r=>{const tipo=r.carpeta?(TORR(o.red)?'Torrent':'Carpeta'):r.ext.toUpperCase()+(r.br?' '+r.br+' kbps':'');const ok=o.ok[r.k],conf=o.conf===r.k;
     return `<div class="res"><div class="t">${esc(r.n)}</div>${r.dir?`<div class="a">${esc(r.dir)}</div>`:''}
     <div class="meta"><span class="q ${r.ll?'ll':''}">${esc(tipo)}${r.ll&&r.carpeta?' · sin pérdida':''}</span>${r.size?`<span class="q">${mb(r.size)}</span>`:''}<span class="q">${r.fuentes} ${TORR(o.red)?'semillas':'fuentes'}</span>${o.red=='airdc'&&r.libre?'<span class="q">Libre</span>':''}${r.ya?'<span class="q">Ya la pidió antes</span>':''}</div>

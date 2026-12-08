@@ -44,7 +44,7 @@ Hace lo mismo que la skill `ordenar-descargas-ticovibes`, pero desde el celular.
 
 Qué revisa: `Downloads` (menos `Movies` y `Series`, y menos `qBittorrent\incompleto`) y `Documents\Soulseek Downloads` (nunca `incomplete`). No toca lo que cambió en los últimos 2 minutos, archivos a medias (`.!qB`, `.part`, `.dctmp`…) ni torrents que qBittorrent todavía está bajando.
 
-Dónde pone cada cosa (todo en C:, porque D: está casi lleno):
+Dónde pone cada cosa (todo en C:, porque D: está casi lleno). **Solo FLAC y WAV entran a la biblioteca** (los WAV van a `_Nuevos` porque no se les leen etiquetas): MP3, M4A y demás no se mueven y salen en "Para revisar". En Buscar, el filtro es "Solo FLAC y WAV" (en torrents y carpetas, los que lo dicen en el nombre) y los resultados van del de mejor calidad al peor.
 | Tipo | Destino |
 |---|---|
 | Película | `Downloads\Movies\Título (Año).mkv`, suelta. Si ya está en `D:\Movies`, no se toca |
@@ -52,7 +52,7 @@ Dónde pone cada cosa (todo en C:, porque D: está casi lleno):
 | Subtítulos | Junto a su video, con el idioma (`.es.srt`) |
 | Álbum (FLAC/MP3 con etiquetas) | `Music\Artista\Álbum (Año)\NN - Título.flac` (`1-01 - …` si tiene varios discos) + `cover.jpg` (de la carpeta o sacada de la canción) |
 | Sencillo | `Music\Artista\Sencillos\Título.flac` (sin `cover.jpg`: la portada va adentro) |
-| Música sin etiquetas, M4A/WAV/OGG, recopilaciones | `Music\_Nuevos\<carpeta>\` tal como viene, para revisarla después |
+| Música FLAC sin etiquetas, recopilaciones | `Music\_Nuevos\<carpeta>\` tal como viene, para revisarla después |
 | Duplicado idéntico bit a bit (SHA256) | `_Duplicados\...` (se mueve, no se borra) |
 
 - El artista se junta con la carpeta que ya existe aunque esté escrito distinto (`Arcangel` → `Arcángel`).

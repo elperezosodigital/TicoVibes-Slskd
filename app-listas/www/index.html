@@ -346,19 +346,19 @@ async function abrirLista(){for(const k in OPEN)delete OPEN[k];const n=LISTA;sto
 function pintarLista(){
   const q=norm($('#filtro').value); let c={ok:0,falta:0,dl:0}; const rows=[];
   for(const s of LIST){const [cl0,tx]=estado(s);const k=keyOf(s);
-    const pend=cl0!='ok'&&tx!='Falló'&&MINE[k]&&!ACK[k]; const cl=pend?'falta':cl0; /* una descarga fallida no se quita con la X: queda en Faltan con la lupa */ c[cl]++;
+    const pend=cl0!='ok'&&tx!='Falló'&&MINE[k]&&!ACK[k]; const cola=pend&&(tx=='En cola'||tx=='Pedida'); const cl=pend?'falta':cl0; /* en cola o pedida tampoco lleva X: queda con la lupa */ /* una descarga fallida no se quita con la X: queda en Faltan con la lupa */ c[cl]++;
     if(FILT=='faltan'&&cl!='falta')continue; if(FILT=='ok'&&cl!='ok')continue; if(FILT=='dl'&&cl!='dl')continue;
     if(q&&!norm(s.t+s.a).includes(q))continue;
     const i=LIST.indexOf(s); const o=OPEN[i];
     const LUPA='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>';
     const EQUIS='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
     let btn='';
-    if(pend) btn=`<button class="mini equis" data-x="${i}" aria-label="Listo, sacar de Faltan">${EQUIS}</button>`;
-    else if(cl0=='falta'){ if(!o) btn=`<button class="mini" data-b="${i}" aria-label="Buscar">${LUPA}</button>`;
+    if(pend&&!cola) btn=`<button class="mini equis" data-x="${i}" aria-label="Listo, sacar de Faltan">${EQUIS}</button>`;
+    else if(cl0=='falta'||cola){ if(!o) btn=`<button class="mini" data-b="${i}" aria-label="Buscar">${LUPA}</button>`;
       else if(!o.done&&!o.res.length) btn=`<button class="mini" data-b="${i}" aria-label="Buscando"><span class="spin"></span></button>`;
       else if(o.res.length) btn=`<button class="mini verde" data-b="${i}" aria-label="Ver resultados">${LUPA}</button>`;
       else btn=`<button class="mini vacio" data-b="${i}" aria-label="Sin resultados, buscar de nuevo">${LUPA}</button>`}
-    rows.push(`<div class="item" data-i="${i}">${cover(s.a,s.t,cl0=='ok')}<div class="tx"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div></div><span class="badge ${pend?'dl':cl}">${esc(pend?tx:tx)}</span>${btn}</div>${o&&o.open&&!pend?panelHTML(i):''}`)}
+    rows.push(`<div class="item" data-i="${i}">${cover(s.a,s.t,cl0=='ok')}<div class="tx"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div></div><span class="badge ${pend?'dl':cl}">${esc(pend?tx:tx)}</span>${btn}</div>${o&&o.open&&(!pend||cola)?panelHTML(i):''}`)}
   {const T=LIST.length||1,p=x=>(x/T*100).toFixed(1)+'%';
   const NOM=`<button class="nomLista" id="btnListas" aria-label="Cambiar de lista"><span>${esc(LISTA||'Sin listas')}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>`;
   $('#stats').innerHTML=!LIST.length?`<div class="hero">${NOM}<div class="big">${LISTA?'Esta lista está vacía':'Toque arriba para crear su primera lista'}</div></div>`:`<div class="hero"><button class="comparar${COMPARANDO?' gira':''}" id="btnComparar" aria-label="Comparar con la biblioteca" title="Comparar con la biblioteca">↻</button>${NOM}<div class="big">${c.ok} de ${LIST.length} ya están en TicoVibes</div>

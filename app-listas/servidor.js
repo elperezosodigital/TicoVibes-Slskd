@@ -31,11 +31,11 @@ function log(m) { const d = new Date(), p = n => String(n).padStart(2, '0');
 // Otras redes (AirDC++, qBittorrent, aMule): todo vive en p2p.js, bajo /api/p2p/
 const p2p = require('./p2p')({ log });
 // Ordenar descargas (como la skill ordenar-descargas-ticovibes): todo vive en ordenar.js, bajo /api/ordenar/
-const ordenar = require('./ordenar')({ log });
+const ordenar = require('./ordenar')({ log, carpetas: p2p.carpetas });
 // Escuchar lo bajado y apartar lo que no era: escuchar.js, bajo /api/escuchar/
 // Portadas de las canciones de las listas (Deezer / iTunes): portadas.js, bajo /api/portada
 const portadas = require('./portadas')({ log, jsonWeb: ordenar.jsonWeb });
-const escuchar = require('./escuchar')({ log, etiquetas: ordenar.etiquetas });
+const escuchar = require('./escuchar')({ log, etiquetas: ordenar.etiquetas, origenes: ordenar.origenesAhora });
 
 /* ---------- hablar con slskd ---------- */
 let token = null, loginEnCurso = null;

@@ -19,6 +19,7 @@
 'use strict';
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), crypto = require('crypto'), http = require('http'), https = require('https');
 const { pipeline } = require('stream/promises');
+const { execFile } = require('child_process');
 
 const E = process.env;
 const HOME = E.USERPROFILE || os.homedir();
@@ -475,7 +476,18 @@ function arreglosSencillo(t, s) {
 
 /* ---------- armar el plan (no mueve nada) ---------- */
 const ETIQ = { pelicula: 'Películas', serie: 'Series', subtitulo: 'Subtítulos', album: 'Álbumes', sencillo: 'Sencillos', nuevo: 'Música para revisar (a _Nuevos)',
-  etiquetas: 'Etiquetas', reemplazo: 'Versión con menos calidad (a _Duplicados)', portada: 'Portadas', 'portada-web': 'Portadas de internet', 'portada-dentro': 'Portada adentro del sencillo', duplicado: 'Duplicados (a _Duplicados)', resto: 'Restos que no son canciones (a _Duplicados)' };
+  etiquetas: 'Etiquetas', reemplazo: 'Versión con menos calidad (a _Duplicados)', portada: 'Portadas', 'portada-web': 'Portadas de internet', 'portada-dentro': 'Portada adentro del sencillo', duplicado: 'Duplicados (a la Papelera)', resto: 'Restos que no son canciones (a la Papelera)' };
+/* Hernan (8 dic): duplicados, versiones con menos calidad que la de la biblioteca y restos que no son musica van a la
+   Papelera de Windows (se pueden recuperar desde ahi). Se manda de a un archivo y se verifica que ya no este. */
+const A_PAPELERA = new Set(['duplicado', 'reemplazo', 'resto']);
+function aPapelera(ruta) {
+  if (process.platform !== 'win32') { // pruebas fuera de Windows: TV_PAPELERA hace de Papelera
+    if (!E.TV_PAPELERA) return Promise.reject(new Error('la Papelera solo existe en Windows'));
+    const d = path.join(E.TV_PAPELERA, crypto.randomBytes(4).toString('hex')); return fsp.mkdir(d, { recursive: true }).then(() => fsp.rename(ruta, path.join(d, path.basename(ruta)))) }
+  return new Promise((ok, mal) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+    "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:TV_BORRAR, 'OnlyErrorDialogs', 'SendToRecycleBin')"],
+    { env: Object.assign({}, process.env, { TV_BORRAR: ruta }), windowsHide: true, timeout: 60e3 },
+    async err => { if (await existe(ruta)) mal(new Error('no se pudo mandar a la Papelera' + (err ? ': ' + String(err.message).slice(0, 120) : ''))); else ok() })) }
 function corto(p) {
   const raices = [[PELIS, 'Descargas\\Movies'], [SERIES, 'Descargas\\Series'], [NUEVOS, 'Music\\_Nuevos'], [MUSIC, 'Music'], [DUPS, '_Duplicados'],
     [path.join(SOULSEEK, 'complete'), 'Soulseek'], [SOULSEEK, 'Soulseek'], [DESCARGAS, 'Descargas']];
@@ -501,8 +513,8 @@ async function armarPlan() {
     const k = lc(path.resolve(a));
     if (usados.has(k)) { revisar.push(`Dos archivos irían al mismo lugar (se dejó este): ${corto(f.ruta)} → ${corto(a)}`); return false }
     usados.add(k);
-    items.push(Object.assign({ i: items.length, tipo, grupo: ETIQ[tipo], de: f.ruta, a, deC: corto(f.ruta), aC: corto(a), tam: f.tam, mt: f.mt,
-      nota: [nota, notaQbt(f.ruta)].filter(Boolean).join(' · '), lote: lote || corto(a) }, extra || {}));
+    items.push(Object.assign({ i: items.length, tipo, grupo: ETIQ[tipo], de: f.ruta, a, deC: corto(f.ruta), aC: A_PAPELERA.has(tipo) ? 'Papelera de Windows' : corto(a), tam: f.tam, mt: f.mt,
+      nota: [nota, notaQbt(f.ruta)].filter(Boolean).join(' · '), lote: lote || corto(a) }, A_PAPELERA.has(tipo) ? { papelera: true } : {}, extra || {}));
     return true; }
   const aDuplicados = r => path.join(DUPS, ...corto(r).split('\\'));
   // Si el destino ya existe: identico -> a _Duplicados; distinto -> no se toca
@@ -721,7 +733,8 @@ async function armarPlan() {
   // Nunca audio ni video. Van a _Duplicados (no se borran), en el mismo grupo que el album, y solo se mueven si al final
   // la carpeta ya no tiene ninguna cancion ni video (se revisa otra vez al mover).
   { const yaEnPlan = new Set(items.filter(x => x.de).map(x => lc(x.de))), loteDe = new Map();
-    for (const x of items) if (x.de && ['album', 'sencillo', 'nuevo', 'pelicula', 'serie', 'duplicado'].includes(x.tipo)) { const d = path.dirname(x.de); if (!esFija(d) && !loteDe.has(lc(d))) loteDe.set(lc(d), { d, lote: x.lote }) }
+    for (const tipos of [['album', 'sencillo', 'nuevo', 'pelicula', 'serie'], ['duplicado']]) // el grupo del album, si hay; si no, el de duplicados
+      for (const x of items) if (x.de && tipos.includes(x.tipo)) { const d = path.dirname(x.de); if (!esFija(d) && !loteDe.has(lc(d))) loteDe.set(lc(d), { d, lote: x.lote }) }
     for (const { d, lote } of loteDe.values()) {
       if (notaQbt(d)) continue;                                                                   // qBittorrent la sigue compartiendo
       if (recientes.some(f => dentro(f.ruta, d))) continue;                                       // todavia baja algo ahi
@@ -747,6 +760,7 @@ async function moverUno(it) {
   const st = await fsp.lstat(it.de).catch(() => null);
   if (!st || !st.isFile()) throw new Error('ya no está donde estaba');
   if (st.size !== it.tam || Math.abs(st.mtimeMs - it.mt) > 2) throw new Error('cambió desde que se revisó');
+  if (it.papelera) { if (!A_PAPELERA.has(it.tipo)) throw new Error('no se manda a la Papelera'); await aPapelera(it.de); return 'papelera'; }
   if (await existe(it.a)) throw new Error('el destino ya existe (no se sobrescribe)');
   await fsp.mkdir(path.dirname(it.a), { recursive: true });
   if (it.extraer) { // portada que viene adentro de la cancion: se copia, la cancion no se toca
@@ -775,7 +789,7 @@ async function aplicar(id, elegidos, escogidas) {
   const lista = plan.items.filter(x => set.has(x.i)).sort((a, b) => orden(a) - orden(b) || a.i - b.i);
   plan = null; // un plan se usa una sola vez
   const esc = escogidas && typeof escogidas === 'object' ? escogidas : {};
-  const reg = { fecha: new Date().toISOString(), origenes: [...ORIGENES], movidos: [], creados: [], incrustadas: [], errores: [], quedan: [] };
+  const reg = { fecha: new Date().toISOString(), origenes: [...ORIGENES], movidos: [], creados: [], incrustadas: [], papelera: [], errores: [], quedan: [] };
   const fallaron = new Set(); // si no se pudo mover una cancion, no se le cambia nada adentro
   for (const it of lista) {
     try {
@@ -799,17 +813,19 @@ async function aplicar(id, elegidos, escogidas) {
           if (lc(path.extname(it.a)) !== '.flac' || !(await existe(it.a))) throw new Error('el sencillo no está en su lugar');
           const r = await portadaAdentro(it.a, img); reg.incrustadas.push({ tipo: 'portada', archivo: it.a, respaldo: r.respaldo, sha: r.sha }) }
         continue; }
-      const r = await moverUno(it); (r === 'creado' ? reg.creados : reg.movidos).push({ tipo: it.tipo, de: it.de, a: it.a }) }
+      const r = await moverUno(it); if (r === 'papelera') { reg.papelera.push({ tipo: it.tipo, de: it.de }); continue }
+      (r === 'creado' ? reg.creados : reg.movidos).push({ tipo: it.tipo, de: it.de, a: it.a }) }
     catch (e) { if (it.de) fallaron.add(lc(it.a)); reg.errores.push({ de: it.de || it.a, a: it.a, error: e.message }) } }
 
-  await borrarVacias(reg.movidos.map(m => path.dirname(m.de)).filter(d => !dentro(d, MUSIC)), ORIGENES, reg.quedan);
+  await borrarVacias([...reg.movidos, ...reg.papelera].map(m => path.dirname(m.de)).filter(d => !dentro(d, MUSIC)), ORIGENES, reg.quedan);
   await fsp.mkdir(REGISTROS, { recursive: true });
   reg.archivo = `registro-${fecha()}.json`;
   await fsp.writeFile(path.join(REGISTROS, reg.archivo), JSON.stringify(reg, null, 1), 'utf8');
-  log(`Ordenar: ${reg.movidos.length} movidos, ${reg.creados.length} portadas creadas, ${reg.incrustadas.length} portadas adentro, ${reg.errores.length} errores (${reg.archivo})`);
+  log(`Ordenar: ${reg.movidos.length} movidos, ${reg.papelera.length} a la Papelera, ${reg.creados.length} portadas creadas, ${reg.incrustadas.length} portadas adentro, ${reg.errores.length} errores (${reg.archivo})`);
   return { code: 200, obj: resumen(reg) }; }
 const resumen = r => ({ etiquetas: (r.incrustadas || []).filter(m => m.tipo === 'etiquetas').length, archivo: r.archivo, fecha: r.fecha, deshecho: !!r.deshecho, movidos: r.movidos.map(m => ({ tipo: m.tipo, de: corto(m.de), a: corto(m.a) })),
-  creados: r.creados.map(m => corto(m.a)), incrustadas: (r.incrustadas || []).filter(m => m.tipo !== 'etiquetas').map(m => corto(m.archivo)), errores: r.errores.map(m => ({ de: corto(m.de), error: m.error })), quedan: r.quedan });
+  creados: r.creados.map(m => corto(m.a)), incrustadas: (r.incrustadas || []).filter(m => m.tipo !== 'etiquetas').map(m => corto(m.archivo)), errores: r.errores.map(m => ({ de: corto(m.de), error: m.error })), quedan: r.quedan,
+  papelera: (r.papelera || []).map(m => ({ tipo: m.tipo, de: corto(m.de) })) });
 async function ultimo() {
   const ns = (await fsp.readdir(REGISTROS).catch(() => [])).filter(n => /^registro-\d{8}-\d{6}\.json$/.test(n)).sort();
   if (!ns.length) return null;

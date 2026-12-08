@@ -727,7 +727,7 @@ $('#oir').onclick=async e=>{if(e.target.id=='oir'){$('#oirListo').click();return
    1) "Revisar descargas" solo mira y arma el plan. 2) Usted quita lo que no quiera. 3) "Mover" dos veces.
    El servidor vuelve a revisar cada archivo antes de moverlo, nunca sobrescribe y nada se borra. "Deshacer" lo devuelve. */
 let ORD=null, ORDSEL=new Set(), ORDVER=new Set(), ORDCONF=false;
-const ORDGRUPOS=[['pelicula','Películas'],['serie','Series'],['album','Álbumes'],['sencillo','Sencillos'],['nuevo','Música para revisar (va a Music\\_Nuevos)'],['biblioteca','Arreglos en la biblioteca (portadas y etiquetas)'],['duplicado','Duplicados y versiones con menos calidad (van a _Duplicados, no se borran)']];
+const ORDGRUPOS=[['pelicula','Películas'],['serie','Series'],['album','Álbumes'],['sencillo','Sencillos'],['nuevo','Música para revisar (va a Music\\_Nuevos)'],['biblioteca','Arreglos en la biblioteca (portadas y etiquetas)'],['duplicado','Duplicados y versiones con menos calidad (van a la Papelera de Windows)']];
 const SECUND=['subtitulo','portada','portada-web','portada-dentro','etiquetas','reemplazo','resto'];
 const CAMPO={TITLE:'Título',ARTIST:'Artista',ALBUMARTIST:'Artista del álbum',ALBUM:'Álbum',DATE:'Año',TRACKNUMBER:'Pista',DISCNUMBER:'Disco',COMPILATION:'Recopilación'};
 let ORDPORT={};
@@ -738,7 +738,7 @@ function ordLotes(){const m=new Map();for(const it of ORD.items){if(!m.has(it.lo
   return [...m.values()]}
 function ordExtras(l){const c=t=>l.items.filter(x=>x.tipo==t).length,pl=(n,a,b)=>n?`${n} ${n==1?a:b}`:'';
   return [pl(c('portada')+c('portada-web')+c('portada-dentro'),'portada','portadas'),pl(c('etiquetas'),'canción con etiquetas para arreglar','canciones con etiquetas para arreglar'),
-    pl(c('subtitulo'),'subtítulo','subtítulos'),pl(c('reemplazo'),'versión peor que se aparta','versiones peores que se apartan'),pl(c('resto'),'resto que no es canción (a _Duplicados)','restos que no son canciones (a _Duplicados)')].filter(Boolean)}
+    pl(c('subtitulo'),'subtítulo','subtítulos'),pl(c('reemplazo'),'versión peor a la Papelera','versiones peores a la Papelera'),pl(c('resto'),'resto que no es canción (a la Papelera)','restos que no son canciones (a la Papelera)')].filter(Boolean)}
 function ordDet(x){
   if(x.cambios)return `<div>${esc(x.aC.split('\\').pop())} · <span class="a">${esc(x.deC)}</span><br>${Object.entries(x.cambios).map(([k,v])=>`<span class="cam">${esc(CAMPO[k]||k)}: <s>${esc(v[0]||'(vacío)')}</s> → <b>${esc(v[1]==null?'(quitar)':v[1])}</b></span>`).join('<br>')}</div>`;
   return `<div>${esc(x.deC)}<br>→ <b>${esc(x.aC)}</b>${x.nota&&x.tipo=='reemplazo'?`<br><span class="nota">${esc(x.nota)}</span>`:''}</div>`}
@@ -784,12 +784,13 @@ $('#ordPlan').onclick=async e=>{
 let ULT=null, DESCONF=false;
 async function ordUltimo(){try{pintarUltimo(await api('/api/ordenar/ultimo'))}catch(e){}}
 function pintarUltimo(r){ULT=r;const el=$('#ordUltimo');if(!r||!r.archivo){el.innerHTML='';return}
-  const mv=arr(r.movidos),er=arr(r.errores),qd=arr(r.quedan),cr=arr(r.creados);const f=new Date(r.fecha);
+  const mv=arr(r.movidos),er=arr(r.errores),qd=arr(r.quedan),cr=arr(r.creados),pp=arr(r.papelera);const f=new Date(r.fecha);
   el.innerHTML=`<div class="sub">Última vez</div><div class="res"><div class="t">${f.toLocaleString('es-CR',{dateStyle:'medium',timeStyle:'short'})}${r.deshecho?' · deshecho':''}</div>
-    <div class="meta"><span class="q ll">${mv.length} movidos</span>${cr.length+arr(r.incrustadas).length?`<span class="q">${cr.length+arr(r.incrustadas).length} portadas</span>`:''}${r.etiquetas?`<span class="q">${r.etiquetas} con etiquetas arregladas</span>`:''}${er.length?`<span class="q" style="background:#e5484d">${er.length} con problema</span>`:''}</div>
+    <div class="meta"><span class="q ll">${mv.length} movidos</span>${pp.length?`<span class="q">${pp.length} a la Papelera</span>`:''}${cr.length+arr(r.incrustadas).length?`<span class="q">${cr.length+arr(r.incrustadas).length} portadas</span>`:''}${r.etiquetas?`<span class="q">${r.etiquetas} con etiquetas arregladas</span>`:''}${er.length?`<span class="q" style="background:#e5484d">${er.length} con problema</span>`:''}</div>
     ${er.length?`<div class="det">${er.map(x=>`<div>${esc(x.de)}<br><b>${esc(x.error)}</b></div>`).join('')}</div>`:''}
     ${qd.length&&!r.deshecho?`<div class="hint">Carpetas que no se borraron porque les quedan archivos:</div><div class="det">${qd.map(x=>`<div>${esc(x)}</div>`).join('')}</div>`:''}
-    <details><summary class="hint" style="cursor:pointer">Ver lo que se movió</summary><div class="det">${mv.map(x=>`<div>${esc(x.de)}<br>→ <b>${esc(x.a)}</b></div>`).join('')}</div></details>
+    <details><summary class="hint" style="cursor:pointer">Ver lo que se movió</summary><div class="det">${mv.map(x=>`<div>${esc(x.de)}<br>→ <b>${esc(x.a)}</b></div>`).join('')}${pp.map(x=>`<div>${esc(x.de)}<br>→ <b>Papelera</b></div>`).join('')}</div></details>
+    ${pp.length&&!r.deshecho?'<div class="hint">Lo que se fue a la Papelera no se devuelve con Deshacer: se recupera desde la Papelera de Windows.</div>':''}
     ${!r.deshecho&&mv.length?`<button id="btnDeshacer" style="width:100%;margin-top:12px" class="${DESCONF?'pri':''}">${DESCONF?'¿Seguro? Devolver todo a donde estaba':'Deshacer (devolver todo)'}</button>`:''}
     ${mv.length&&!r.deshecho?'<div class="hint">En TicoVibes: Escanear biblioteca para que aparezca lo nuevo. Si una portada no se ve: abra el álbum → Actualizar metadatos → Reemplazar todas las imágenes.</div>':''}</div>`}
 $('#ordUltimo').onclick=async e=>{const b=e.target.closest('#btnDeshacer');if(!b||!ULT)return;

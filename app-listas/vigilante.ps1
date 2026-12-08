@@ -13,3 +13,5 @@ Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | ? { $_.CommandLi
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" | ? { $_.CommandLine -like '*soulseek-movil\servidor.js*' } | % { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep 2
 Start-ScheduledTask -TaskName $n
+# Si Windows ignoro el arranque (la tarea se estaba cerrando), se intenta otra vez
+for ($k = 0; $k -lt 2; $k++) { Start-Sleep 20; if ((Get-ScheduledTask -TaskName $n).State -ne 'Running') { Start-ScheduledTask -TaskName $n } }

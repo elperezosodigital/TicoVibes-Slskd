@@ -72,7 +72,7 @@ button:disabled{opacity:.5}
 .l1{display:flex;align-items:center;gap:10px;padding:9px 12px 9px 16px;position:relative}
 .l1+.l1:before{content:'';position:absolute;top:0;left:16px;right:0;border-top:1px solid rgba(255,255,255,.08)}
 .l1 .tx{flex:1;min-width:0}.l1 .t{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.l1 .a{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}.l1 .a b{font-weight:700}.l1 .a b.ll{color:var(--acc)}
+.l1 .a{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}.l1 .a b{font-weight:700}.l1 .a b.ll{color:var(--acc)}.l1 .a b.mal{color:#e5484d}.dinfo{font-size:12px;opacity:.8;margin-top:6px}.dinfo.mal{color:#e5484d;opacity:1}
 .l1{cursor:pointer}.l1.abierto{background:var(--card2)}.l1.abierto .t{white-space:normal;word-break:break-word}
 .det1{background:var(--card2);padding:4px 16px 12px;font-size:13.5px}.det1 div{display:flex;gap:10px;padding:5px 0;border-top:1px solid rgba(255,255,255,.06)}
 .det1 span{flex:none;width:42%;color:var(--mut)}.det1 b{flex:1;font-weight:600;word-break:break-word}
@@ -472,7 +472,7 @@ $('#resultados').onclick=async e=>{if(await clicTodas(e))return;if(await clicP2P
   catch(err){b.disabled=false;delete b.dataset.ok;b.classList.remove('pri');b.textContent='Descargar';toast('No se pudo pedir la descarga')}};
 
 /* ---------- descargas ---------- */
-async function traerXfers(){try{const us=await api('/api/v0/transfers/downloads');XFERS=[];for(const u of us||[])for(const d of u.directories||[])for(const f of d.files||[])XFERS.push({id:f.id,username:u.username,filename:f.filename,state:f.state||'',percentComplete:f.percentComplete||0,size:f.size})}catch(e){}}
+async function traerXfers(){try{const us=await api('/api/v0/transfers/downloads');XFERS=[];for(const u of us||[])for(const d of u.directories||[])for(const f of d.files||[])XFERS.push({id:f.id,username:u.username,filename:f.filename,state:f.state||'',percentComplete:f.percentComplete||0,size:f.size,puesto:f.placeInQueue||0,vel:f.averageSpeed||0})}catch(e){}}
 function txEstado(s){if(/Succeeded/.test(s))return'Listo';if(/InProgress/.test(s))return'Bajando';if(/Queued/.test(s))return'En cola';if(/Initializing|Requested/.test(s))return'Iniciando';if(/Errored|Rejected|Failed|TimedOut/.test(s))return'Falló';if(/Cancelled/.test(s))return'Cancelada';return s}
 const FALLO=/Errored|Rejected|Failed|TimedOut|Cancelled/;
 async function cargarDescargas(){let pd=(await Promise.all([traerXfers(),traerP2PDL()]))[1];const xs=[...XFERS].reverse().filter(x=>!NOERA[clave('s',x)]);PDL=pd.filter(x=>!NOERA[clave('p',x)]);pd=PDL;
@@ -489,7 +489,7 @@ function pintarDescargas(xs,pd){
   const libS=xs.filter(x=>/Succeeded/.test(x.state)&&enBib(clave('s',x))), libP=pd.filter(x=>x.estado=='listo'&&enBib(clave('p',x)));
   xs=xs.filter(x=>!libS.includes(x));pd=pd.filter(x=>!libP.includes(x));
   const slsk=xs.map(x=>{const k=XFERS.indexOf(x);const mal=FALLO.test(x.state);
-    return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}
+    return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}${infoSlsk(x)}
     ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>`:''}
     ${/Succeeded/.test(x.state)?`<div class="oirbtn"><button data-oir="s${k}">▶ Escuchar</button><button data-noera="s${k}">No era esta</button></div>`:''}
     ${!/Succeeded/.test(x.state)&&!mal&&x.id?botonCancelar('s|'+x.username+'|'+x.id,'s'+k):''}</div>`}).join('');
@@ -621,7 +621,9 @@ function listaTodas(){const o=TODAS,out=[];
         ll:c.fs.every(x=>x.ll),bd:Math.min(...c.fs.map(x=>x.bd||0)),sr:Math.min(...c.fs.map(x=>x.sr||0)),free:f0.free,ql:f0.ql,spd:f0.spd,fuentes:1})}}
   else for(const r of o.slsk)out.push(Object.assign({},r,{red:'slsk',key:'slsk|'+r.u+'|'+r.fn,n:r.fn.split(/[\\/]/).pop(),dir:r.fn.split(/[\\/]/).slice(-2,-1)[0]||'',fuentes:1,libre:r.free}));
   for(const red in o.p2p){const b=o.p2p[red];for(const r of b.res)out.push(Object.assign({},r,{red,sid:b.id,key:red+'|'+r.k}))}
-  return out.filter(r=>!soloLL||esFlac(r)).sort(porCalidad)}
+  const muerto=r=>TORR(r.red)&&!(r.fuentes>0); /* torrent sin semillas: casi nunca baja, va al final */
+  return out.filter(r=>!soloLL||esFlac(r)).sort((a,b)=>(muerto(a)-muerto(b))||porCalidad(a,b))}
+function fuentesDe(r){if(r.red=='slsk')return r.libre||r.free?'libre':'cola '+(r.ql||0);if(TORR(r.red))return r.fuentes>0?`🌱 ${r.fuentes} semilla${r.fuentes==1?'':'s'}`:'sin semillas';return `${r.fuentes||0} fuente${r.fuentes==1?'':'s'}`}
 function estadoTodas(){if(!TODAS)return;const L=listaTodas().length;
   $('#estadoBusq').textContent=`${L} resultado${L==1?'':'s'}${soloLL?' en FLAC/WAV':''} · `+Object.entries(TODAS.est).map(([r,e])=>`${NOMRED[r]||r}: ${e.txt=='listo'||e.n?e.n:''}${e.txt=='listo'?'':(e.n?' ':'')+e.txt}`).join(' · ')}
 function durDe(r){if(r.len>0)return mm(Math.round(r.len));
@@ -647,7 +649,7 @@ function detalle(r){const S=r.red=='slsk',T=TORR(r.red),fil=[];const add=(k,v)=>
 function pintarTodas(){const o=TODAS;if(!o){$('#resultados').innerHTML='<div class="empty">Busque una canción o tóquela en la lista.</div>';return}
   const rs=listaTodas().slice(0,150);
   $('#resultados').innerHTML=rs.length?'<div class="lista1">'+rs.map(r=>{const ok=o.ok[r.key],conf=o.conf===r.key;
-    return `<div class="l1 ${o.abierto===r.key?'abierto':''}" data-v="${esc(r.key)}"><div class="tx"><div class="t">${esc(r.n)}</div><div class="a">${esc(NOMRED[r.red]||r.red)} · <b class="${r.ll?'ll':''}">${esc(calCorta(r))}</b> · ${esc(durDe(r))}${r.size?' · '+(r.size>=1073741824?(r.size/1073741824).toFixed(1)+' GB':mb(r.size)):''}</div></div>
+    return `<div class="l1 ${o.abierto===r.key?'abierto':''}" data-v="${esc(r.key)}"><div class="tx"><div class="t">${esc(r.n)}</div><div class="a">${esc(NOMRED[r.red]||r.red)} · <b class="${r.ll?'ll':''}">${esc(calCorta(r))}</b> · <b class="${TORR(r.red)&&!(r.fuentes>0)?'mal':''}">${esc(fuentesDe(r))}</b> · ${esc(durDe(r))}${r.size?' · '+(r.size>=1073741824?(r.size/1073741824).toFixed(1)+' GB':mb(r.size)):''}</div></div>
     <button data-t="${esc(r.key)}" class="dl1 ${conf?'pri':''}" ${ok?'disabled':''} aria-label="Descargar">${ok?'✓':conf?'¿Sí?':'↓'}</button></div>${o.abierto===r.key?detalle(r):''}`}).join('')+'</div>'
     :(Object.values(o.est).every(e=>/listo|no responde/.test(e.txt))?'<div class="empty">Nada que mostrar aquí.</div>':'')}
 async function clicTodas(e){const b=e.target.closest('button[data-t]');
@@ -665,9 +667,21 @@ async function clicTodas(e){const b=e.target.closest('button[data-t]');
   catch(err){toast(msgErr(err)||'No se pudo pedir la descarga')}
   pintarRes();return true}
 async function traerP2PDL(){if(!REDES.some(r=>r.instalado))return[];try{return arr(await api('/api/p2p/descargas'))}catch(e){return[]}}
+const velTx=v=>v>=1048576?(v/1048576).toFixed(1)+' MB/s':Math.round(v/1024)+' KB/s', etaTx=s=>s>=3600?Math.floor(s/3600)+' h '+Math.round(s%3600/60)+' min':s>=60?Math.round(s/60)+' min':s+' s';
+function infoP2P(x){if(x.estado=='listo'||x.estado=='fallo')return'';const f=x.fuentes,p=[];let mal=false,av='';
+  if(x.red=='qbt'){if(f)p.push(`🌱 ${f.conectadas} de ${f.total} semillas conectadas · ${f.pares} ${f.pares==1?"par":"pares"}`);
+    if(x.txt=='queuedDL')av=x.puesto?`En espera en la cola de qBittorrent: puesto ${x.puesto}`:'En espera en la cola de qBittorrent';
+    else if(x.txt=='metaDL')av='Buscando los datos del torrent';
+    else if(x.txt=='stalledDL'||(x.estado!='bajando'&&f&&!f.conectadas)){av='Sin semillas conectadas: no avanza. Puede cancelarla.';mal=true}}
+  else if(f){p.push(`${f.conectadas} de ${f.total} fuentes conectadas`);if(!f.total){av='Nadie la comparte ahora: no avanza. Puede cancelarla.';mal=true}}
+  if(x.vel>0)p.push(velTx(x.vel));if(x.eta>0)p.push('faltan '+etaTx(x.eta));
+  return (p.length?`<div class="dinfo">${esc(p.join(' · '))}</div>`:'')+(av?`<div class="dinfo${mal?' mal':''}">${esc(av)}</div>`:'')}
+function infoSlsk(x){if(/Succeeded/.test(x.state)||FALLO.test(x.state))return'';
+  if(/Queued/.test(x.state))return `<div class="dinfo">${x.puesto?`Puesto ${x.puesto} en la cola de ${esc(x.username)} (Soulseek no dice cuántos hay en total)`:`En la cola de ${esc(x.username)}: todavía no dice el puesto`}</div>`;
+  return x.vel>0?`<div class="dinfo">${esc(velTx(x.vel))}</div>`:''}
 function htmlP2PDL(pd){if(!pd.length)return'';const oir=x=>x.estado=='listo'?`<div class="oirbtn"><button data-oir="p${PDL.indexOf(x)}">▶ Escuchar</button><button data-noera="p${PDL.indexOf(x)}">No era esta</button></div>`:'';const TX={listo:'Listo',fallo:'Falló',bajando:'Bajando',cola:'En cola'};
   const canc=x=>x.estado!='listo'&&x.id&&['airdc','qbt','amule'].includes(x.red)?botonCancelar('p|'+x.red+'|'+x.id,'p'+PDL.indexOf(x)):'';
-  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${x.estado=='bajando'&&x.pct<100?x.pct+'% de ':''}${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}${oir(x)}${canc(x)}</div>`).join('')}
+  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${x.estado=='bajando'&&x.pct<100?x.pct+'% de ':''}${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}${infoP2P(x)}${oir(x)}${canc(x)}</div>`).join('')}
 setInterval(()=>{if($('#s-buscar').classList.contains('on')||$('#s-desc').classList.contains('on'))cargarRedes()},60000);
 
 /* ---------- Escuchar lo bajado y "No era esta" ----------

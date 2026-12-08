@@ -103,7 +103,8 @@ const airdc = {
     const bs = (await this.api('GET', '/queue/bundles/0/100')) || [];
     return bs.map(x => ({ red: this.id, id: String(x.id), n: x.name, size: x.size || 0, pct: x.size ? Math.round(100 * (x.downloaded_bytes || 0) / x.size) : 0,
       estado: x.status && (x.status.completed || x.status.downloaded) ? 'listo' : x.status && x.status.failed ? 'fallo' : (x.speed > 0 ? 'bajando' : 'cola'),
-      txt: x.status && x.status.str || '' })); },
+      txt: x.status && x.status.str || '', vel: x.speed > 0 ? x.speed : 0,
+      fuentes: x.sources && typeof x.sources === 'object' ? { conectadas: x.sources.online | 0, total: x.sources.total | 0 } : null })); },
   // Carpeta donde AirDC++ deja lo terminado (y la de lo que va a medias, que no se toca)
   async carpetas() { const o = await this.api('POST', '/settings/get', { keys: ['download_directory', 'temp_download_directory'] }) || {};
     const v = k => Array.isArray(o) ? (o.find(x => x && x.key === k) || {}).value : (o[k] && typeof o[k] === 'object' ? o[k].value : o[k]);
@@ -179,7 +180,10 @@ const qbt = {
   async descargas() {
     const ts = (await this.api('GET', `/torrents/info?${form({ category: this.cat })}`)) || [];
     return ts.map(x => ({ red: this.id, id: x.hash, n: x.name, size: x.size || 0, pct: Math.round(100 * (x.progress || 0)),
-      estado: x.progress >= 1 ? 'listo' : /error|missingFiles/i.test(x.state) ? 'fallo' : /^(downloading|forcedDL)$/.test(x.state) ? 'bajando' : 'cola', txt: x.state || '' })); },
+      estado: x.progress >= 1 ? 'listo' : /error|missingFiles/i.test(x.state) ? 'fallo' : /^(downloading|forcedDL)$/.test(x.state) ? 'bajando' : 'cola', txt: x.state || '',
+      // semillas conectadas / semillas que hay en total; pares; velocidad; puesto en la cola de qBittorrent (priority, -1 si no hay cola)
+      fuentes: { conectadas: x.num_seeds | 0, total: x.num_complete > 0 ? x.num_complete : 0, pares: x.num_leechs | 0 }, vel: x.dlspeed > 0 ? x.dlspeed : 0,
+      eta: x.eta > 0 && x.eta < 8640000 ? x.eta : 0, puesto: x.state === 'queuedDL' && x.priority > 0 ? x.priority : 0 })); },
   async carpetas() { const p = await this.api('GET', '/app/preferences') || {}; let cats = {}; try { cats = await this.api('GET', '/torrents/categories') || {} } catch {}
     return { listas: [p.save_path, ...Object.values(cats).map(c => c && c.savePath)], temp: [p.temp_path_enabled ? p.temp_path : ''] } },
   // Quita el torrent de qBittorrent SIN borrar archivos (lo bajado a medias queda en Downloads\qBittorrent\incompleto)
@@ -242,7 +246,9 @@ const amule = {
   async descargas() {
     const o = (await this.api('GET', '/downloads?status=all')) || {};
     return (o.downloads || []).map(x => ({ red: this.id, id: String(x.hash || '').toLowerCase(), n: x.name, size: x.size_bytes || 0, pct: x.size_bytes ? Math.min(100, Math.round(100 * (x.completed_bytes || 0) / x.size_bytes)) : Math.round((x.progress && x.progress.percent) || 0),
-      estado: x.status === 'completed' ? 'listo' : /erroneous|insufficient_disk/.test(x.status) ? 'fallo' : x.status === 'downloading' ? 'bajando' : 'cola', txt: x.status || '' })); },
+      estado: x.status === 'completed' ? 'listo' : /erroneous|insufficient_disk/.test(x.status) ? 'fallo' : x.status === 'downloading' ? 'bajando' : 'cola', txt: x.status || '',
+      fuentes: x.sources && typeof x.sources === 'object' ? { conectadas: (x.sources.transferring | 0) || (x.sources.connected | 0), total: x.sources.total | 0 } : null,
+      vel: x.speed_bytes_per_second > 0 ? x.speed_bytes_per_second : 0 })); },
   async carpetas() { const p = await this.api('GET', '/preferences') || {}, d = p.directories || {}; let cats = {}; try { cats = await this.api('GET', '/categories') || {} } catch {}
     return { listas: [d.incoming_path, ...(cats.categories || []).map(c => c && c.save_path)], temp: [d.temp_path] } },
   // Cancela una descarga que NO ha terminado (aMule borra sus .part a medias; lo terminado no se toca)

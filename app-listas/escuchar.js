@@ -171,7 +171,8 @@ async function ubicar(items) {
 async function libre(dest) { if (!(await existe(dest))) return dest; const e = path.extname(dest), b = dest.slice(0, -e.length || undefined);
   for (let i = 2; i < 1000; i++) { const x = `${b} (${i})${e}`; if (!(await existe(x))) return x } throw new Error('demasiados con ese nombre') }
 async function apartar(ids, info) {
-  const r = { movidos: [], errores: [] }; const padres = new Set(), anotar = [];
+  const r = { movidos: [], errores: [] }; const padres = new Set(), anotar = [], rutas = [];
+  Object.defineProperty(r, 'rutas', { value: rutas, enumerable: false }); // rutas completas, solo para el servidor
   for (const id of ids.slice(0, MAX_RES)) {
     const p = rutaDe(id); if (!p) { r.errores.push({ archivo: '?', error: 'ese archivo ya no está en la lista; toque Escuchar de nuevo' }); continue }
     try {
@@ -184,7 +185,7 @@ async function apartar(ids, info) {
       const dest = await libre(path.join(dir, path.basename(p)));
       try { await fsp.rename(p, dest) }
       catch (e) { if (e.code !== 'EXDEV') throw e; await fsp.copyFile(p, dest, fs.constants.COPYFILE_EXCL); await fsp.unlink(p) }
-      IDS.delete(id); padres.add(path.dirname(p)); r.movidos.push({ de: corto(p), a: corto(dest) }); anotar.push({ n: path.basename(p), size: tam });
+      IDS.delete(id); padres.add(path.dirname(p)); r.movidos.push({ de: corto(p), a: corto(dest) }); anotar.push({ n: path.basename(p), size: tam }); rutas.push({ de: p, a: dest });
       log(`No era esta: ${p} -> ${dest}`);
     } catch (e) { r.errores.push({ archivo: corto(p), error: e.message }) } }
   // Solo se quitan carpetas que quedaron completamente vacias (nunca las fijas)
@@ -213,6 +214,7 @@ async function anotarRechazo(archivos, info) {
   const j = await leerRech(), fecha = new Date().toISOString();
   const motivo = MOTIVOS[info.motivo] ? info.motivo : 'cancion';
   const base = { motivo, fecha, red: txt(info.red, 40), u: txt(info.u, 200), cancion: txt(info.cancion, 300) };
+  if (info.auto) Object.assign(base, { auto: true, detalle: txt(info.detalle, 300) });
   const nuevos = archivos.map(a => Object.assign({ n: a.n, size: a.size }, base));
   // el nombre con que se pidio la descarga (torrent, carpeta de AirDC++/aMule) tambien, si es distinto
   const n0 = txt(info.n, 400), s0 = Math.max(0, +info.size || 0);
@@ -236,12 +238,15 @@ async function enNoEra() {
         // "cancion (2).flac" es el nombre que le puso Apartar para no sobrescribir: el original es "cancion.flac"
         out.push({ n: e.name.replace(/ \(\d{1,3}\)(\.[^.]+)$/, '$1'), size: st.size, fecha: st.mtime.toISOString(), carpeta: true }) } catch {} } } }
   await ir(NOERA, 0); EN_NOERA = out; EN_NOERA_T = Date.now(); return out; }
+let deVerificar = () => [];
 async function rechazados() {
   const j = await leerRech(), q = new Set(j.quitados.map(x => clv(x.n) + '|' + (+x.size || 0)));
   const vistos = new Set(j.lista.map(x => clv(x.n) + '|' + (+x.size || 0)));
   const extra = (await enNoEra()).filter(x => !vistos.has(clv(x.n) + '|' + x.size));
-  return [...j.lista, ...extra].filter(x => !q.has(clv(x.n) + '|' + (+x.size || 0)))
-    .map(x => Object.assign({}, x, { motivoTx: MOTIVOS[x.motivo] || 'No era esta' })); }
+  const vistos2 = new Set([...vistos, ...extra.map(x => clv(x.n) + '|' + x.size)]);
+  const auto = (deVerificar() || []).filter(x => !vistos2.has(clv(x.n) + '|' + (+x.size || 0)));
+  return [...j.lista, ...extra, ...auto].filter(x => !q.has(clv(x.n) + '|' + (+x.size || 0)))
+    .map(x => Object.assign({}, x, { motivoTx: x.motivoTx || (x.detalle ? 'Revisión automática: ' + x.detalle : MOTIVOS[x.motivo] || 'No era esta') })); }
 async function quitarRech(n, size) {
   const j = await leerRech(), k = clv(n); size = Math.max(0, +size || 0); if (!k) return { ok: false };
   j.lista = j.lista.filter(x => !(clv(x.n) === k && (+x.size || 0) === size));
@@ -278,6 +283,9 @@ async function atender(req, res, u) {
       const t = await etiquetas(r).catch(() => ({})); if (!t.foto || !(t.foto.len > 0) || t.foto.len > 16 * 1048576) return enviarJson(res, 404, { error: 'sin portada' });
       const fd = await fsp.open(r, 'r'); let b; try { b = await leer(fd, t.foto.pos, t.foto.len) } finally { await fd.close() }
       res.writeHead(200, { 'Content-Type': t.foto.mime || 'image/jpeg', 'Content-Length': b.length, 'Cache-Control': 'no-store' }); return res.end(b); }
+    if ((mm = p.match(/^\/api\/escuchar\/archivo\/([0-9a-f]{18})$/)) && m === 'GET') {
+      const r = rutaDe(mm[1]); if (!r || !(await existe(r))) return enviarJson(res, 404, { error: 'ese archivo ya no está' });
+      return enviarJson(res, 200, { archivos: [await datos(r)] }); }
     if (p === '/api/escuchar/ubicar' && m === 'POST') {
       const b = await cuerpo(req) || {}; return enviarJson(res, 200, await ubicar(Array.isArray(b.items) ? b.items : [])); }
     if (p === '/api/escuchar/noera' && m === 'POST') {
@@ -291,4 +299,7 @@ async function atender(req, res, u) {
     return enviarJson(res, 404, { error: 'no existe' });
   } catch (e) { log('Escuchar, error: ' + (e && e.stack || e)); return enviarJson(res, 500, { error: 'error interno: ' + (e && e.message) }) } }
 
-module.exports = function (o) { if (o && o.log) log = o.log; if (o && o.etiquetas) etiquetas = o.etiquetas; if (o && o.origenes) origenesAhora = o.origenes; return { atender, NOERA }; };
+module.exports = function (o) { if (o && o.log) log = o.log; if (o && o.etiquetas) etiquetas = o.etiquetas; if (o && o.origenes) origenesAhora = o.origenes; return { atender, NOERA,
+    // para verificar.js (revision automatica)
+    raices: async () => { await actualizarRaices(); return [...RAICES] }, idDe, permitido: p => permitido(p), enDescargas: p => enDescargas(p),
+    apartarRutas: async (rutas, info) => apartar(rutas.map(idDe), info), quitarRech, usarVerificar: f => { deVerificar = f } }; };

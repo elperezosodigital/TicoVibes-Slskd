@@ -123,7 +123,7 @@ nav svg{width:28px;height:28px}
 .noera{background:#e5484d;color:#fff;width:100%;margin-top:14px}
 .rechav{font-size:12.5px;color:#e5484d;font-weight:700;margin-top:3px;white-space:normal}.rechav.suave{color:#f0a35e}.yabaj{font-size:12.5px;color:var(--acc);font-weight:600;margin-top:3px}
 .l1.rech .t{opacity:.6;text-decoration:line-through;text-decoration-color:rgba(229,72,77,.7)}
-.motivos{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 2px}.motivos .chip{font-size:14px;padding:8px 13px;background:var(--card2)}.motivos .chip.on{background:var(--acc)}
+.rev{background:var(--card);border-radius:22px;padding:12px 16px;margin:0 0 12px}.rev .t{font-weight:700}.rvf{display:block;padding:9px 0;border-top:1px solid rgba(255,255,255,.08)}.rvs{font-size:13px;font-weight:700;opacity:.7;margin:12px 0 2px;text-transform:uppercase;letter-spacing:.04em}.rev .m{font-size:12.5px;opacity:.85;white-space:normal}.rvf .row{margin-top:6px}.rev button{padding:7px 12px;font-size:14px}
 .oirbtn{display:flex;gap:8px;margin-top:10px}.oirbtn button{flex:1;padding:9px 10px;font-size:15px}
 .listo{border-radius:999px;background:color-mix(in srgb,var(--campo) 75%,transparent);border:1px solid rgba(255,255,255,.1);font-size:19px;padding:12px 22px}
 .grupo{background:var(--card);border-radius:24px;padding:4px 20px;margin:0 0 6px}
@@ -202,6 +202,7 @@ nav svg{width:18px;height:18px}
   </section>
   <!-- DESCARGAS -->
   <section id="s-desc" class="sec">
+    <div id="revision"></div>
     <div id="descargas"></div>
   </section>
 </main>
@@ -288,13 +289,13 @@ function pintarTemas(){const cur=store('tv-tema')||'ola';
   $('#temas').innerHTML=Object.entries(TEMAS).map(([id,t])=>`<div class="fila tema" data-tema="${id}"><div class="franjas">${t.f.map(c=>`<i style="background:${c}"></i>`).join('')}</div>
     <div class="tx"><div class="t">${esc(t.n)}</div><div class="a">${esc(t.d)}</div></div><div class="check">${cur==id?'✓':''}</div></div>`).join('')}
 $('#temas').onclick=e=>{const f=e.target.closest('[data-tema]');if(f)ponerTema(f.dataset.tema)};
-function filaRed(nombre,prog,est,txt){return `<div class="fila"><span class="punto ${est}"></span><div class="tx"><div class="t">${esc(nombre)}</div><div class="a">${esc(prog)}</div></div><span class="estado ${est}">${esc(txt)}</span></div>`}
+function filaRed(nombre,prog,est,txt){return `<div class="rvf"><span class="punto ${est}"></span><div class="tx"><div class="t">${esc(nombre)}</div><div class="a">${esc(prog)}</div></div><span class="estado ${est}">${esc(txt)}</span></div>`}
 async function pintarEstado(){const el=$('#estadoRedes');
   const sl=api('/api/v0/server',null,8000).then(v=>{const st=String(v&&v.state||'');const con=v&&(v.isConnected??/Connected/.test(st)),ses=v&&(v.isLoggedIn??/LoggedIn/.test(st));
       return filaRed('Soulseek','slskd',con&&ses?'si':'no',con&&ses?'Conectado':con?'Sin sesión':'Desconectado')})
     .catch(e=>filaRed('Soulseek','slskd',e.status==404?'':'no',e.status==404?'Sin datos':'No responde'));
   const ot=api('/api/p2p/redes',null,15000).then(rs=>arr(rs).map(r=>filaRed(r.nombre,r.programa||'',r.ok?'si':r.instalado?'no':'',r.ok?'Lista':r.instalado?(r.nota||'Apagada'):'No instalada')).join('')).catch(()=>'');
-  if(!el.innerHTML)el.innerHTML='<div class="fila"><span class="spin"></span><div class="tx"><div class="a">Revisando…</div></div></div>';
+  if(!el.innerHTML)el.innerHTML='<div class="rvf"><span class="spin"></span><div class="tx"><div class="a">Revisando…</div></div></div>';
   const [a,b]=await Promise.all([sl,ot]);el.innerHTML=a+b}
 $('#btnAjustes').onclick=()=>{$('#panel').classList.add('on');pintarTemas();pintarEstado()};
 $('#panelListo').onclick=()=>$('#panel').classList.remove('on');
@@ -393,7 +394,7 @@ $('#chips').onclick=e=>{const c=e.target.closest('.chip');if(!c)return;FILT=c.da
 /* nueva lista */
 /* Panel "Tus listas": se abre tocando el nombre de la lista en la tarjeta */
 function pintarListasPanel(){const g=$('#lpGrupo');
-  g.innerHTML=LISTAS.map(n=>`<div class="fila lst" data-l="${esc(n)}"><div class="tx"><div class="t">${esc(n)}</div></div><div class="check">${n==LISTA?'✓':''}</div></div>`).join('')||'<div class="fila"><div class="tx"><div class="a">Todavía no hay listas. Toque + para crear una.</div></div></div>'}
+  g.innerHTML=LISTAS.map(n=>`<div class="fila lst" data-l="${esc(n)}"><div class="tx"><div class="t">${esc(n)}</div></div><div class="check">${n==LISTA?'✓':''}</div></div>`).join('')||'<div class="rvf"><div class="tx"><div class="a">Todavía no hay listas. Toque + para crear una.</div></div></div>'}
 function abrirPanelListas(){pintarListasPanel();$('#lpanel').classList.add('on')}
 const cerrarPanelListas=()=>$('#lpanel').classList.remove('on');
 $('#lpListo').onclick=cerrarPanelListas; $('#lpanel').onclick=e=>{if(e.target.id=='lpanel')cerrarPanelListas()};
@@ -468,21 +469,22 @@ let RECH={ns:new Map(),n:new Map(),t:0};
 const rkey=s=>norm(String(s||'').replace(/_\d{6,}(?=\.[^.]+$)/,''));
 async function cargarRech(forzar){if(!forzar&&Date.now()-RECH.t<60e3)return;
   try{const r=await api('/api/escuchar/rechazados');const ns=new Map(),n=new Map();
-    for(const x of arr(r&&r.lista)){const k=rkey(x.n);if(!k)continue;if(x.size>0)ns.set(k+'|'+x.size,x);if(!n.has(k)||x.motivo)n.set(k,x)}
+    for(const x of arr(r&&r.lista)){const k=rkey(x.n);if(!k)continue;if(x.size>0&&!(ns.get(k+'|'+x.size)&&x.suave))ns.set(k+'|'+x.size,x);if(!n.has(k)||n.get(k).suave)n.set(k,x)}
     RECH={ns,n,t:Date.now()}}catch(e){}}
 /* {x: lo anotado, fuerte: mismo nombre y tamaño (o torrent/carpeta con el mismo nombre), cuantos: en carpetas} */
 function rechDe(r){if(!RECH.n.size)return null;
   if(r.lista){let c=0,x0=null;for(const f of r.lista){const n=f.filename.split(/[\\/]/).pop(),x=RECH.ns.get(rkey(n)+'|'+f.size);if(x){c++;x0=x0||x}}
-    return c?{x:x0,fuerte:true,cuantos:c,de:r.lista.length}:null}
+    return c?{x:x0,fuerte:!x0.suave,cuantos:c,de:r.lista.length}:null}
   const k=rkey(r.n);if(!k)return null;
-  if(r.size>0){const x=RECH.ns.get(k+'|'+r.size);if(x)return{x,fuerte:true}}
+  if(r.size>0){const x=RECH.ns.get(k+'|'+r.size);if(x)return{x,fuerte:!x.suave}}
   const x=RECH.n.get(k);if(!x)return null;
-  if(!(r.size>0)||!(x.size>0)||r.carpeta)return{x,fuerte:true};
+  if(!(r.size>0)||!(x.size>0)||r.carpeta)return{x,fuerte:!x.suave};
   return{x,fuerte:false}}
 const rechPeso=r=>{const j=rechDe(r);return j?(j.fuerte?2:1):0};
 function rechTx(j){const x=j.x,f=x.fecha?new Date(x.fecha):null,cu=f&&!isNaN(f)?' · '+f.toLocaleDateString('es-CR',{day:'numeric',month:'short'}):'';
   if(j.cuantos)return `⚠ Ya apartó ${j.cuantos} de ${j.de} canciones de esta carpeta: ${x.motivoTx}${cu}`;
-  return j.fuerte?`⚠ Ya lo bajó y lo apartó: ${x.motivoTx}${cu}`:`⚠ Mismo nombre que uno que apartó (${x.motivoTx}), pero otro tamaño: puede ser otra versión`}
+  if(x.suave)return `⚠ Dudoso: ${x.motivoTx}`;
+  return j.fuerte?(x.auto?`⚠ ${x.motivoTx}${cu}`:`⚠ Ya lo bajó y lo apartó: ${x.motivoTx}${cu}`):`⚠ Mismo nombre que uno que apartó (${x.motivoTx}), pero otro tamaño: puede ser otra versión`}
 /* Ya lo tiene bajado de Soulseek (mismo archivo y tamaño en Descargas), sin haberlo apartado */
 function yaBajado(r){if(r.red!='slsk'||r.lista)return false;const k=rkey(r.n);return XFERS.some(x=>/Succeeded/.test(x.state)&&x.size==r.size&&rkey(x.filename.split(/[\\/]/).pop())==k&&!NOERA[clave('s',x)])}
 async function quitarRech(r){const j=rechDe(r);if(!j)return;const x=j.x;
@@ -602,7 +604,7 @@ $('#resultados').onclick=async e=>{if(await clicTodas(e))return;if(await clicP2P
 async function traerXfers(){try{const us=await api('/api/v0/transfers/downloads');XFERS=[];for(const u of us||[])for(const d of u.directories||[])for(const f of d.files||[])XFERS.push({id:f.id,username:u.username,filename:f.filename,state:f.state||'',percentComplete:f.percentComplete||0,size:f.size,puesto:f.placeInQueue||0,vel:f.averageSpeed||0})}catch(e){}}
 function txEstado(s){if(/Succeeded/.test(s))return'Listo';if(/InProgress/.test(s))return'Bajando';if(/Queued/.test(s))return'En cola';if(/Initializing|Requested/.test(s))return'Iniciando';if(/Errored|Rejected|Failed|TimedOut/.test(s))return'Falló';if(/Cancelled/.test(s))return'Cancelada';return s}
 const FALLO=/Errored|Rejected|Failed|TimedOut|Cancelled/;
-async function cargarDescargas(){let pd=(await Promise.all([traerXfers(),traerP2PDL()]))[1];const xs=[...XFERS].reverse().filter(x=>!NOERA[clave('s',x)]);PDL=pd.filter(x=>!NOERA[clave('p',x)]);pd=PDL;
+async function cargarDescargas(){let pd=(await Promise.all([traerXfers(),traerP2PDL(),cargarRech()]))[1];quitarApartadas(pd);pintarRevision();const xs=[...XFERS].reverse().filter(x=>!NOERA[clave('s',x)]);PDL=pd.filter(x=>!NOERA[clave('p',x)]);pd=PDL;
   pintarDescargas(xs,pd);
   // Donde quedo cada descarga terminada: si Ordenar ya la paso a la biblioteca, sale con su nombre nuevo en "Agregadas a la biblioteca"
   const fin=[...xs.filter(x=>/Succeeded/.test(x.state)).map(x=>({k:clave('s',x),n:x.filename.split(/[\\/]/).pop(),size:x.size||0,tipo:'archivo'})),
@@ -611,6 +613,38 @@ async function cargarDescargas(){let pd=(await Promise.all([traerXfers(),traerP2
   if(falta.length){try{const r=await api('/api/escuchar/ubicar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:falta.map(({t,...f})=>f)})});
     for(const u of arr(r))UBI[u.k]=Object.assign(u,{t:Date.now()});pintarDescargas(xs,pd)}catch(e){}}}
 let UBI={};
+/* Lo que la revision automatica aparto (o ya estaba en _No era esta): sale de Descargas y la cancion vuelve a Faltan */
+function quitarApartadas(pd){let cambio=false;
+  for(const x of XFERS){if(!/Succeeded/.test(x.state))continue;const k=clave('s',x);if(NOERA[k])continue;
+    const r=RECH.ns.get(rkey(x.filename.split(/[\\/]/).pop())+'|'+x.size);if(!r||r.suave)continue;
+    NOERA[k]=Date.now();cambio=true;const s=cancionDe(x);if(s){const kk=keyOf(s);delete MINE[kk];delete ACK[kk]}
+    if(x.id)api(`/api/v0/transfers/downloads/${encodeURIComponent(x.username)}/${x.id}`,{method:'DELETE'}).catch(()=>{})}
+  for(const x of pd||[]){if(x.estado!='listo')continue;const k=clave('p',x);if(NOERA[k])continue;const r=RECH.n.get(rkey(x.n));if(!r||r.suave||!r.auto)continue;
+    NOERA[k]=Date.now();cambio=true;const s=cancionP2P(x);if(s){const kk=keyOf(s);delete MINE[kk];delete ACK[kk]}}
+  if(cambio){store('tv-noera',NOERA);store('tv-mine',MINE);store('tv-ack',ACK);if(LIST.length)pintarLista()}}
+/* Revision automatica: estado, lo que se aparto solo (con Devolver) y lo dudoso */
+let REV=null,DEVCONF=null;
+async function pintarRevision(){try{REV=await api('/api/verificar/estado')}catch(e){return}const o=REV,el=$('#revision');if(!el)return;
+  const ap=arr(o.apartados),du=arr(o.sospechosos),f=d=>new Date(d).toLocaleString('es-CR',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
+  let h=`<div class="rev"><div class="t">🔎 Revisión automática</div><div class="m">${o.trabajando?`Revisando ${o.donde=='biblioteca'?'la biblioteca':'las descargas'}: ${o.hechos} de ${o.total}…`:`Revisa sola cada canción nueva (falso FLAC, falso hi-res, o que no sea la canción). ${o.revisados} revisadas.`} Lo que está claro lo aparta a Descargas\\_No era esta y la canción vuelve a Faltan. No borra nada.</div>`;
+  if(ap.length)h+=`<div class="rvs">Apartadas solas</div>`+ap.slice(0,20).map(x=>`<div class="rvf"><div style="word-break:break-word">${esc(x.nombre)}</div><div class="m">${esc(x.motivo||'')} · ${f(x.fecha)}</div>
+    <div class="row"><button data-dev="${x.i}" class="${DEVCONF===x.i?'pri':''}">${DEVCONF===x.i?'¿Seguro? Devolver':'Devolver (sí servía)'}</button></div></div>`).join('');
+  if(du.length)h+=`<div class="rvs">Dudosas (no se movieron)</div>`+du.slice(0,30).map(x=>`<div class="rvf"><div style="word-break:break-word">${esc(x.nombre)}</div><div class="m">${esc(x.motivo)}${x.zona=='biblioteca'?' · en la biblioteca':''}</div>
+    <div class="row"><button data-revoir="${esc(x.id)}">▶ Escuchar</button></div></div>`).join('');
+  h+=`<button id="revBib" style="width:100%;margin-top:10px" ${o.trabajando?'disabled':''}>Revisar también la biblioteca (solo avisa)</button></div>`;
+  el.innerHTML=h;if(o.trabajando){clearTimeout(pintarRevision._t);pintarRevision._t=setTimeout(()=>{if($('#s-desc').classList.contains('on'))pintarRevision()},4000)}}
+$('#revision').onclick=async e=>{
+  const bd=e.target.closest('button[data-dev]');if(bd){const i=+bd.dataset.dev;
+    if(DEVCONF!==i){DEVCONF=i;pintarRevision();setTimeout(()=>{if(DEVCONF===i){DEVCONF=null;pintarRevision()}},4000);return}
+    DEVCONF=null;bd.disabled=true;bd.textContent='Devolviendo…';
+    try{await api('/api/verificar/devolver',{method:'POST',headers:{'Content-Type':'application/json','X-TicoVibes':'1'},body:JSON.stringify({i})});toast('Devuelto a su lugar; ya no se marca')}
+    catch(err){toast(msgErr(err)||'No se pudo devolver')}
+    await cargarRech(true);pintarRevision();return}
+  const bo=e.target.closest('button[data-revoir]');if(bo){abrirArchivo(bo.dataset.revoir);return}
+  if(e.target.id=='revBib'){e.target.disabled=true;try{await api('/api/verificar/revisar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({donde:'biblioteca'})});toast('Revisando la biblioteca; puede tardar')}catch(err){toast('No se pudo empezar')}setTimeout(pintarRevision,1500)}};
+async function abrirArchivo(id){const it={t:'v',x:{},n:'',size:0,tipo:'archivo',red:'la revisión automática',song:null};OIR={it,arch:null,conf:false,noera:false,hecho:null};$('#oir').classList.add('on');pintarOir();
+  try{const r=await api('/api/escuchar/archivo/'+encodeURIComponent(id));it.n=(arr(r.archivos)[0]||{}).nombre||'';if(OIR&&OIR.it===it){OIR.arch=arr(r.archivos);pintarOir()}}
+  catch(e){if(OIR&&OIR.it===it){OIR.arch=[];OIR.err=1;pintarOir()}}}
 const enBib=k=>UBI[k]&&(UBI[k].lugar=='biblioteca'||UBI[k].lugar=='duplicados');
 function pintarDescargas(xs,pd){
   const libS=xs.filter(x=>/Succeeded/.test(x.state)&&enBib(clave('s',x))), libP=pd.filter(x=>x.estado=='listo'&&enBib(clave('p',x)));
@@ -618,11 +652,11 @@ function pintarDescargas(xs,pd){
   const slsk=xs.map(x=>{const k=XFERS.indexOf(x);const mal=FALLO.test(x.state);
     return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}${infoSlsk(x)}
     ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>`:''}
-    ${/Succeeded/.test(x.state)?`<div class="oirbtn"><button data-oir="s${k}">▶ Escuchar</button><button data-noera="s${k}">No era esta</button></div>`:''}
+    ${/Succeeded/.test(x.state)?`<div class="oirbtn"><button data-oir="s${k}">▶ Escuchar</button></div>`:''}
     ${!/Succeeded/.test(x.state)&&!mal&&x.id?botonCancelar('s|'+x.username+'|'+x.id,'s'+k):''}</div>`}).join('');
   const bib=r=>{const u=UBI[r.k];return `<div class="res"><div class="t">${esc(u.nombre||r.n)}</div><div class="a" style="white-space:normal">${esc(u.carpeta||'')}${u.archivos>1?` · ${u.archivos} canciones`:''}</div>
     <div class="row"><span class="a" style="flex:1">${esc(r.de)}${r.n!=u.nombre?` · antes: ${esc(r.n)}`:''}</span><span class="badge ok">${u.lugar=='duplicados'?'En _Duplicados':'En la biblioteca'}</span></div>
-    <div class="oirbtn"><button data-oir="${r.cod}">▶ Escuchar</button><button data-noera="${r.cod}">No era esta</button></div></div>`};
+    <div class="oirbtn"><button data-oir="${r.cod}">▶ Escuchar</button></div></div>`};
   const lib=[...libS.map(x=>({k:clave('s',x),n:x.filename.split(/[\\/]/).pop(),de:'Soulseek · de '+x.username,cod:'s'+XFERS.indexOf(x)})),
     ...libP.map(x=>({k:clave('p',x),n:x.n,de:NOMRED[x.red]||x.red,cod:'p'+PDL.indexOf(x)}))].map(bib).join('');
   const nada=!pd.length&&!slsk&&!lib;
@@ -643,7 +677,6 @@ function cancionDe(x){for(const s of LIST){const m=MINE[keyOf(s)];if(m&&m.filena
 $('#descargas').onclick=async e=>{
   const bc=e.target.closest('button[data-canc]'); if(bc){cancelarDescarga(bc);return}
   const bo=e.target.closest('button[data-oir]'); if(bo){abrirOir(bo.dataset.oir,false);return}
-  const bn=e.target.closest('button[data-noera]'); if(bn){abrirOir(bn.dataset.noera,true);return}
   const re=e.target.closest('button[data-re]'); if(re){const x=XFERS[+re.dataset.re];if(!x)return;re.disabled=true;re.textContent='Pidiendo…';
     try{if(x.id)await api(`/api/v0/transfers/downloads/${encodeURIComponent(x.username)}/${x.id}`,{method:'DELETE'})}catch(err){}
     try{await pedirDescarga({u:x.username,fn:x.filename,size:x.size},cancionDe(x));toast('Se pidió de nuevo')}catch(err){toast('No se pudo reintentar; pruebe Buscar otra')}
@@ -810,7 +843,7 @@ function infoP2P(x){if(x.estado=='listo'||x.estado=='fallo')return'';const f=x.f
 function infoSlsk(x){if(/Succeeded/.test(x.state)||FALLO.test(x.state))return'';
   if(/Queued/.test(x.state))return `<div class="dinfo">${x.puesto?`Puesto ${x.puesto} en la cola de ${esc(x.username)} (Soulseek no dice cuántos hay en total)`:`En la cola de ${esc(x.username)}: todavía no dice el puesto`}</div>`;
   return x.vel>0?`<div class="dinfo">${esc(velTx(x.vel))}</div>`:''}
-function htmlP2PDL(pd){if(!pd.length)return'';const oir=x=>x.estado=='listo'?`<div class="oirbtn"><button data-oir="p${PDL.indexOf(x)}">▶ Escuchar</button><button data-noera="p${PDL.indexOf(x)}">No era esta</button></div>`:'';const TX={listo:'Listo',fallo:'Falló',bajando:'Bajando',cola:'En cola'};
+function htmlP2PDL(pd){if(!pd.length)return'';const oir=x=>x.estado=='listo'?`<div class="oirbtn"><button data-oir="p${PDL.indexOf(x)}">▶ Escuchar</button></div>`:'';const TX={listo:'Listo',fallo:'Falló',bajando:'Bajando',cola:'En cola'};
   const canc=x=>x.estado!='listo'&&x.id&&['airdc','qbt','amule'].includes(x.red)?botonCancelar('p|'+x.red+'|'+x.id,'p'+PDL.indexOf(x)):'';
   return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${x.estado=='bajando'&&x.pct<100?x.pct+'% de ':''}${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}${infoP2P(x)}${oir(x)}${canc(x)}</div>`).join('')}
 setInterval(()=>{if($('#s-buscar').classList.contains('on')||$('#s-desc').classList.contains('on'))cargarRedes()},60000);
@@ -820,7 +853,6 @@ setInterval(()=>{if($('#s-buscar').classList.contains('on')||$('#s-desc').classL
    No era esta: muestra la lista de archivos y pide confirmar; el servidor los mueve a Descargas\_No era esta
    (no borra nada) y la cancion vuelve a Faltan en su lista para escoger otra. */
 let PDL=[], OIR=null; const NOERA=store('tv-noera')||{};
-const MOTIVOS={cancion:'No era la canción',falso:'Falso FLAC',calidad:'Mala calidad',otro:'Otro motivo'};
 const clave=(t,x)=>t=='s'?'s|'+x.username+'|'+x.filename:'p|'+x.red+'|'+x.n;
 const nn=s=>norm(String(s||'').replace(/\.[^.]+$/,''));
 function cancionP2P(x){for(const s of LIST){const m=MINE[keyOf(s)];if(m&&m.n&&(m.red==x.red||TORR(m.red)&&TORR(x.red))&&nn(m.n)==nn(x.n))return s}return null}
@@ -848,18 +880,12 @@ function pintarOir(){const o=OIR,el=$('#oirCuerpo');if(!o){el.innerHTML='';retur
   h+=o.arch.map(a=>`<div class="arch"><div class="cab">${a.portada?`<img src="/api/escuchar/portada/${a.id}" alt="">`:''}<div style="min-width:0"><div class="t">${esc(a.titulo||a.nombre)}</div>
     <div class="a">${esc(a.artista||'Sin artista en las etiquetas')}${a.dur?' · '+(a.aprox?'~':'')+mm(a.dur):''}${a.bits?' · '+a.bits+'/'+a.khz:''}</div></div></div>
     <audio controls preload="none" src="/api/escuchar/audio/${a.id}"></audio>${detArch(a)}</div>`).join('');
-  const n=o.arch.length;
-  h+=o.conf?`<div class="busc">Se va${n==1?' a mover este archivo':'n a mover estos '+n+' archivos'} a <b>Descargas\\_No era esta</b>${o.arch.map(a=>`<div class="a" style="white-space:normal">• ${esc(a.carpeta+'\\'+a.nombre)}</div>`).join('')}<div class="a" style="white-space:normal;margin-top:6px">No se borra nada.${it.song?' La canción vuelve a Faltan.':''}</div>
-    <div class="a" style="white-space:normal;margin-top:10px">¿Qué tenía? Se anota para avisarle en Buscar si este archivo vuelve a salir:</div>
-    <div class="motivos">${Object.entries(MOTIVOS).map(([k,v])=>`<button class="chip ${o.motivo==k?'on':''}" data-motivo="${k}">${v}</button>`).join('')}</div></div>
-    <button class="noera" id="oirSi">Sí, apartar ${n==1?'el archivo':'los '+n}</button><button id="oirNo" style="width:100%;margin-top:8px">Cancelar</button>`
-    :`<button class="noera" id="oirNoEra">No era esta</button>`;
+
   el.innerHTML=h;
-  if(o.noera&&!o.conf){o.conf=true;o.noera=false;pintarOir()}}
+}
 $('#oirListo').onclick=()=>{$('#oir').classList.remove('on');document.querySelectorAll('#oir audio').forEach(a=>a.pause());OIR=null};
 $('#oir').onclick=async e=>{if(e.target.id=='oir'){$('#oirListo').click();return}const o=OIR;if(!o)return;
   if(e.target.id=='oirNoEra'){o.conf=true;pintarOir();return}
-  const bm=e.target.closest('button[data-motivo]');if(bm){o.motivo=bm.dataset.motivo;pintarOir();return}
   if(e.target.id=='oirNo'){o.conf=false;pintarOir();return}
   if(e.target.id=='oirOtra'){const s=o.it.song;fromSong=s;$('#q').value=s?qDe(s):o.it.n.replace(/\.[^.]+$/,'').replace(/^\d{1,3}[\s.\-_]+/,'').replace(/[_]+/g,' ');$('#oirListo').click();go('buscar');buscarTodas();return}
   if(e.target.id=='oirSi'){e.target.disabled=true;e.target.textContent='Apartando…';document.querySelectorAll('#oir audio').forEach(a=>a.pause());

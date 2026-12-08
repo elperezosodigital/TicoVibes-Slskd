@@ -430,7 +430,7 @@ async function cargarDescargas(){const pd=(await Promise.all([traerXfers(),traer
   const slsk=xs.map(x=>{const k=XFERS.indexOf(x);const mal=FALLO.test(x.state);
     return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}
     ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>`:''}</div>`}).join('');
-  $('#descargas').innerHTML=(pd.length&&slsk?'<div class="sub">Soulseek</div>':'')+(slsk||(pd.length?'':'<div class="empty">No hay descargas.</div>'))+htmlP2PDL(pd)}
+  $('#descargas').innerHTML=htmlP2PDL(pd)+(pd.length&&slsk?'<div class="sub">Soulseek</div>':'')+(slsk||(pd.length?'':'<div class="empty">No hay descargas.</div>'))}
 function cancionDe(x){for(const s of LIST){const m=MINE[keyOf(s)];if(m&&m.filename==x.filename&&m.username==x.username)return s}return null}
 $('#descargas').onclick=async e=>{
   const re=e.target.closest('button[data-re]'); if(re){const x=XFERS[+re.dataset.re];if(!x)return;re.disabled=true;re.textContent='Pidiendo…';
@@ -552,7 +552,7 @@ async function clicTodas(e){const b=e.target.closest('button[data-t]');
   pintarRes();return true}
 async function traerP2PDL(){if(!REDES.some(r=>r.instalado))return[];try{return arr(await api('/api/p2p/descargas'))}catch(e){return[]}}
 function htmlP2PDL(pd){if(!pd.length)return'';const TX={listo:'Listo',fallo:'Falló',bajando:'Bajando',cola:'En cola'};
-  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}</div>`).join('')}
+  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${x.estado=='bajando'&&x.pct<100?x.pct+'% de ':''}${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}</div>`).join('')}
 setInterval(()=>{if($('#s-buscar').classList.contains('on')||$('#s-desc').classList.contains('on'))cargarRedes()},60000);
 
 /* ---------- ordenar descargas (como la skill ordenar-descargas-ticovibes) ----------

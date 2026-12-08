@@ -200,7 +200,7 @@ const amule = {
   async descargar(r) { await this.api('POST', `/search/results/${r.k}/download`, {}); return {} },
   async descargas() {
     const o = (await this.api('GET', '/downloads?status=all')) || {};
-    return (o.downloads || []).map(x => ({ red: this.id, n: x.name, size: x.size_bytes || 0, pct: Math.round((x.progress && x.progress.percent) || 0),
+    return (o.downloads || []).map(x => ({ red: this.id, n: x.name, size: x.size_bytes || 0, pct: x.size_bytes ? Math.min(100, Math.round(100 * (x.completed_bytes || 0) / x.size_bytes)) : Math.round((x.progress && x.progress.percent) || 0),
       estado: x.status === 'completed' ? 'listo' : /erroneous|insufficient_disk/.test(x.status) ? 'fallo' : x.status === 'downloading' ? 'bajando' : 'cola', txt: x.status || '' })); },
 };
 

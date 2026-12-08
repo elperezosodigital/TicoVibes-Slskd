@@ -309,7 +309,7 @@ async function abrirLista(){for(const k in OPEN)delete OPEN[k];const n=$('#selLi
 function pintarLista(){
   const q=norm($('#filtro').value); let c={ok:0,falta:0,dl:0}; const rows=[];
   for(const s of LIST){const [cl0,tx]=estado(s);const k=keyOf(s);
-    const pend=cl0!='ok'&&MINE[k]&&!ACK[k]; const cl=pend?'falta':cl0; c[cl]++;
+    const pend=cl0!='ok'&&tx!='Falló'&&MINE[k]&&!ACK[k]; const cl=pend?'falta':cl0; // una descarga fallida no se quita con la X: queda en Faltan con la lupa c[cl]++;
     if(FILT=='faltan'&&cl!='falta')continue; if(FILT=='ok'&&cl!='ok')continue; if(FILT=='dl'&&cl!='dl')continue;
     if(q&&!norm(s.t+s.a).includes(q))continue;
     const i=LIST.indexOf(s); const o=OPEN[i];

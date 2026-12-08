@@ -1,0 +1,292 @@
+// TicoVibes Listas - otras redes ademas de Soulseek: AirDC++ (Direct Connect), qBittorrent (BitTorrent) y aMule (eD2k/Kad).
+// La pagina busca aqui con /api/p2p/... y este archivo habla con cada programa en el mismo server (127.0.0.1).
+// Igual que con slskd: las busquedas van en COLA (pocas a la vez y con pausa), se recuerdan 6 horas,
+// y NO se descarga nada solo: solo sale una descarga cuando usted la escoge en la pagina.
+// Solo se puede descargar un resultado que salio en una busqueda (la pagina no puede mandar enlaces propios).
+'use strict';
+const http = require('http'), crypto = require('crypto');
+
+const E = process.env;
+const ESPERA = 12000;              // tiempo maximo de cada llamada a un programa
+const RECORDAR = 6 * 3600e3;       // misma busqueda en menos de 6 horas: se reusan los resultados
+const MAX_COLA = 100;              // busquedas esperando por red
+const MAX_RES = 150;               // resultados que se guardan por busqueda
+const AUD = ['flac', 'wav', 'aiff', 'aif', 'alac', 'ape', 'mp3', 'm4a', 'aac', 'ogg', 'opus', 'wma'];
+const LL = ['flac', 'wav', 'aiff', 'aif', 'alac', 'ape'];
+
+let log = () => {};
+const espera = ms => new Promise(r => setTimeout(r, ms));
+const json = b => { try { return JSON.parse(Buffer.isBuffer(b) ? b.toString('utf8') : b) } catch { return null } };
+const clave = t => String(t || '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+const extDe = n => { const m = /\.([a-z0-9]{2,5})$/i.exec(n || ''); return m ? m[1].toLowerCase() : '' };
+const llEnNombre = n => /\b(flac|lossless|alac|wav|24[ -]?bit|hi-?res)\b/i.test(n || '');
+
+/* ---------- llamada HTTP generica ---------- */
+function pedir(base, method, p, { body, headers = {}, tipo } = {}) {
+  return new Promise(res => {
+    const b = body == null ? null : Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+    const h = Object.assign({ Accept: 'application/json' }, b ? { 'Content-Type': tipo || 'application/json; charset=utf-8', 'Content-Length': b.length } : {}, headers);
+    const r = http.request({ host: base.hostname, port: base.port || 80, path: base.pathname.replace(/\/$/, '') + p, method, headers: h, timeout: ESPERA, agent: false }, resp => {
+      const ch = []; resp.on('data', c => ch.push(c));
+      resp.on('end', () => res({ code: resp.statusCode, bytes: Buffer.concat(ch), headers: resp.headers }));
+      resp.on('error', () => res({ code: 502, bytes: Buffer.alloc(0), headers: {} })); });
+    r.on('timeout', () => r.destroy(new Error('timeout')));
+    r.on('error', e => res({ code: e.message === 'timeout' ? 504 : 503, bytes: Buffer.alloc(0), headers: {} }));
+    if (b) r.write(b); r.end(); }); }
+const form = o => Object.entries(o).map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');
+function multipart(campos) {
+  const lim = '----tv' + crypto.randomBytes(8).toString('hex');
+  const partes = Object.entries(campos).map(([k, v]) => `--${lim}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`);
+  return { body: Buffer.from(partes.join('') + `--${lim}--\r\n`), tipo: 'multipart/form-data; boundary=' + lim }; }
+class ErrorRed extends Error { constructor(m, code) { super(m); this.code = code } }
+const caido = (nombre, r) => new ErrorRed(r.code === 503 || r.code === 504 ? `${nombre} no responde (¿esta abierto?)` : r.code === 401 || r.code === 403 ? `${nombre} rechazo el usuario o la clave` : `${nombre} respondio con error ${r.code}`, r.code);
+
+/* ---------- AirDC++ (Direct Connect) ---------- */
+const airdc = {
+  id: 'airdc', nombre: 'DC++', programa: 'AirDC++',
+  base: new URL(E.TV_AIRDC || 'http://127.0.0.1:5600/api/v1'),
+  activas: 1, pausa: 6000,                 // los hubs echan a quien busca mucho; AirDC++ ademas tiene su propia fila
+  auth: E.TV_AIRDC_USER ? 'Basic ' + Buffer.from(`${E.TV_AIRDC_USER}:${E.TV_AIRDC_PASS || ''}`).toString('base64') : '',
+  configurado() { return !!this.auth },
+  async api(method, p, body) {
+    const r = await pedir(this.base, method, p, { body, headers: { Authorization: this.auth } });
+    if (r.code >= 300) throw caido(this.programa, r);
+    return r.bytes.length ? json(r.bytes) : null; },
+  async estado() {
+    const hubs = (await this.api('GET', '/hubs')) || [];
+    const con = hubs.filter(h => h && h.connect_state && h.connect_state.id === 'connected').length;
+    return con ? { ok: true, nota: `${con} hub${con > 1 ? 's' : ''}` } : { ok: false, nota: 'AirDC++ no esta conectado a ningun hub' }; },
+  async buscar(b) {
+    const inst = await this.api('POST', '/search', { expiration: 90, owner_suffix: 'ticovibes' });
+    b.ctx = { inst: inst.id };
+    await this.api('POST', `/search/${inst.id}/hub_search`, { query: { pattern: b.q }, priority: 3 });
+    const t0 = Date.now(); let quieto = 0, n = -1;
+    while (Date.now() - t0 < 60e3) {
+      await espera(2500);
+      const s = await this.api('GET', `/search/${inst.id}`);
+      if (!s) break;
+      b.estado = s.queued_count > 0 ? 'cola_red' : 'buscando';
+      if (s.result_count !== n) { n = s.result_count; quieto = 0; b.res = this.normalizar(await this.api('GET', `/search/${inst.id}/results/0/200`), inst.id) } else quieto++;
+      // terminado: ya se mandaron todas y pasaron 12 s sin resultados nuevos
+      if (s.queued_count === 0 && s.searches_sent_ago > 12000 && quieto >= 2) break; }
+    b.res = this.normalizar(await this.api('GET', `/search/${inst.id}/results/0/200`), inst.id); },
+  normalizar(rs, inst) {
+    const out = [];
+    for (const r of rs || []) {
+      const carpeta = r.type && r.type.id === 'directory', ext = carpeta ? '' : extDe(r.name);
+      if (!carpeta && !AUD.includes(ext)) continue;
+      out.push({ k: `${inst}:${r.id}`, n: r.name, dir: String(r.path || '').split('/').filter(Boolean).slice(-2, -1)[0] || '', size: r.size || 0, ext,
+        ll: LL.includes(ext) || (carpeta && llEnNombre(r.path)), carpeta, fuentes: r.hits || (r.users && r.users.count) || 1,
+        libre: !!(r.slots && r.slots.free > 0) }); }
+    return out; },
+  async descargar(r) {
+    const [inst, rid] = r.k.split(':');
+    try { const o = await this.api('POST', `/search/${inst}/results/${encodeURIComponent(rid)}/download`, {}); return o || {} }
+    catch (e) { if (e.code === 404) throw new ErrorRed('Esa busqueda ya vencio en AirDC++; busque de nuevo', 404); throw e } },
+  async descargas() {
+    const bs = (await this.api('GET', '/queue/bundles/0/100')) || [];
+    return bs.map(x => ({ red: this.id, n: x.name, size: x.size || 0, pct: x.size ? Math.round(100 * (x.downloaded_bytes || 0) / x.size) : 0,
+      estado: x.status && (x.status.completed || x.status.downloaded) ? 'listo' : x.status && x.status.failed ? 'fallo' : (x.speed > 0 ? 'bajando' : 'cola'),
+      txt: x.status && x.status.str || '' })); },
+};
+
+/* ---------- qBittorrent (BitTorrent) ---------- */
+const qbt = {
+  id: 'qbt', nombre: 'Torrents', programa: 'qBittorrent',
+  base: new URL(E.TV_QBT || 'http://127.0.0.1:8095/api/v2'),
+  activas: 2, pausa: 2000,                 // qBittorrent permite hasta 5 busquedas a la vez
+  user: E.TV_QBT_USER || '', pass: E.TV_QBT_PASS || '', sid: '', cat: 'TicoVibes', catLista: false,
+  configurado() { return true },          // desde 127.0.0.1 no pide clave (lo deja asi instalar-qbittorrent.ps1)
+  async api(method, p, { body, tipo, crudo } = {}) {
+    for (let i = 0; i < 2; i++) {
+      const r = await pedir(this.base, method, p, { body, tipo, headers: this.sid ? { Cookie: 'SID=' + this.sid } : {} });
+      if (r.code === 403 && i === 0 && this.user) { await this.login(); continue }
+      if (r.code >= 300) throw caido(this.programa, r);
+      return crudo ? r.bytes.toString('utf8') : (r.bytes.length ? json(r.bytes) : null); } },
+  async login() {
+    const r = await pedir(this.base, 'POST', '/auth/login', { body: form({ username: this.user, password: this.pass }), tipo: 'application/x-www-form-urlencoded' });
+    const m = /SID=([^;]+)/.exec([].concat(r.headers['set-cookie'] || []).join(';')); this.sid = m ? m[1] : ''; },
+  async estado() {
+    const v = await this.api('GET', '/app/version', { crudo: true });
+    let pl = []; try { pl = (await this.api('GET', '/search/plugins')) || [] } catch { return { ok: false, nota: `qBittorrent ${v} sin buscador (falta Python)` } }
+    const on = pl.filter(x => x.enabled).length;
+    return on ? { ok: true, nota: `${on} buscador${on > 1 ? 'es' : ''}` } : { ok: false, nota: 'qBittorrent no tiene buscadores agregados' }; },
+  async buscar(b) {
+    const ini = await this.api('POST', '/search/start', { body: form({ pattern: b.q, plugins: 'enabled', category: 'music' }), tipo: 'application/x-www-form-urlencoded' });
+    const id = ini && ini.id; if (id == null) throw new ErrorRed('qBittorrent no acepto la busqueda');
+    b.estado = 'buscando';
+    const t0 = Date.now();
+    try {
+      while (Date.now() - t0 < 60e3) {
+        await espera(2500);
+        const r = await this.api('GET', `/search/results?${form({ id, limit: 300 })}`);
+        if (r) b.res = this.normalizar(r.results);
+        if (!r || r.status === 'Stopped') break; }
+    } finally {
+      try { await this.api('POST', '/search/stop', { body: form({ id }), tipo: 'application/x-www-form-urlencoded' }) } catch {}
+      try { await this.api('POST', '/search/delete', { body: form({ id }), tipo: 'application/x-www-form-urlencoded' }) } catch {} } },
+  normalizar(rs) {
+    const out = [];
+    for (const r of rs || []) {
+      if (!r || !r.fileUrl || !/^(magnet:|https?:)/i.test(r.fileUrl)) continue;
+      out.push({ k: crypto.createHash('sha1').update(r.fileUrl).digest('hex').slice(0, 16), n: r.fileName, dir: String(r.siteUrl || '').replace(/^https?:\/\/(www\.)?/, '').replace(/\/.*$/, ''),
+        size: r.fileSize > 0 ? r.fileSize : 0, ext: '', ll: llEnNombre(r.fileName), carpeta: true, fuentes: r.nbSeeders > 0 ? r.nbSeeders : 0, libre: r.nbSeeders > 0,
+        _url: r.fileUrl }); }
+    out.sort((a, b) => b.fuentes - a.fuentes);
+    return out; },
+  async descargar(r) {
+    if (!this.catLista) { try { await this.api('POST', '/torrents/createCategory', { body: form({ category: this.cat }), tipo: 'application/x-www-form-urlencoded' }) } catch {} this.catLista = true }
+    const m = multipart({ urls: r._url, category: this.cat });
+    const t = await this.api('POST', '/torrents/add', { body: m.body, tipo: m.tipo, crudo: true });
+    if (/fail/i.test(t || '')) throw new ErrorRed('qBittorrent no pudo agregar ese torrent');
+    return {}; },
+  async descargas() {
+    const ts = (await this.api('GET', `/torrents/info?${form({ category: this.cat })}`)) || [];
+    return ts.map(x => ({ red: this.id, n: x.name, size: x.size || 0, pct: Math.round(100 * (x.progress || 0)),
+      estado: x.progress >= 1 ? 'listo' : /error|missingFiles/i.test(x.state) ? 'fallo' : /^(downloading|forcedDL)$/.test(x.state) ? 'bajando' : 'cola', txt: x.state || '' })); },
+};
+
+/* ---------- aMule (eD2k y Kad) ---------- */
+const amule = {
+  id: 'amule', nombre: 'eMule', programa: 'aMule',
+  base: new URL(E.TV_AMULE || 'http://127.0.0.1:4713/api/v1'),
+  activas: 1, pausa: 4000,
+  pass: E.TV_AMULE_PASS || '', token: '', loginEnCurso: null, todo: null,
+  configurado() { return !!this.pass },
+  async login() {
+    if (!this.loginEnCurso) this.loginEnCurso = (async () => {
+      const r = await pedir(this.base, 'POST', '/auth/login?include_token=true', { body: { password: this.pass } });
+      const o = r.code < 300 && json(r.bytes); this.token = o && o.token || '';
+      if (!this.token) log(`No se pudo entrar a aMule (codigo ${r.code})`);
+    })().finally(() => { this.loginEnCurso = null });
+    await this.loginEnCurso; },
+  async api(method, p, body) {
+    for (let i = 0; i < 2; i++) {
+      if (!this.token) await this.login();
+      const r = await pedir(this.base, method, p, { body, headers: this.token ? { Authorization: 'Bearer ' + this.token } : {} });
+      if (r.code === 401 && i === 0) { this.token = ''; continue }
+      if (r.code >= 300) { const o = json(r.bytes); const e = caido(this.programa, r); e.err = o && o.error; throw e }
+      return r.bytes.length ? json(r.bytes) : null; } },
+  async estado() {
+    const s = await this.api('GET', '/status');
+    if (!s || !s.ec_connected) return { ok: false, nota: 'aMule se esta encendiendo' };
+    this.todo = !!s.search_all_supported;
+    const ed = s.ed2k && s.ed2k.state === 'connected', kad = s.kad && s.kad.state === 'connected';
+    return ed || kad ? { ok: true, nota: [ed && 'eD2k', kad && 'Kad'].filter(Boolean).join(' y ') } : { ok: false, nota: 'aMule no esta conectado (eD2k ni Kad)' }; },
+  async buscar(b) {
+    if (this.todo == null) { try { await this.estado() } catch {} }
+    const ini = await this.api('POST', '/search', { query: b.q, type: this.todo ? 'all' : 'kad', file_type: 'audio' });
+    const id = ini && ini.search_id; if (!id) throw new ErrorRed('aMule no acepto la busqueda');
+    b.ctx = { id }; b.estado = 'buscando';
+    const t0 = Date.now();
+    while (Date.now() - t0 < 75e3) {
+      await espera(3000);
+      const r = await this.api('GET', `/search/${id}/results`);
+      if (!r) break;
+      b.res = this.normalizar(r.results);
+      if (r.progress && r.progress.state !== 'running') break; }
+    try { await this.api('POST', `/search/${id}/stop`) } catch {} },
+  normalizar(rs) {
+    const out = [];
+    for (const r of rs || []) {
+      const ext = extDe(r.name); if (!AUD.includes(ext) || !/^[0-9a-f]{32}$/i.test(r.hash || '')) continue;
+      const m = r.media || {};
+      out.push({ k: r.hash.toLowerCase(), n: r.name, dir: [m.artist, m.album].filter(Boolean).join(' · '), size: r.size_bytes || 0, ext, ll: LL.includes(ext),
+        carpeta: false, fuentes: (r.sources && r.sources.total) || 0, libre: !!(r.sources && r.sources.complete > 0), br: m.bitrate_kilobits_per_second || 0,
+        ya: !!r.already_downloaded }); }
+    out.sort((a, b) => b.fuentes - a.fuentes);
+    return out; },
+  async descargar(r) { await this.api('POST', `/search/results/${r.k}/download`, {}); return {} },
+  async descargas() {
+    const o = (await this.api('GET', '/downloads?status=all')) || {};
+    return (o.downloads || []).map(x => ({ red: this.id, n: x.name, size: x.size_bytes || 0, pct: Math.round((x.progress && x.progress.percent) || 0),
+      estado: x.status === 'completed' ? 'listo' : /erroneous|insufficient_disk/.test(x.status) ? 'fallo' : x.status === 'downloading' ? 'bajando' : 'cola', txt: x.status || '' })); },
+};
+
+const REDES = { airdc, qbt, amule };
+
+/* ---------- cola de busquedas (una por red) ---------- */
+const busquedas = new Map();   // id -> {id, red, q, estado, res, msg, t, pos}
+const porTexto = new Map();    // red|texto -> id
+for (const r of Object.values(REDES)) { r.cola = []; r.corriendo = 0; r.ultimo = 0 }
+
+function limpiar() {
+  const ahora = Date.now();
+  for (const [id, b] of busquedas) if (ahora - b.t > RECORDAR && b.estado !== 'cola') { busquedas.delete(id); if (porTexto.get(b.red + '|' + clave(b.q)) === id) porTexto.delete(b.red + '|' + clave(b.q)) } }
+setInterval(limpiar, 10 * 60e3).unref();
+
+function nueva(red, q) {
+  const k = red.id + '|' + clave(q), prev = porTexto.get(k), pb = prev && busquedas.get(prev);
+  if (pb && pb.estado !== 'error' && Date.now() - pb.t < RECORDAR) return { code: 200, obj: { id: pb.id, reusada: true } };
+  if (red.cola.length >= MAX_COLA) return { code: 429, obj: { error: 'hay demasiadas busquedas esperando en ' + red.nombre } };
+  const b = { id: crypto.randomUUID(), red: red.id, q, estado: 'cola', res: [], msg: '', t: Date.now() };
+  busquedas.set(b.id, b); porTexto.set(k, b.id); red.cola.push(b.id); bombear(red);
+  return { code: 200, obj: { id: b.id } }; }
+
+function bombear(red) {
+  while (red.corriendo < red.activas && red.cola.length && Date.now() - red.ultimo >= red.pausa) {
+    const b = busquedas.get(red.cola.shift()); if (!b) continue;
+    red.corriendo++; red.ultimo = Date.now(); b.estado = 'buscando'; b.t = Date.now();
+    red.buscar(b).then(() => { b.estado = 'lista' }, e => {
+      b.estado = b.res.length ? 'lista' : 'error'; b.msg = e instanceof ErrorRed ? e.message : 'Error buscando en ' + red.programa;
+      log(`Busqueda en ${red.programa} fallo: ${e && e.message} (${b.q})`); })
+      .finally(() => { b.t = Date.now(); b.res = b.res.slice(0, MAX_RES); red.corriendo--; bombear(red) }); } }
+setInterval(() => { for (const r of Object.values(REDES)) bombear(r) }, 1000).unref();
+
+function vista(b) {
+  const red = REDES[b.red];
+  return { id: b.id, red: b.red, q: b.q, estado: b.estado === 'cola_red' ? 'buscando' : b.estado, pos: b.estado === 'cola' ? red.cola.indexOf(b.id) + 1 : 0, msg: b.msg,
+    res: b.res.map(({ _url, ...r }) => r) }; }
+
+/* ---------- estado de las redes (se guarda 20 s) ---------- */
+let estadoCache = null, estadoT = 0, estadoEnCurso = null;
+async function estadoRedes() {
+  if (estadoCache && Date.now() - estadoT < 20e3) return estadoCache;
+  if (!estadoEnCurso) estadoEnCurso = (async () => {
+    estadoCache = await Promise.all(Object.values(REDES).map(async r => {
+      const base = { id: r.id, nombre: r.nombre, programa: r.programa };
+      if (!r.configurado()) return Object.assign(base, { ok: false, instalado: false, nota: `Falta instalar ${r.programa} o guardar su clave` });
+      try { return Object.assign(base, { instalado: true }, await r.estado()) }
+      catch (e) { return Object.assign(base, { ok: false, instalado: r.id !== 'qbt' || e.code !== 503, nota: e instanceof ErrorRed ? e.message : 'Error' }) } }));
+    estadoT = Date.now();
+  })().finally(() => { estadoEnCurso = null });
+  await estadoEnCurso; return estadoCache; }
+
+/* ---------- rutas /api/p2p ---------- */
+const JT = 'application/json; charset=utf-8';
+function enviar(res, code, obj, extra) {
+  if (res.headersSent || res.destroyed) return;
+  const b = Buffer.from(JSON.stringify(obj));
+  res.writeHead(code, Object.assign({ 'Content-Type': JT, 'Cache-Control': 'no-store', 'Content-Length': b.length }, extra || {})); res.end(b); }
+function leer(req, max) {
+  return new Promise((ok, mal) => { const ch = []; let n = 0;
+    req.on('data', c => { n += c.length; if (n > max) { mal(new Error('muy grande')); req.destroy() } else ch.push(c) });
+    req.on('end', () => ok(Buffer.concat(ch))); req.on('error', mal); }); }
+
+const descargadas = new Set();  // red|clave ya pedidas (para no pedir dos veces la misma por un doble toque)
+async function atender(req, res, u) {
+  const p = u.pathname, m = req.method; let mm;
+  if (p === '/api/p2p/redes' && m === 'GET') return enviar(res, 200, await estadoRedes());
+  if (p === '/api/p2p/descargas' && m === 'GET') {
+    const listas = await Promise.all(Object.values(REDES).filter(r => r.configurado()).map(r => r.descargas().catch(() => [])));
+    return enviar(res, 200, [].concat(...listas)); }
+  if ((mm = p.match(/^\/api\/p2p\/(airdc|qbt|amule)\/busquedas$/)) && m === 'POST') {
+    const red = REDES[mm[1]]; if (!red.configurado()) return enviar(res, 409, { error: `Falta instalar ${red.programa} o guardar su clave` });
+    const o = json(await leer(req, 16 * 1024)) || {}; const q = String(o.q || '').replace(/\s+/g, ' ').trim().slice(0, 150);
+    if (!q) return enviar(res, 400, { error: 'busqueda vacia' });
+    const r = nueva(red, q); return enviar(res, r.code, r.obj, r.code === 429 ? { 'Retry-After': '10' } : null); }
+  if ((mm = p.match(/^\/api\/p2p\/busquedas\/([0-9a-f-]{36})$/)) && m === 'GET') {
+    const b = busquedas.get(mm[1]); return b ? enviar(res, 200, vista(b)) : enviar(res, 404, { error: 'esa busqueda ya no existe' }); }
+  if ((mm = p.match(/^\/api\/p2p\/busquedas\/([0-9a-f-]{36})\/descargar$/)) && m === 'POST') {
+    const b = busquedas.get(mm[1]); if (!b) return enviar(res, 404, { error: 'esa busqueda ya no existe; busque de nuevo' });
+    const o = json(await leer(req, 4096)) || {}; const r = b.res.find(x => x.k === String(o.k || ''));
+    if (!r) return enviar(res, 404, { error: 'ese resultado ya no esta' });
+    const red = REDES[b.red], dk = red.id + '|' + r.k;
+    if (descargadas.has(dk)) return enviar(res, 200, { ok: true, repetida: true });
+    try { await red.descargar(r); descargadas.add(dk); log(`Descarga pedida en ${red.programa}: ${r.n}`); return enviar(res, 200, { ok: true }) }
+    catch (e) { log(`Descarga en ${red.programa} fallo: ${e && e.message} (${r.n})`); return enviar(res, 502, { error: e instanceof ErrorRed ? e.message : 'no se pudo pedir la descarga' }) } }
+  return enviar(res, 404, { error: 'no existe' }); }
+
+module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, REDES }; };
+// Las claves ya se leyeron: se borran del ambiente para que no las vea ningun otro proceso.
+delete E.TV_AIRDC_PASS; delete E.TV_AMULE_PASS; delete E.TV_QBT_PASS;

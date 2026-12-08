@@ -19,6 +19,12 @@ if (-not $node -or -not (Test-Path -LiteralPath "$root\servidor.js")) {
 $cred = Import-Clixml "$root\slskd-cred.xml"
 $env:TV_SLSKD_USER = $cred.UserName
 $env:TV_SLSKD_PASS = $cred.GetNetworkCredential().Password
+# Otras redes (opcional): si no estan instaladas, la pagina sigue igual
+foreach ($x in @(@{ f = 'airdc-cred.xml'; u = 'TV_AIRDC_USER'; p = 'TV_AIRDC_PASS' }, @{ f = 'amule-cred.xml'; u = ''; p = 'TV_AMULE_PASS' })) {
+  $f = Join-Path $root $x.f
+  if (Test-Path -LiteralPath $f) {
+    try { $c = Import-Clixml $f; if ($x.u) { Set-Item -Path "env:$($x.u)" -Value $c.UserName }; Set-Item -Path "env:$($x.p)" -Value $c.GetNetworkCredential().Password }
+    catch { Log "No pude leer $($x.f): $($_.Exception.Message)" } } }
 $env:TV_PADRE = "$PID"
 $rapidas = 0
 while ($true) {

@@ -59,6 +59,8 @@ nav svg{width:24px;height:24px}
 .inl .r{padding:8px 0;border-bottom:1px solid var(--line)}.inl .r:last-of-type{border-bottom:0}
 .inl .r .t{font-size:14px}.inl button{padding:8px 12px;font-size:14px}
 .link{background:none;padding:8px 0;width:100%;text-align:center}
+.chip.apagada{opacity:.55}
+.sub{color:var(--mut);font-size:13px;font-weight:700;margin:20px 4px 2px;text-transform:uppercase;letter-spacing:.5px}
 </style>
 </head>
 <body>
@@ -78,6 +80,7 @@ nav svg{width:24px;height:24px}
   <!-- BUSCAR -->
   <section id="s-buscar" class="sec">
     <div class="row"><input id="q" placeholder="Artista y canción" type="search" enterkeyhint="search"><button class="pri" id="btnBuscar">Buscar</button></div>
+    <div class="chips" id="redes" style="display:none"></div>
     <div class="chips"><span class="chip on" id="soloLL">Solo sin pérdida (FLAC/WAV)</span></div>
     <div class="hint" id="estadoBusq"></div>
     <div id="resultados"></div>
@@ -254,7 +257,8 @@ async function buscarAqui(i){const s=LIST[i];const id=uuid();const o={res:[],msg
   catch(e){o.msg=e.status==404?'La búsqueda se perdió; toque para buscar de nuevo':'No se pudo buscar (¿slskd está encendido?)'}
   o.vivo=false;o.done=true; if(OPEN[i]===o){if(!o.res.length&&!/No se pudo|perdió/.test(o.msg))o.msg='No se encontró nada';pintarLista()}}
 async function buscar(){
-  const q=$('#q').value.trim(); if(!q)return; const id=uuid(); busq=id; RES=[]; pintarRes(); store('tv-busq',{id,q,song:fromSong});
+  if(RED!='slsk')return buscarP2P();
+  P2P=null; const q=$('#q').value.trim(); if(!q)return; const id=uuid(); busq=id; RES=[]; pintarRes(); store('tv-busq',{id,q,song:fromSong});
   $('#estadoBusq').textContent='Buscando en Soulseek…';
   const upd=(res,done,pos)=>{if(busq!=id)return;RES=res;pintarRes();
     $('#estadoBusq').textContent=!res.length&&!done&&pos?(pos>0?`En espera (puesto ${pos} en la fila)…`:'En espera…'):`${res.length} archivos encontrados${done?'':' · sigue buscando…'}`};
@@ -265,7 +269,7 @@ function aplanar(rs){const out=[];for(const r of arr(rs))for(const f of r.files|
   out.push({u:r.username,free:r.hasFreeUploadSlot,spd:r.uploadSpeed||0,ql:r.queueLength||0,fn:f.filename,size:f.size,ext,bd:f.bitDepth||0,sr:f.sampleRate||0,br:f.bitRate||0,len:f.length||0,ll:LL.includes(ext)})}
   out.sort((a,b)=>(b.ll-a.ll)||(b.bd-a.bd)||(b.sr-a.sr)||(b.br-a.br)||(b.free-a.free)||(b.spd-a.spd)||(a.ql-b.ql));return out}
 const mb=b=>(b/1048576).toFixed(1)+' MB', mm=s=>s?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'';
-function pintarRes(){const rs=RES.filter(r=>!soloLL||r.ll).slice(0,80);
+function pintarRes(){if(RED!='slsk')return pintarP2P();const rs=RES.filter(r=>!soloLL||r.ll).slice(0,80);
   $('#resultados').innerHTML=rs.map((r,i)=>{const leaf=r.fn.split(/[\\/]/).pop();const dir=r.fn.split(/[\\/]/).slice(-2,-1)[0]||'';
     const q=r.ll?`${r.ext.toUpperCase()}${r.bd?' '+r.bd+'-bit':''}${r.sr?' / '+(r.sr/1000)+' kHz':''}`:`${r.ext.toUpperCase()}${r.br?' '+r.br+' kbps':''}`;
     return `<div class="res"><div class="t">${esc(leaf)}</div><div class="a">${esc(dir)}</div>
@@ -273,7 +277,7 @@ function pintarRes(){const rs=RES.filter(r=>!soloLL||r.ll).slice(0,80);
     <span class="q">${r.free?'Libre':'En cola: '+r.ql}</span><span class="q">${r.spd?Math.round(r.spd/1024)+' KB/s':''}</span></div>
     <div class="row"><span class="a" style="flex:1">de ${esc(r.u)}</span><button data-r="${RES.indexOf(r)}">Descargar</button></div></div>`}).join('')
     ||(busq?'':'<div class="empty">Busque una canción o tóquela en la lista.</div>')}
-$('#resultados').onclick=async e=>{const b=e.target.closest('button[data-r]');if(!b)return;const r=RES[+b.dataset.r];
+$('#resultados').onclick=async e=>{if(await clicP2P(e))return;const b=e.target.closest('button[data-r]');if(!b)return;const r=RES[+b.dataset.r];
   if(!b.dataset.ok){b.dataset.ok=1;b.textContent='¿Bajar esta?';b.classList.add('pri');setTimeout(()=>{if(b.isConnected&&!b.disabled){delete b.dataset.ok;b.textContent='Descargar';b.classList.remove('pri')}},4000);return}
   b.disabled=true;b.textContent='Pidiendo…';
   try{await api('/api/v0/transfers/downloads/'+encodeURIComponent(r.u),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify([{filename:r.fn,size:r.size}])});
@@ -284,10 +288,11 @@ $('#resultados').onclick=async e=>{const b=e.target.closest('button[data-r]');if
 async function traerXfers(){try{const us=await api('/api/v0/transfers/downloads');XFERS=[];for(const u of us||[])for(const d of u.directories||[])for(const f of d.files||[])XFERS.push({id:f.id,username:u.username,filename:f.filename,state:f.state||'',percentComplete:f.percentComplete||0,size:f.size})}catch(e){}}
 function txEstado(s){if(/Succeeded/.test(s))return'Listo';if(/InProgress/.test(s))return'Bajando';if(/Queued/.test(s))return'En cola';if(/Initializing|Requested/.test(s))return'Iniciando';if(/Errored|Rejected|Failed|TimedOut/.test(s))return'Falló';if(/Cancelled/.test(s))return'Cancelada';return s}
 const FALLO=/Errored|Rejected|Failed|TimedOut|Cancelled/;
-async function cargarDescargas(){await traerXfers();const xs=[...XFERS].reverse();
-  $('#descargas').innerHTML=xs.map(x=>{const k=XFERS.indexOf(x);const mal=FALLO.test(x.state);
+async function cargarDescargas(){const pd=(await Promise.all([traerXfers(),traerP2PDL()]))[1];const xs=[...XFERS].reverse();
+  const slsk=xs.map(x=>{const k=XFERS.indexOf(x);const mal=FALLO.test(x.state);
     return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}
-    ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>`:''}</div>`}).join('')||'<div class="empty">No hay descargas.</div>'}
+    ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>`:''}</div>`}).join('');
+  $('#descargas').innerHTML=(pd.length&&slsk?'<div class="sub">Soulseek</div>':'')+(slsk||(pd.length?'':'<div class="empty">No hay descargas.</div>'))+htmlP2PDL(pd)}
 function cancionDe(x){for(const s of LIST){const m=MINE[keyOf(s)];if(m&&m.filename==x.filename&&m.username==x.username)return s}return null}
 $('#descargas').onclick=async e=>{
   const re=e.target.closest('button[data-re]'); if(re){const x=XFERS[+re.dataset.re];if(!x)return;re.disabled=true;re.textContent='Pidiendo…';
@@ -303,6 +308,52 @@ setInterval(async()=>{if(REFRESCANDO)return;REFRESCANDO=true;
   finally{REFRESCANDO=false}},4000);
 setInterval(async()=>{try{await cargarLib();if($('#s-listas').classList.contains('on'))pintarLista()}catch(e){}},120000);
 
+/* ---------- otras redes: AirDC++ (Direct Connect), qBittorrent (Torrents) y aMule (eMule) ----------
+   El servidor las pone en fila igual que Soulseek. Nada se descarga solo: hay que tocar Descargar dos veces. */
+let RED='slsk', REDES=[], P2P=null;
+const NOMRED={slsk:'Soulseek',airdc:'DC++',qbt:'Torrents',amule:'eMule'};
+const msgErr=e=>{try{return JSON.parse(e.message).error||''}catch(x){return ''}};
+async function cargarRedes(){try{REDES=arr(await api('/api/p2p/redes'))}catch(e){REDES=[]}pintarRedes()}
+function pintarRedes(){const el=$('#redes');
+  if(!REDES.some(r=>r.instalado)){el.style.display='none';if(RED!='slsk'){RED='slsk';pintarRes()}return}
+  el.style.display='';
+  el.innerHTML=`<span class="chip ${RED=='slsk'?'on':''}" data-red="slsk">Soulseek</span>`+REDES.filter(r=>r.instalado).map(r=>`<span class="chip ${RED==r.id?'on':''} ${r.ok?'':'apagada'}" data-red="${esc(r.id)}">${esc(r.nombre)}</span>`).join('')}
+$('#redes').onclick=e=>{const c=e.target.closest('.chip');if(!c||c.dataset.red==RED)return;RED=c.dataset.red;pintarRedes();
+  const info=REDES.find(x=>x.id==RED);if(info&&!info.ok)toast(info.nota||'Esa red no está lista');
+  if(RED=='slsk'){$('#estadoBusq').textContent='';busq=null;RES=[]}
+  if($('#q').value.trim())buscar();else{$('#estadoBusq').textContent='';pintarRes()}};
+async function buscarP2P(){const q=$('#q').value.trim();if(!q)return;const red=RED,nom=NOMRED[red]||red,tok={};
+  busq=null;RES=[];P2P={tok,red,res:[],estado:'cola',ok:{},conf:null};pintarRes();$('#estadoBusq').textContent=`Buscando en ${nom}…`;
+  const vivo=()=>P2P&&P2P.tok===tok;let id;
+  try{for(let k=0;;k++){try{id=(await api(`/api/p2p/${red}/busquedas`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q})})).id;break}
+    catch(e){if(e.status!=429||k>=20)throw e;await dormir(5000);if(!vivo())return}}}
+  catch(e){if(vivo())$('#estadoBusq').textContent=msgErr(e)||`No se pudo buscar en ${nom}`;return}
+  if(!vivo())return;P2P.id=id;
+  for(const t0=Date.now();vivo()&&Date.now()-t0<20*60e3;){let v;
+    try{v=await api('/api/p2p/busquedas/'+id)}catch(e){if(e.status==404){if(vivo())$('#estadoBusq').textContent='La búsqueda se perdió; busque de nuevo';break}await dormir(3000);continue}
+    if(!vivo())break;Object.assign(P2P,v);pintarRes();const n=v.res.filter(r=>r.ll).length;
+    $('#estadoBusq').textContent=v.estado=='cola'?`En espera (puesto ${v.pos} en la fila de ${nom})…`:v.estado=='error'?(v.msg||`No se pudo buscar en ${nom}`):
+      `${v.res.length} resultado${v.res.length==1?'':'s'} en ${nom}${n?` · ${n} sin pérdida`:''}${v.estado=='buscando'?' · sigue buscando…':''}`+(soloLL&&v.res.length&&!n&&v.estado=='lista'?' (quite el filtro para verlos)':'');
+    if(v.estado=='lista'||v.estado=='error')break;await dormir(2500)}}
+function pintarP2P(){const o=P2P;if(!o){$('#resultados').innerHTML='<div class="empty">Busque una canción o tóquela en la lista.</div>';return}
+  const rs=o.res.filter(r=>!soloLL||r.ll).slice(0,80);
+  $('#resultados').innerHTML=rs.map(r=>{const tipo=r.carpeta?(o.red=='qbt'?'Torrent':'Carpeta'):r.ext.toUpperCase()+(r.br?' '+r.br+' kbps':'');const ok=o.ok[r.k],conf=o.conf===r.k;
+    return `<div class="res"><div class="t">${esc(r.n)}</div>${r.dir?`<div class="a">${esc(r.dir)}</div>`:''}
+    <div class="meta"><span class="q ${r.ll?'ll':''}">${esc(tipo)}${r.ll&&r.carpeta?' · sin pérdida':''}</span>${r.size?`<span class="q">${mb(r.size)}</span>`:''}<span class="q">${r.fuentes} ${o.red=='qbt'?'semillas':'fuentes'}</span>${o.red=='airdc'&&r.libre?'<span class="q">Libre</span>':''}${r.ya?'<span class="q">Ya la pidió antes</span>':''}</div>
+    <div class="row"><span class="a" style="flex:1">${esc(NOMRED[o.red]||'')}</span><button data-p="${esc(r.k)}" class="${conf?'pri':''}" ${ok?'disabled':''}>${ok?'En descargas ✓':conf?'¿Bajar esta?':'Descargar'}</button></div></div>`}).join('')
+    ||(o.estado=='lista'||o.estado=='error'?'<div class="empty">Nada que mostrar aquí.</div>':'')}
+async function clicP2P(e){const b=e.target.closest('button[data-p]');if(!b)return false;const o=P2P;if(!o||!o.id)return true;const k=b.dataset.p;
+  if(o.ok[k])return true;
+  if(o.conf!==k){o.conf=k;pintarRes();setTimeout(()=>{if(P2P===o&&o.conf===k){o.conf=null;pintarRes()}},4000);return true}
+  o.conf=null;b.disabled=true;b.textContent='Pidiendo…';
+  try{await api(`/api/p2p/busquedas/${o.id}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k})});o.ok[k]=1;toast('Agregada a descargas')}
+  catch(err){toast(msgErr(err)||'No se pudo pedir la descarga')}
+  pintarRes();return true}
+async function traerP2PDL(){if(!REDES.some(r=>r.instalado))return[];try{return arr(await api('/api/p2p/descargas'))}catch(e){return[]}}
+function htmlP2PDL(pd){if(!pd.length)return'';const TX={listo:'Listo',fallo:'Falló',bajando:'Bajando',cola:'En cola'};
+  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}</div>`).join('')}
+setInterval(()=>{if($('#s-buscar').classList.contains('on')||$('#s-desc').classList.contains('on'))cargarRedes()},60000);
+
 async function retomarBusqueda(){const b=store('tv-busq');if(!b||!b.id)return;const id=b.id;
   try{const st=await api(`/api/v0/searches/${id}`);busq=id;$('#q').value=b.q;fromSong=b.song||null;
     RES=aplanar(await api(`/api/v0/searches/${id}/responses`));pintarRes();
@@ -310,7 +361,7 @@ async function retomarBusqueda(){const b=store('tv-busq');if(!b||!b.id)return;co
     if(!(/Completed/.test(String(st&&st.state||''))||st.isComplete===true))
       await seguirBusqueda(id,(res,done)=>{if(busq!=id)return;RES=res;pintarRes();$('#estadoBusq').textContent=`${res.length} archivos encontrados${done?'':' · sigue buscando…'}`},()=>busq==id)}
   catch(e){}}
-(async()=>{pintarRes();retomarBusqueda();try{await cargarLib()}catch(e){toast('No pude leer la biblioteca')}await traerXfers();try{await cargarListas()}catch(e){toast('No pude leer las listas: '+e.message)}})();
+(async()=>{pintarRes();retomarBusqueda();cargarRedes();try{await cargarLib()}catch(e){toast('No pude leer la biblioteca')}await traerXfers();try{await cargarListas()}catch(e){toast('No pude leer las listas: '+e.message)}})();
 </script>
 </body>
 </html>

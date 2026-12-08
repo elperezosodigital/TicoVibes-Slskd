@@ -888,4 +888,4 @@ async function atender(req, res, u) {
   } catch (e) { log('Ordenar, error: ' + (e && e.stack || e)); return enviarJson(res, 500, { error: 'error interno: ' + (e && e.message) }) } }
 
 module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; if (opciones && opciones.carpetas) carpetasRedes = opciones.carpetas;
-  return { atender, etiquetas, jsonWeb, origenesAhora: async () => { const extra = await actualizarOrigenes(); return { extra, fuera: [...FUERA] } } }; };
+  return { atender, etiquetas, jsonWeb, registros: REGISTROS, soulseek: SOULSEEK, origenesAhora: async () => { const extra = await actualizarOrigenes(); return { extra, fuera: [...FUERA] } } }; };

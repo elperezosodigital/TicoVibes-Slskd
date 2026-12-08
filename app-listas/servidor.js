@@ -36,6 +36,8 @@ const ordenar = require('./ordenar')({ log, carpetas: p2p.carpetas });
 // Portadas de las canciones de las listas (Deezer / iTunes): portadas.js, bajo /api/portada
 const portadas = require('./portadas')({ log, jsonWeb: ordenar.jsonWeb });
 const escuchar = require('./escuchar')({ log, etiquetas: ordenar.etiquetas, origenes: ordenar.origenesAhora });
+// Estadisticas (cuanto de cada lista ya tiene, que red trae mas canciones): estadisticas.js, en /api/estadisticas. Solo mira.
+const estadisticas = require('./estadisticas')({ log, biblioteca: () => biblioteca(), listasDir: LISTAS, registros: ordenar.registros, soulseek: ordenar.soulseek, carpetas: p2p.carpetas });
 
 /* ---------- hablar con slskd ---------- */
 let token = null, loginEnCurso = null;
@@ -181,6 +183,7 @@ async function atender(req, res) {
   if (p.startsWith('/api/ordenar/')) return ordenar.atender(req, res, u);
   if (p === '/api/portada') return portadas.atender(req, res, u);
   if (p.startsWith('/api/escuchar/')) return escuchar.atender(req, res, u);
+  if (p === '/api/estadisticas') return estadisticas.atender(req, res, enviarJson);
   if (p === '/api/v0/searches') {
     if (m !== 'POST') return enviarJson(res, 405, { error: 'no permitido' });
     const o = json(await leerCuerpo(req, 64 * 1024)) || {};

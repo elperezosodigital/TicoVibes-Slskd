@@ -39,6 +39,13 @@ Reglas:
 - **No era esta**: muestra la lista de archivos y pide confirmar; los mueve a `Descargas\_No era esta` (nunca borra ni sobrescribe), quita la descarga de la lista y la canción vuelve a Faltan. Ordenar no entra a esa carpeta.
 - La página nunca manda rutas: solo ids que el servidor dio, y solo dentro de las carpetas de descargas.
 
+## Estadísticas (engranaje)
+
+- `app-listas/estadisticas.js` agrega `GET /api/estadisticas`. **Solo mira**: no cambia, mueve ni descarga nada.
+- **Cuánto de cada lista ya tiene**: compara cada lista con la biblioteca usando la misma regla que la página para "Ya está".
+- **Qué red trae más canciones**: lee los registros de Ordenar (`soulseek-movil\ordenar\registro-*.json`; lo deshecho no cuenta) y cuenta la música que entró a la biblioteca según la carpeta de donde salió: Soulseek Downloads → Soulseek; las carpetas de AirDC++, qBittorrent y aMule → DC++, Torrents y eMule.
+- Sale en el engranaje de la página, y TicoVibes (el servidor de streaming) lo muestra en *Análisis y estadísticas de música*.
+
 ## Ordenar descargas (pestaña "Ordenar")
 
 Hace lo mismo que la skill `ordenar-descargas-ticovibes`, pero desde el celular. Todo vive en `app-listas/ordenar.js` (rutas `/api/ordenar/...`).

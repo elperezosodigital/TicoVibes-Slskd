@@ -23,7 +23,7 @@ netsh http delete urlacl url=http://+:$port/ 2>$null | Out-Null
 netsh http add urlacl url=http://+:$port/ user="$who" | Out-Null
 if (-not (Get-NetFirewallRule -DisplayName "TicoVibes Listas $port" -ErrorAction SilentlyContinue)) { New-NetFirewallRule -DisplayName "TicoVibes Listas $port" -Direction Inbound -Protocol TCP -LocalPort $port -Action Allow -Profile Private | Out-Null }
 
-$act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$root\servidor.ps1`""
+$act = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\conhost.exe" -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$root\servidor.ps1`"" -WorkingDirectory $root
 $trg = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)
 Register-ScheduledTask -TaskName 'TicoVibes Listas' -Action $act -Trigger $trg -Settings $set -Description 'Pagina para el celular: listas, busqueda en slskd y descargas' -Force | Out-Null

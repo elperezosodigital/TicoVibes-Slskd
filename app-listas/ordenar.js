@@ -767,4 +767,4 @@ async function atender(req, res, u) {
     return enviarJson(res, 404, { error: 'no existe' });
   } catch (e) { log('Ordenar, error: ' + (e && e.stack || e)); return enviarJson(res, 500, { error: 'error interno: ' + (e && e.message) }) } }
 
-module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, etiquetas }; };
+module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, etiquetas, jsonWeb }; };

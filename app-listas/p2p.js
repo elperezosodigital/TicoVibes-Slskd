@@ -85,9 +85,11 @@ const airdc = {
     catch (e) { if (e.code === 404) throw new ErrorRed('Esa busqueda ya vencio en AirDC++; busque de nuevo', 404); throw e } },
   async descargas() {
     const bs = (await this.api('GET', '/queue/bundles/0/100')) || [];
-    return bs.map(x => ({ red: this.id, n: x.name, size: x.size || 0, pct: x.size ? Math.round(100 * (x.downloaded_bytes || 0) / x.size) : 0,
+    return bs.map(x => ({ red: this.id, id: String(x.id), n: x.name, size: x.size || 0, pct: x.size ? Math.round(100 * (x.downloaded_bytes || 0) / x.size) : 0,
       estado: x.status && (x.status.completed || x.status.downloaded) ? 'listo' : x.status && x.status.failed ? 'fallo' : (x.speed > 0 ? 'bajando' : 'cola'),
       txt: x.status && x.status.str || '' })); },
+  // Quita el paquete de la fila de AirDC++ (lo ya terminado se queda en disco)
+  async cancelar(id) { if (!/^\d+$/.test(id)) throw new ErrorRed('descarga no valida', 400); await this.api('POST', `/queue/bundles/${id}/remove`, { remove_finished: false }) },
 };
 
 /* ---------- qBittorrent (BitTorrent) ---------- */
@@ -142,8 +144,11 @@ const qbt = {
     return {}; },
   async descargas() {
     const ts = (await this.api('GET', `/torrents/info?${form({ category: this.cat })}`)) || [];
-    return ts.map(x => ({ red: this.id, n: x.name, size: x.size || 0, pct: Math.round(100 * (x.progress || 0)),
+    return ts.map(x => ({ red: this.id, id: x.hash, n: x.name, size: x.size || 0, pct: Math.round(100 * (x.progress || 0)),
       estado: x.progress >= 1 ? 'listo' : /error|missingFiles/i.test(x.state) ? 'fallo' : /^(downloading|forcedDL)$/.test(x.state) ? 'bajando' : 'cola', txt: x.state || '' })); },
+  // Quita el torrent de qBittorrent SIN borrar archivos (lo bajado a medias queda en Downloads\qBittorrent\incompleto)
+  async cancelar(id) { if (!/^[0-9a-f]{40,64}$/i.test(id)) throw new ErrorRed('descarga no valida', 400);
+    await this.api('POST', '/torrents/delete', { body: form({ hashes: id, deleteFiles: 'false' }), tipo: 'application/x-www-form-urlencoded', crudo: true }) },
 };
 
 /* ---------- aMule (eD2k y Kad) ---------- */
@@ -200,8 +205,14 @@ const amule = {
   async descargar(r) { await this.api('POST', `/search/results/${r.k}/download`, {}); return {} },
   async descargas() {
     const o = (await this.api('GET', '/downloads?status=all')) || {};
-    return (o.downloads || []).map(x => ({ red: this.id, n: x.name, size: x.size_bytes || 0, pct: x.size_bytes ? Math.min(100, Math.round(100 * (x.completed_bytes || 0) / x.size_bytes)) : Math.round((x.progress && x.progress.percent) || 0),
+    return (o.downloads || []).map(x => ({ red: this.id, id: String(x.hash || '').toLowerCase(), n: x.name, size: x.size_bytes || 0, pct: x.size_bytes ? Math.min(100, Math.round(100 * (x.completed_bytes || 0) / x.size_bytes)) : Math.round((x.progress && x.progress.percent) || 0),
       estado: x.status === 'completed' ? 'listo' : /erroneous|insufficient_disk/.test(x.status) ? 'fallo' : x.status === 'downloading' ? 'bajando' : 'cola', txt: x.status || '' })); },
+  // Cancela una descarga que NO ha terminado (aMule borra sus .part a medias; lo terminado no se toca)
+  async cancelar(id) { if (!/^[0-9a-f]{32}$/i.test(id)) throw new ErrorRed('descarga no valida', 400);
+    const o = (await this.api('GET', '/downloads?status=all')) || {}; const x = (o.downloads || []).find(d => String(d.hash || '').toLowerCase() === id.toLowerCase());
+    if (!x) throw new ErrorRed('esa descarga ya no esta en aMule', 404);
+    if (x.status === 'completed') throw new ErrorRed('esa ya termino; no se cancela', 409);
+    await this.api('DELETE', `/downloads/${id}`) },
 };
 
 /* ---------- Prowlarr (buscador de torrents en los indexadores que usted agregue) ----------
@@ -308,6 +319,11 @@ async function atender(req, res, u) {
   if (p === '/api/p2p/descargas' && m === 'GET') {
     const listas = await Promise.all(Object.values(REDES).filter(r => r.configurado()).map(r => r.descargas().catch(() => [])));
     return enviar(res, 200, [].concat(...listas)); }
+  if (p === '/api/p2p/descargas/cancelar' && m === 'POST') {
+    const o = json(await leer(req, 4096)) || {}; const red = REDES[String(o.red || '')];
+    if (!red || !red.cancelar || !red.configurado()) return enviar(res, 400, { error: 'esa red no deja cancelar' });
+    try { await red.cancelar(String(o.id || '')); log(`Descarga cancelada en ${red.programa}: ${String(o.n || o.id).slice(0, 200)}`); return enviar(res, 200, { ok: true }) }
+    catch (e) { log(`Cancelar en ${red.programa} fallo: ${e && e.message}`); return enviar(res, e instanceof ErrorRed ? (e.code || 400) : 502, { error: e instanceof ErrorRed ? e.message : 'no se pudo cancelar' }) } }
   if ((mm = p.match(/^\/api\/p2p\/(airdc|qbt|amule|prowlarr)\/busquedas$/)) && m === 'POST') {
     const red = REDES[mm[1]]; if (!red.configurado()) return enviar(res, 409, { error: `Falta instalar ${red.programa} o guardar su clave` });
     const o = json(await leer(req, 16 * 1024)) || {}; const q = String(o.q || '').replace(/\s+/g, ' ').trim().slice(0, 150);

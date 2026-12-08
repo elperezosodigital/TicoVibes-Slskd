@@ -32,6 +32,8 @@ try { $schema = @(Invoke-RestMethod "$pw/api/v1/indexer/schema" -Headers $h -Tim
 $ya      = @(Invoke-RestMethod "$pw/api/v1/indexer" -Headers $h -TimeoutSec 30)
 $perfil  = @(Invoke-RestMethod "$pw/api/v1/appprofile" -Headers $h -TimeoutSec 30)[0].id
 if (-not $perfil) { $perfil = 1 }
+function Poner($obj, $nombre, $valor) { $obj | Add-Member -NotePropertyName $nombre -NotePropertyValue $valor -Force }
+# Prowlarr no manda en el JSON las propiedades vacias (null): por eso se ponen con Add-Member y no con '='
 $nuevos = @(); $saltados = @()
 Write-Host "`nIndexadores de Prowlarr:" -ForegroundColor Cyan
 foreach ($n in $quiero) {
@@ -40,9 +42,9 @@ foreach ($n in $quiero) {
   $esta = $ya | ? { $_.name -eq $d.name -or ($d.definitionName -and $_.definitionName -eq $d.definitionName) } | select -First 1
   if ($esta) { Write-Host "  = $n : ya estaba" -ForegroundColor Green; $nuevos += $esta; continue }
   if ($d.privacy -and $d.privacy -ne 'public') { Write-Host "  - $n : pide cuenta, se salta" -ForegroundColor DarkGray; continue }
-  $d.enable = $true; $d.appProfileId = $perfil; $d.priority = 25
+  Poner $d 'enable' $true; Poner $d 'appProfileId' $perfil; Poner $d 'priority' 25
   $d.PSObject.Properties.Remove('id')
-  foreach ($f in @($d.fields)) { if ($f.name -eq 'baseUrl' -and -not $f.value -and @($d.indexerUrls).Count) { $f.value = @($d.indexerUrls)[0] } }
+  foreach ($f in @($d.fields)) { if ($f.name -eq 'baseUrl' -and -not $f.value -and @($d.indexerUrls).Count) { Poner $f 'value' (@($d.indexerUrls)[0]) } }
   $cuerpo = [Text.Encoding]::UTF8.GetBytes(($d | ConvertTo-Json -Depth 20))
   try {
     $r = Invoke-RestMethod "$pw/api/v1/indexer" -Method Post -Headers $h -ContentType 'application/json' -Body $cuerpo -TimeoutSec 120

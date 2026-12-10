@@ -38,6 +38,8 @@ const portadas = require('./portadas')({ log, jsonWeb: ordenar.jsonWeb });
 const escuchar = require('./escuchar')({ log, etiquetas: ordenar.etiquetas, origenes: ordenar.origenesAhora });
 // Estadisticas (cuanto de cada lista ya tiene, que red trae mas canciones): estadisticas.js, en /api/estadisticas. Solo mira.
 const estadisticas = require('./estadisticas')({ log, biblioteca: () => biblioteca(), listasDir: LISTAS, registros: ordenar.registros, soulseek: ordenar.soulseek, carpetas: p2p.carpetas });
+// Identificar la cancion que suena con el microfono del celular (huella + Shazam): identificar.js, bajo /api/identificar
+const identificar = require('./identificar')({ log });
 // Boton "Actualizar la pagina" del engranaje: actualizar.js, bajo /api/actualizar/
 const actualizar = require('./actualizar')({ log });
 // Revision automatica de lo bajado (falsos FLAC, canciones equivocadas): verificar.js, bajo /api/verificar/
@@ -192,6 +194,7 @@ async function atender(req, res) {
   if (p === '/api/estadisticas') return estadisticas.atender(req, res, enviarJson);
   if (p.startsWith('/api/actualizar/')) return actualizar.atender(req, res, u);
   if (p.startsWith('/api/verificar/')) return verificar.atender(req, res, u);
+  if (p === '/api/identificar' || p.startsWith('/api/identificar/')) return identificar.atender(req, res, u, { enviarJson, leerCuerpo });
   if (p === '/api/v0/searches') {
     if (m !== 'POST') return enviarJson(res, 405, { error: 'no permitido' });
     const o = json(await leerCuerpo(req, 64 * 1024)) || {};

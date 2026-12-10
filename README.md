@@ -46,6 +46,12 @@ Reglas:
 - **Qué red trae más canciones**: lee los registros de Ordenar (`soulseek-movil\ordenar\registro-*.json`; lo deshecho no cuenta) y cuenta la música que entró a la biblioteca según la carpeta de donde salió: Soulseek Downloads → Soulseek; las carpetas de AirDC++, qBittorrent y aMule → DC++, Torrents y eMule.
 - Sale en el engranaje de la página, y TicoVibes (el servidor de streaming) lo muestra en *Análisis y estadísticas de música*.
 
+## Identificar la canción que suena (micrófono)
+
+- En **Buscar**, el botón 🎤 graba con el micrófono del celular hasta 13 s y a los 5, 9 y 13 s pregunta qué canción es. Si la reconoce, la muestra arriba ("Está sonando") y la busca de una vez en todas las redes.
+- `app-listas/identificar.js` (`POST /api/identificar`): recibe el audio (16 kHz, mono, 16 bits), saca la huella con el mismo método de SongRec y le manda **solo la huella** a Shazam. No guarda el audio ni descarga nada. Se probó que la huella sale igual a la de SongRec (solo cambian unos pocos valores en ±1 por redondeo).
+- El celular solo deja usar el micrófono en una dirección **https**. `app-listas/movil-https.ps1` (una vez, en la Terminal del server) activa `tailscale serve`: la página queda también en `https://<server>.<red>.ts.net/`, visible solo en Tailscale. Si se abre la página por http y se toca 🎤, ofrece abrir la dirección segura (`GET /api/identificar/https`).
+
 ## Ordenar descargas (pestaña "Ordenar")
 
 Hace lo mismo que la skill `ordenar-descargas-ticovibes`, pero desde el celular. Todo vive en `app-listas/ordenar.js` (rutas `/api/ordenar/...`).

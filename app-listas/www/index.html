@@ -176,6 +176,19 @@ main button:not(.mini):not(.caja):not(.comparar):not(.link):not(.ver):not(.nomLi
 .panel .listo{padding:0 18px}.panel .listo.mas{width:34px;padding:0;font-size:22px}
 .panel .top{min-height:40px}
 .l1 .dl1{height:34px}
+/* Identificar la canción que suena (micrófono): botón redondo junto a Buscar y hoja "Escuchando" */
+main #btnOido{flex:none;width:34px;height:34px;padding:0;border-radius:50%;background:var(--card);color:var(--acc)}
+#btnOido svg{width:18px;height:18px}
+.oido{text-align:center}.oido h2{margin:6px 0 4px;font-size:26px}
+.onda{width:120px;height:120px;margin:40px auto 44px;border-radius:50%;background:var(--acc);display:flex;align-items:center;justify-content:center;color:#fff;position:relative}
+.onda svg{width:46px;height:46px}
+.onda.on:before,.onda.on:after{content:"";position:absolute;inset:0;border-radius:50%;border:3px solid var(--acc);animation:ola 1.6s ease-out infinite}
+.onda.on:after{animation-delay:.8s}
+@keyframes ola{from{transform:scale(1);opacity:.8}to{transform:scale(1.7);opacity:0}}
+.oidoRes{display:flex;gap:12px;align-items:center;background:var(--card);border-radius:var(--r);padding:10px 12px;margin:2px 0 10px}
+.oidoRes img,.oidoRes .sinp{width:52px;height:52px;border-radius:10px;object-fit:cover;flex:none;background:var(--card2);display:flex;align-items:center;justify-content:center;font-size:22px}
+.oidoRes .tx{flex:1;min-width:0}.oidoRes .tx b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.oidoRes .tx span{font-size:14px;color:var(--mut)}
+.oidoRes .x{background:none;color:var(--mut);font-size:20px;padding:0 4px;height:auto}
 </style>
 </head>
 <body>
@@ -193,7 +206,8 @@ main button:not(.mini):not(.caja):not(.comparar):not(.link):not(.ver):not(.nomLi
   </section>
   <!-- BUSCAR -->
   <section id="s-buscar" class="sec">
-    <div class="row"><input id="q" placeholder="Artista y canción" type="search" enterkeyhint="search"><button class="pri" id="btnBuscar">Buscar</button></div>
+    <div class="row"><input id="q" placeholder="Artista y canción" type="search" enterkeyhint="search"><button id="btnOido" aria-label="Identificar la canción que suena"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><button class="pri" id="btnBuscar">Buscar</button></div>
+    <div id="oidoBox"></div>
     <div class="chips" id="redes" style="display:none"></div>
     <div class="chips"><span class="chip on" id="soloLL">Solo FLAC y WAV</span></div>
     <div id="albumBox"></div>
@@ -249,6 +263,12 @@ main button:not(.mini):not(.caja):not(.comparar):not(.link):not(.ver):not(.nomLi
   <div class="top"><button class="listo" id="oirListo">Listo</button></div>
   <h1 style="margin-top:4px">¿Es la que quería?</h1>
   <div id="oirCuerpo"></div>
+</div></div>
+<div class="sheet" id="oido"><div class="box oido">
+  <h2 id="oidoTit">Escuchando…</h2>
+  <div class="hint" id="oidoTxt">Acerque el celular a la música</div>
+  <div class="onda" id="oidoOnda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
+  <div class="row" style="margin-top:6px" id="oidoBtns"><button id="oidoCancelar" style="flex:1">Cancelar</button></div>
 </div></div>
 <div class="toast" id="toast"></div>
 
@@ -561,7 +581,7 @@ const esFlac=r=>r.ext=='flac'||r.ext=='wav'||(!r.ext&&/\b(flac|wav)\b/i.test((r.
 const esFlacSolo=r=>r.ext=='flac'||(!r.ext&&/\bflac\b/i.test((r.n||r.fn||'')+' '+(r.dir||'')));
 let soloLL=true, busq=null, RES=[];
 $('#soloLL').onclick=()=>{soloLL=!soloLL;$('#soloLL').classList.toggle('on',soloLL);pintarRes();if(RED=='todas')estadoTodas()};
-$('#btnBuscar').onclick=()=>{fromSong=null;buscar()}; $('#q').onkeydown=e=>{if(e.key=='Enter'){fromSong=null;buscar()}};
+$('#btnBuscar').onclick=()=>{fromSong=null;OIDO_RES=null;pintarOido();buscar()}; $('#q').onkeydown=e=>{if(e.key=='Enter'){fromSong=null;OIDO_RES=null;pintarOido();buscar()}};
 const OPEN={};
 const qDe=s=>`${s.a.split(/,|&/)[0].trim()} ${s.t.replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]/ig,'')}`.trim();
 /* Las búsquedas van a una cola en el servidor: pocas a la vez para que Soulseek no las frene.
@@ -1038,6 +1058,76 @@ $('#ordUltimo').onclick=async e=>{const b=e.target.closest('#btnDeshacer');if(!b
     toast(`Se devolvieron ${r.devueltos}`+(arr(r.errores).length?`; ${arr(r.errores).length} con problema`:''));await ordUltimo();try{await cargarLib()}catch(x){}}
   catch(err){toast(msgErr(err)||'No se pudo deshacer');pintarUltimo(ULT)}};
 
+
+/* ---------- Identificar la canción que suena (micrófono del celular) ----------
+   Graba hasta 13 s y a los 5, 9 y 13 s le pasa el audio al server (identificar.js), que saca la huella y le pregunta a Shazam.
+   Si la reconoce, la busca de una vez en todas las redes. El audio no se guarda en ningún lado.
+   El celular solo deja usar el micrófono en una dirección segura (https): si la página se abrió por http, ofrece la segura. */
+let OIDO=null;
+const OIDO_MARCAS=[5,9,13];
+function oidoHoja(tit,txt,btns,anim){$('#oidoTit').textContent=tit;$('#oidoTxt').innerHTML=txt;$('#oidoOnda').classList.toggle('on',!!anim);$('#oidoOnda').style.display=anim?'':'none';
+  $('#oidoBtns').innerHTML=btns||'<button id="oidoCancelar" style="flex:1">Cancelar</button>';$('#oido').classList.add('on')}
+function oidoParar(){const o=OIDO;OIDO=null;if(!o)return;o.vivo=false;clearInterval(o.reloj);
+  try{o.proc&&o.proc.disconnect();o.src&&o.src.disconnect()}catch(e){}try{o.stream&&o.stream.getTracks().forEach(t=>t.stop())}catch(e){}try{o.ctx&&o.ctx.close()}catch(e){}}
+function oidoCerrar(){oidoParar();$('#oido').classList.remove('on')}
+async function oidoSegura(){
+  let url=null;try{url=(await api('/api/identificar/https',null,12000)).url}catch(e){}
+  if(url){oidoHoja('Falta la dirección segura','El celular solo deja usar el micrófono en la dirección segura de la página. Ábrala y toque otra vez el micrófono.',
+    `<button id="oidoCancelar" style="flex:1">Cancelar</button><button class="pri" id="oidoIrSegura" data-u="${esc(url)}" style="flex:1">Abrir</button>`);return}
+  oidoHoja('Falta un paso en el server','El celular solo deja usar el micrófono en una dirección segura (https). Hay que activarla una vez en el server con Tailscale; después este botón funciona.',
+    '<button id="oidoCancelar" style="flex:1">Entendido</button>')}
+async function pcm16k(chunks,sr){
+  let n=0;for(const c of chunks)n+=c.length;const todo=new Float32Array(n);let k=0;for(const c of chunks){todo.set(c,k);k+=c.length}
+  const OAC=window.OfflineAudioContext||window.webkitOfflineAudioContext;const largo=Math.floor(n*16000/sr);let out;
+  try{const oc=new OAC(1,largo,16000);const b=oc.createBuffer(1,n,sr);b.getChannelData(0).set(todo);const s=oc.createBufferSource();s.buffer=b;s.connect(oc.destination);s.start();
+    out=(await oc.startRendering()).getChannelData(0)}
+  catch(e){out=new Float32Array(largo);const r=sr/16000;for(let i=0;i<largo;i++){let a=0,m=0;for(let j=Math.floor(i*r);j<Math.floor((i+1)*r)&&j<n;j++){a+=todo[j];m++}out[i]=m?a/m:0}}
+  let pico=0;for(let i=0;i<out.length;i++)pico=Math.max(pico,Math.abs(out[i]));
+  const g=pico>0&&pico<.25?Math.min(.5/pico,8):1;  // si se oye muy bajito, se sube el volumen
+  const i16=new Int16Array(out.length);for(let i=0;i<out.length;i++)i16[i]=Math.max(-32768,Math.min(32767,Math.round(out[i]*g*32767)));return i16}
+async function oidoIntentar(o,ultima){if(!o.vivo||o.enviando)return;o.enviando=true;
+  try{const pcm=await pcm16k(o.chunks.slice(),o.ctx.sampleRate);if(!o.vivo)return;
+    const r=await api('/api/identificar',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:pcm.buffer},30000);if(!o.vivo)return;
+    if(r&&r.ok){oidoListo(r);return}
+    if(r&&r.error)o.error=r.error}
+  catch(e){if(o.vivo)o.error=e.status?'El server no pudo identificarla':'El server no respondió'}
+  finally{o.enviando=false}
+  if(o.vivo&&(ultima||o.seg>=OIDO_MARCAS[OIDO_MARCAS.length-1]))oidoNada(o)}
+function oidoNada(o){if(!o.vivo)return;const err=o.error;oidoParar();
+  oidoHoja('No la reconocí',err?esc(err):'Acerque el celular a la música, que se oiga más fuerte que la gente, y pruebe otra vez.',
+    '<button id="oidoCancelar" style="flex:1">Cerrar</button><button class="pri" id="oidoOtra" style="flex:1">Probar otra vez</button>')}
+function oidoListo(r){oidoParar();$('#oido').classList.remove('on');
+  const art=String(r.artista||'').split(/,|&| feat\.? | x /i)[0].trim(),tit=String(r.titulo||'').replace(/\s*[\(\[](feat\.?|ft\.?|with|con)[^\)\]]*[\)\]]/ig,'').trim();
+  OIDO_RES=r;pintarOido();go('buscar');fromSong=null;ALBUM=null;$('#q').value=`${art} ${tit}`.trim();buscar()}
+let OIDO_RES=null;
+function pintarOido(){const b=$('#oidoBox');if(!b)return;const r=OIDO_RES;if(!r){b.innerHTML='';return}
+  b.innerHTML=`<div class="oidoRes">${r.portada?`<img src="${esc(r.portada)}" alt="">`:'<div class="sinp">♪</div>'}<div class="tx"><span>Está sonando</span><b>${esc(r.titulo)}</b><span>${esc(r.artista)}${r.album?' · '+esc(r.album):''}${r.anio?' · '+esc(r.anio):''}</span></div><button class="x" id="oidoQuitar" aria-label="Quitar">✕</button></div>`}
+async function oidoEmpezar(){
+  if(OIDO)return;
+  if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){oidoSegura();return}
+  const o={vivo:true,chunks:[],seg:0,enviando:false,error:null,marcas:OIDO_MARCAS.slice()};OIDO=o;
+  oidoHoja('Escuchando…','Acerque el celular a la música',null,true);
+  try{const AC=window.AudioContext||window.webkitAudioContext;o.ctx=new AC();if(o.ctx.state=='suspended')await o.ctx.resume()
+    o.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false})}
+  catch(e){if(!o.vivo)return;oidoParar();
+    oidoHoja('Sin micrófono',e&&e.name=='NotAllowedError'?'El celular no dio permiso para el micrófono. Permítalo para esta página (en Safari: aA → Configuración del sitio web → Micrófono) y pruebe otra vez.':'No se pudo abrir el micrófono del celular.',
+      '<button id="oidoCancelar" style="flex:1">Cerrar</button>');return}
+  if(!o.vivo){try{o.stream.getTracks().forEach(t=>t.stop())}catch(e){}return}
+  o.src=o.ctx.createMediaStreamSource(o.stream);o.proc=o.ctx.createScriptProcessor(4096,1,1);
+  const sr=o.ctx.sampleRate,max=sr*(OIDO_MARCAS[OIDO_MARCAS.length-1]+.5);let n=0;
+  o.proc.onaudioprocess=ev=>{if(!o.vivo||n>=max)return;const d=ev.inputBuffer.getChannelData(0);o.chunks.push(new Float32Array(d));n+=d.length;
+    const seg=n/sr;o.seg=seg;if(o.marcas.length&&seg>=o.marcas[0]){o.marcas.shift();oidoIntentar(o,!o.marcas.length)}};
+  o.src.connect(o.proc);o.proc.connect(o.ctx.destination);
+  o.reloj=setInterval(()=>{if(!o.vivo)return;const s=Math.floor(o.seg);
+    $('#oidoTxt').textContent=o.enviando?'Buscando cuál canción es…':s<3?'Acerque el celular a la música':`${s} s · acerque el celular a la música`},400)}
+$('#btnOido').onclick=oidoEmpezar;
+$('#oido').onclick=e=>{const t=e.target;
+  if(t.id=='oidoCancelar'||t===e.currentTarget){oidoCerrar();return}
+  if(t.id=='oidoOtra'){oidoCerrar();oidoEmpezar();return}
+  if(t.id=='oidoIrSegura'){location.href=t.dataset.u+'#identificar';return}};
+document.addEventListener('click',e=>{if(e.target.closest('#oidoQuitar')){OIDO_RES=null;pintarOido()}});
+// Llegó desde la dirección http para identificar: abrir Buscar (el micrófono necesita un toque para arrancar)
+if(location.hash=='#identificar'){try{history.replaceState({s:'listas'},'',location.pathname)}catch(e){}setTimeout(()=>{go('buscar');toast('Toque el micrófono para identificar la canción')},300)}
 async function retomarBusqueda(){const b=store('tv-busq');if(!b||!b.id||RED!='slsk')return;const id=b.id;
   try{const st=await api(`/api/v0/searches/${id}`);busq=id;$('#q').value=b.q;fromSong=b.song||null;
     RES=aplanar(await api(`/api/v0/searches/${id}/responses`));pintarRes();

@@ -14,6 +14,7 @@
 // - GET  /api/verificar/curva?clave=     grafico de frecuencias de un archivo revisado (lo calcula si falta)
 // - POST /api/verificar/reemplazar {clave|i}   buscar otra version: cuando baje una buena, el falso va solo a la Papelera
 // - POST /api/verificar/reemplazar/cancelar {i}
+// - POST /api/verificar/varias {claves, accion}  pasar (marcar buenas) o rechazar (apartar a _No era esta) varias dudosas
 // - POST /api/verificar/devolver {i}        devuelve a su lugar algo que se aparto solo (y deja de marcarlo)
 // - Ordenar llama a revisarUna() con cada cancion antes de pasarla a la biblioteca: lo falso o dudoso no pasa.
 'use strict';
@@ -350,16 +351,28 @@ async function revisarUna(p, o = {}) {
   await probarReemplazo(p, st, r);
   return { clave: k, id: idDe(p), bien: !!db.bien[k], veredicto: r.veredicto, durMal: !!r.durMal, claro: claro(r), motivo: [r.motivo, r.motivoDur].filter(Boolean).join(' · '),
     corte: r.corte || 0, khz: r.khz || 0, curva: r.curva || null, bits: r.bits || 0, bitsReales: r.bitsReales || 0, huecos: r.huecos == null ? null : r.huecos }; }
-async function apartarSolo(p, k, r) {
-  if (!apartarRutas) return;
-  const falso = r.veredicto === 'falso' || r.veredicto === 'hires', detalle = falso ? r.motivo : r.motivoDur;
+async function apartarSolo(p, k, r, usted) {
+  if (!apartarRutas) return false;
+  const falso = ['falso', 'hires', 'probable'].includes(r.veredicto), detalle = (usted ? 'Usted la rechazó: ' : '') + ([falso ? r.motivo : r.motivoDur].filter(Boolean)[0] || r.motivo || r.motivoDur || '');
   try {
-    const x = await apartarRutas([p], { motivo: falso ? 'falso' : 'cancion', auto: true, detalle, n: path.basename(p), size: r.size,
+    const x = await apartarRutas([p], { motivo: falso ? 'falso' : 'cancion', auto: !usted, detalle, n: path.basename(p), size: r.size,
       cancion: r.web ? `${r.web.artista} – ${r.web.titulo}` : '' });
-    const m = x.rutas && x.rutas[0]; if (!m) { log(`Revisar: no se pudo apartar ${p}: ${(x.errores[0] || {}).error || '?'}`); return }
+    const m = x.rutas && x.rutas[0]; if (!m) { log(`Revisar: no se pudo apartar ${p}: ${(x.errores[0] || {}).error || '?'}`); return false }
     r.apartado = m.a; cargar().apartados.unshift({ de: m.de, a: m.a, clave: k, nombre: path.basename(p), size: r.size, motivo: detalle, fecha: new Date().toISOString() });
-    DB.apartados = DB.apartados.slice(0, 500); guardar(); log(`Revisar: apartado solo ${p} -> ${m.a} (${detalle})`);
-  } catch (e) { log(`Revisar: error al apartar ${p}: ${e.message}`) } }
+    DB.apartados = DB.apartados.slice(0, 500); guardar(); log(`Revisar: apartado ${usted ? 'por usted' : 'solo'} ${p} -> ${m.a} (${detalle})`); return true;
+  } catch (e) { log(`Revisar: error al apartar ${p}: ${e.message}`); return false } }
+/* Varias dudosas de una vez (Hernan, 11 dic): pasar = quedan marcadas como buenas; rechazar = se apartan a Descargas\_No era esta
+   (no se borran; "Devolver" las regresa a su lugar y la cancion vuelve a Faltan, como con lo que se aparta solo). */
+async function varias(claves, accion) {
+  const db = cargar(), r = { hechas: 0, errores: [] };
+  for (const k of claves.slice(0, 200).map(String)) {
+    const x = db.arch[k]; if (!x || x.apartado) { r.errores.push({ nombre: x ? path.basename(x.p) : '?', error: 'ya no está en la lista' }); continue }
+    if (!permitido(x.p)) { r.errores.push({ nombre: path.basename(x.p), error: 'fuera de las carpetas permitidas' }); continue }
+    try { await fsp.access(x.p) } catch { r.errores.push({ nombre: path.basename(x.p), error: 'el archivo ya no está' }); continue }
+    if (accion === 'pasar') { db.bien[k] = Date.now(); r.hechas++; log(`Revisar: marcado como bueno ${x.p}`) }
+    else if (await apartarSolo(x.p, k, x, true)) r.hechas++;
+    else r.errores.push({ nombre: path.basename(x.p), error: 'no se pudo apartar' }) }
+  guardar(); return r; }
 /* ---------- Cambiar un falso por uno bueno ----------
    Hernan (11 dic): desde el aviso o desde Ordenar se busca otra version de la cancion. Cuando baja una que pasa la revision
    (FLAC/WAV bueno, misma cancion y bajada despues de pedirlo), el falso se manda solo a la Papelera de Windows (se puede recuperar). */
@@ -424,7 +437,7 @@ function paraBuscar() { return sospechosos().map(s => ({ n: s.nombre, size: s.si
 
 function enviarJson(res, code, obj) { if (res.headersSent || res.destroyed) return; const b = Buffer.from(JSON.stringify(obj));
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': b.length }); res.end(b) }
-function cuerpo(req) { return new Promise(ok => { const ch = []; let n = 0; req.on('data', c => { n += c.length; if (n > 16 * 1024) req.destroy(); else ch.push(c) });
+function cuerpo(req) { return new Promise(ok => { const ch = []; let n = 0; req.on('data', c => { n += c.length; if (n > 64 * 1024) req.destroy(); else ch.push(c) });
   req.on('end', () => { try { ok(JSON.parse(Buffer.concat(ch).toString('utf8'))) } catch { ok(null) } }); req.on('error', () => ok(null)) }) }
 async function atender(req, res, u) {
   const p = u.pathname, m = req.method;
@@ -445,6 +458,9 @@ async function atender(req, res, u) {
     if (p === '/api/verificar/reemplazar' && m === 'POST') { const b = await cuerpo(req) || {}; const r = await pedirReemplazo(b); return enviarJson(res, r.code, r.obj) }
     if (p === '/api/verificar/reemplazar/cancelar' && m === 'POST') { const b = await cuerpo(req) || {}; const db = cargar();
       if (!db.reemplazos[+b.i]) return enviarJson(res, 404, { error: 'ya no está en la lista' }); db.reemplazos.splice(+b.i, 1); guardar(); return enviarJson(res, 200, { ok: true }) }
+    if (p === '/api/verificar/varias' && m === 'POST') { if (req.headers['x-ticovibes'] !== '1') return enviarJson(res, 403, { error: 'falta confirmar' });
+      const b = await cuerpo(req) || {}; if (!Array.isArray(b.claves) || !b.claves.length || !['pasar', 'rechazar'].includes(b.accion)) return enviarJson(res, 400, { error: 'no escogió nada' });
+      return enviarJson(res, 200, await varias(b.claves, b.accion)) }
     if (p === '/api/verificar/descartar' && m === 'POST') { const b = await cuerpo(req) || {}; const db = cargar();
       if (!b.clave || !db.arch[b.clave]) return enviarJson(res, 404, { error: 'ya no está en la lista' });
       db.bien[String(b.clave)] = Date.now(); guardar(); log(`Revisar: marcado como bueno ${db.arch[b.clave].p}`); return enviarJson(res, 200, { ok: true }) }

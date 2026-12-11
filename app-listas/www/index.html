@@ -744,11 +744,15 @@ function quitarApartadas(pd){let cambio=false;
 let REV=null,DEVCONF=null;
 async function pintarRevision(){try{REV=await api('/api/verificar/estado')}catch(e){return}const o=REV,el=$('#revision');if(!el)return;
   const ap=arr(o.apartados),du=arr(o.sospechosos),f=d=>new Date(d).toLocaleString('es-CR',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
-  let h=`<div class="rev"><div class="t">🔎 Revisión automática</div><div class="m">${o.trabajando?`Revisando ${o.donde=='biblioteca'?'la biblioteca':'las descargas'}: ${o.hechos} de ${o.total}…`:`Revisa sola cada canción nueva (falso FLAC, falso hi-res, o que no sea la canción). ${o.revisados} revisadas.`} Lo que está claro lo aparta a Descargas\\_No era esta y la canción vuelve a Faltan. No borra nada.</div>`;
+  let h=`<div class="rev"><div class="t">🔎 Revisión automática</div><div class="m">${o.trabajando?`Revisando ${o.donde=='biblioteca'?'la biblioteca':'las descargas'}: ${o.hechos} de ${o.total}…`:`Revisa sola cada canción nueva (falso FLAC, falso hi-res, o que no sea la canción). ${o.revisados} revisadas.`} Lo que está claro lo aparta a Descargas\\_No era esta y la canción vuelve a Faltan. No borra nada: solo manda a la Papelera un falso que usted pidió cambiar, cuando ya bajó uno bueno.</div>`;
   if(ap.length)h+=`<div class="rvs">Apartadas solas</div>`+ap.slice(0,20).map(x=>`<div class="rvf"><div style="word-break:break-word">${esc(x.nombre)}</div><div class="m">${esc(x.motivo||'')} · ${f(x.fecha)}</div>
-    <div class="row"><button data-dev="${x.i}" class="${DEVCONF===x.i?'pri':''}">${DEVCONF===x.i?'¿Seguro? Devolver':'Devolver (sí servía)'}</button></div></div>`).join('');
+    <div class="row"><button data-reemp="i:${x.i}" ${x.buscando?'disabled':''}>${x.buscando?'Esperando una buena…':'🔎 Buscar otra'}</button><button data-dev="${x.i}" class="${DEVCONF===x.i?'pri':''}">${DEVCONF===x.i?'¿Seguro? Devolver':'Devolver (sí servía)'}</button></div></div>`).join('');
   if(du.length)h+=`<div class="rvs">Dudosas (no se movieron)</div>`+du.slice(0,30).map(x=>`<div class="rvf"><div style="word-break:break-word">${esc(x.nombre)}</div><div class="m">${esc(x.motivo)}${x.zona=='biblioteca'?' · en la biblioteca':''}</div>
-    <div class="row"><button data-revoir="${esc(x.id)}">▶ Escuchar</button></div></div>`).join('');
+    <div class="row"><button data-revoir="${esc(x.id)}">▶ Escuchar</button><button data-reemp="c:${esc(x.clave)}" ${x.buscando?'disabled':''}>${x.buscando?'Esperando una buena…':'🔎 Buscar otra'}</button></div></div>`).join('');
+  const rp=arr(o.reemplazos),cb=arr(o.cambiados);
+  if(rp.length)h+=`<div class="rvs">Esperando una versión buena</div><div class="m">Cuando baje una que pase la revisión, el falso se va solo a la Papelera de Windows (de ahí se puede recuperar).</div>`+rp.slice(0,20).map(x=>`<div class="rvf"><div style="word-break:break-word">${esc(x.artista+' – '+x.titulo)}</div><div class="m">Falso: ${esc(x.nombre)} · ${f(x.fecha)}</div>
+    <div class="row"><button data-rbus="${esc(x.artista+' '+x.titulo)}">🔎 Buscar de nuevo</button><button data-rcan="${x.i}">No esperar más</button></div></div>`).join('');
+  if(cb.length)h+=`<div class="rvs">Cambiadas por una buena</div>`+cb.slice(0,10).map(x=>`<div class="rvf"><div style="word-break:break-word">${esc(x.nuevo)}</div><div class="m">${x.papelera?'El falso («'+esc(x.nombre)+'») se fue a la Papelera':'El falso ya no estaba'} · ${f(x.fecha)}</div></div>`).join('');
   h+=`<button id="revBib" style="width:100%;margin-top:10px" ${o.trabajando?'disabled':''}>Revisar también la biblioteca (solo avisa)</button></div>`;
   el.innerHTML=h;if(o.trabajando){clearTimeout(pintarRevision._t);pintarRevision._t=setTimeout(()=>{if($('#s-desc').classList.contains('on'))pintarRevision()},4000)}}
 $('#revision').onclick=async e=>{
@@ -759,7 +763,16 @@ $('#revision').onclick=async e=>{
     catch(err){toast(msgErr(err)||'No se pudo devolver')}
     await cargarRech(true);pintarRevision();return}
   const bo=e.target.closest('button[data-revoir]');if(bo){abrirArchivo(bo.dataset.revoir);return}
+  const br=e.target.closest('button[data-reemp]');if(br){pedirOtra(br);return}
+  const bb=e.target.closest('button[data-rbus]');if(bb){buscarEsto(bb.dataset.rbus);return}
+  const bc=e.target.closest('button[data-rcan]');if(bc){bc.disabled=true;try{await api('/api/verificar/reemplazar/cancelar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({i:+bc.dataset.rcan})});toast('Ya no se espera; el falso se queda donde está')}catch(err){toast(msgErr(err)||'No se pudo')}pintarRevision();return}
   if(e.target.id=='revBib'){e.target.disabled=true;try{await api('/api/verificar/revisar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({donde:'biblioteca'})});toast('Revisando la biblioteca; puede tardar')}catch(err){toast('No se pudo empezar')}setTimeout(pintarRevision,1500)}};
+/* Buscar otra versión de un falso: el servidor anota cuál es y cuando baje una buena manda el falso a la Papelera. Bajar sigue siendo con dos toques. */
+function buscarEsto(q){go('buscar');fromSong=null;OIDO_RES=null;ALB_LISTA=null;$('#q').value=q;buscar();window.scrollTo(0,0)}
+async function pedirOtra(b){const [t,v]=[b.dataset.reemp.slice(0,1),b.dataset.reemp.slice(2)];b.disabled=true;const tx=b.textContent;b.textContent='Un momento…';
+  try{const r=await api('/api/verificar/reemplazar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(t=='i'?{i:+v}:{clave:v})});
+    toast('Busco otra. Cuando baje una buena, el falso se va solo a la Papelera');buscarEsto(r.q)}
+  catch(err){toast(msgErr(err)||'No se pudo');b.disabled=false;b.textContent=tx}}
 async function abrirArchivo(id){const it={t:'v',x:{},n:'',size:0,tipo:'archivo',red:'la revisión automática',song:null};OIR={it,arch:null,conf:false,noera:false,hecho:null};$('#oir').classList.add('on');pintarOir();
   try{const r=await api('/api/escuchar/archivo/'+encodeURIComponent(id));it.n=(arr(r.archivos)[0]||{}).nombre||'';if(OIR&&OIR.it===it){OIR.arch=arr(r.archivos);pintarOir()}}
   catch(e){if(OIR&&OIR.it===it){OIR.arch=[];OIR.err=1;pintarOir()}}}
@@ -1253,7 +1266,7 @@ function pintarOrd(){const el=$('#ordPlan');if(!ORD){el.innerHTML='';return}
         <div class="nota" style="color:${r.tipo=='falso'?'#e5484d':'var(--warn)'}"><b>${esc(et)}:</b> ${esc(r.motivo)}</div><div class="a">${esc(dest)}</div>
         ${r.id?`<audio class="retAud" controls preload="none" src="/api/escuchar/audio/${encodeURIComponent(r.id)}"></audio>`:''}
         ${r.falsoAudio&&(r.curva||!r.aparte)?ordCurva(r):''}
-        ${r.clave&&r.tipo!='pendiente'?`<button class="ver" data-bien="${esc(r.clave)}">Está bien, pasarla</button>`:''}</div></div>`}).join('');
+        ${r.clave&&r.tipo!='pendiente'?`<button class="ver" data-reemp="c:${esc(r.clave)}">🔎 Buscar otra (el falso se va a la Papelera cuando baje una buena)</button><br><button class="ver" data-bien="${esc(r.clave)}">Está bien, pasarla</button>`:''}</div></div>`}).join('');
   for(const [tipo,nom] of ORDGRUPOS){const g=ls.filter(l=>l.tipo==tipo);if(!g.length)continue;
     h+=`<div class="sub">${esc(nom)}</div>`+g.map(l=>{const on=ORDSEL.has(l.k),ver=ORDVER.has(l.k);const notas=[...new Set(l.items.map(x=>x.nota).filter(Boolean))];
       const cnt=l.items.filter(x=>!SECUND.includes(x.tipo)).length,extra=ordExtras(l);
@@ -1276,6 +1289,7 @@ $('#btnRevisarOrd').onclick=revisarOrd;
 $('#ordPlan').addEventListener('pointermove',ordCvLeer);$('#ordPlan').addEventListener('touchmove',ordCvLeer,{passive:true});
 $('#ordPlan').onclick=async e=>{
   const c=e.target.closest('[data-lote]');if(c){const k=c.dataset.lote;ORDSEL.has(k)?ORDSEL.delete(k):ORDSEL.add(k);ORDCONF=false;pintarOrd();return}
+  const brp=e.target.closest('[data-reemp]');if(brp){pedirOtra(brp);return}
   const bn=e.target.closest('[data-bien]');if(bn){bn.disabled=true;bn.textContent='Marcando…';
     try{await api('/api/verificar/descartar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({clave:bn.dataset.bien})});toast('Marcada como buena; reviso de nuevo');revisarOrd()}
     catch(err){toast(msgErr(err)||'No se pudo marcar');bn.disabled=false;bn.textContent='Está bien, pasarla'}return}

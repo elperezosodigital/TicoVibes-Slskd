@@ -12,6 +12,8 @@
 // - GET  /api/verificar/estado              avance, lo apartado solo y lo dudoso
 // - POST /api/verificar/revisar {donde}     donde = 'descargas' | 'biblioteca'
 // - GET  /api/verificar/curva?clave=     grafico de frecuencias de un archivo revisado (lo calcula si falta)
+// - POST /api/verificar/reemplazar {clave|i}   buscar otra version: cuando baje una buena, el falso va solo a la Papelera
+// - POST /api/verificar/reemplazar/cancelar {i}
 // - POST /api/verificar/devolver {i}        devuelve a su lugar algo que se aparto solo (y deja de marcarlo)
 // - Ordenar llama a revisarUna() con cada cancion antes de pasarla a la biblioteca: lo falso o dudoso no pasa.
 'use strict';
@@ -245,12 +247,12 @@ const ITUNES = E.TV_ITUNES || 'https://itunes.apple.com', DEEZER = E.TV_DEEZER |
 const CACHE = path.join(ROOT, 'verificar.json');
 const AUD = new Set(['.flac', '.wav']);
 let log = () => {}, etiquetas = async () => ({}), jsonWeb = async () => null, raices = async () => [], idDe = () => '', permitido = () => true;
-let enDescargas = () => false, apartarRutas = null, quitarRech = async () => {};
+let enDescargas = () => false, apartarRutas = null, quitarRech = async () => {}, papelera = null;
 
 const lc = s => String(s).toLowerCase();
 const sinTilde = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 let DB = null;
-function cargar() { if (DB) return DB; try { DB = JSON.parse(fs.readFileSync(CACHE, 'utf8')) } catch { DB = {} } if (!DB.arch) DB.arch = {}; if (!DB.bien) DB.bien = {}; if (!DB.apartados) DB.apartados = []; return DB }
+function cargar() { if (DB) return DB; try { DB = JSON.parse(fs.readFileSync(CACHE, 'utf8')) } catch { DB = {} } if (!DB.arch) DB.arch = {}; if (!DB.bien) DB.bien = {}; if (!DB.apartados) DB.apartados = []; if (!DB.reemplazos) DB.reemplazos = []; if (!DB.cambiados) DB.cambiados = []; return DB }
 let guardarT = null;
 function guardar() { clearTimeout(guardarT); guardarT = setTimeout(async () => { try { const tmp = CACHE + '.tmp'; await fsp.writeFile(tmp, JSON.stringify(DB), 'utf8'); await fsp.rename(tmp, CACHE) } catch (e) { log('Revisar, no se pudo guardar: ' + e.message) } }, 2000) }
 const claveDe = (p, st) => `${lc(path.resolve(p))}|${st.size}|${Math.round(st.mtimeMs)}`;
@@ -314,13 +316,15 @@ async function revisar(donde) {
       if (!db.arch[k] || db.arch[k].v !== VERSION && !db.bien[k]) { estado.actual = path.basename(p);
         const r = await analizarEnHilo(p); r.p = p; r.size = st.size; r.t = Date.now(); r.zona = donde;
         try { await revisarDuracion(p, r) } catch {}
-        db.arch[k] = r; guardar();
+        olvidarOtras(db, p, k); db.arch[k] = r; guardar();
         if (r.veredicto !== 'ok' && r.veredicto !== 'nose' || r.durMal) log(`Revisar: ${p}: ${r.motivo || ''} ${r.motivoDur || ''}`.trim());
         if (claro(r) && !db.bien[k] && enDescargas(p)) await apartarSolo(p, k, r);
+        await probarReemplazo(p, st, r);
         await new Promise(z => setTimeout(z, 150)); }
       else { const r = db.arch[k]; r.p = p;
         // lo que Ordenar ya reviso (y quedo en la cache) tambien se aparta solo si es un caso claro
-        if (claro(r) && !r.apartado && !db.bien[k] && enDescargas(p)) await apartarSolo(p, k, r) }
+        if (claro(r) && !r.apartado && !db.bien[k] && enDescargas(p)) await apartarSolo(p, k, r);
+        await probarReemplazo(p, st, r) }
       estado.hechos++; }
     // se olvida lo que ya no esta (movido o apartado) en la zona revisada
     for (const k of Object.keys(db.arch)) if (db.arch[k].zona === donde && !vivos.has(k)) { try { await fsp.access(db.arch[k].p) } catch { delete db.arch[k] } }
@@ -328,6 +332,8 @@ async function revisar(donde) {
   } catch (e) { log('Revisar, error: ' + (e && e.stack || e)) }
   finally { estado.trabajando = false; estado.actual = ''; if (pedido) { const d = pedido; pedido = null; setImmediate(() => revisar(d)) } } }
 
+// el mismo archivo con otra fecha o tamano (se reescribio): se olvida lo de antes para no mostrarlo dos veces
+function olvidarOtras(db, p, k) { const L = lc(path.resolve(p)); for (const x of Object.keys(db.arch)) if (x !== k && !db.arch[x].apartado && lc(path.resolve(db.arch[x].p)) === L) delete db.arch[x] }
 const claro = r => r.veredicto === 'falso' || r.veredicto === 'hires' || !!r.durMal;
 /* Para Ordenar: revisa UNA cancion antes de pasarla a la biblioteca (usa la cache; si no esta, la analiza en el hilo).
    Solo mira. Con soloCache no analiza nada: devuelve null si todavia no se reviso. */
@@ -339,8 +345,9 @@ async function revisarUna(p, o = {}) {
     r = await analizarEnHilo(p); r.p = p; r.size = st.size; r.t = Date.now(); r.zona = enDescargas(p) ? 'descargas' : 'biblioteca';
     try { await revisarDuracion(p, r) } catch {}
     if (/tardó demasiado|se detuvo/.test(r.motivo || '')) return { clave: k, bien: !!db.bien[k], veredicto: 'error', claro: false, motivo: r.motivo, sinCache: true };
-    db.arch[k] = r; guardar();
+    olvidarOtras(db, p, k); db.arch[k] = r; guardar();
     if (r.veredicto !== 'ok' && r.veredicto !== 'nose' || r.durMal) log(`Revisar (Ordenar): ${p}: ${r.motivo || ''} ${r.motivoDur || ''}`.trim()) }
+  await probarReemplazo(p, st, r);
   return { clave: k, id: idDe(p), bien: !!db.bien[k], veredicto: r.veredicto, durMal: !!r.durMal, claro: claro(r), motivo: [r.motivo, r.motivoDur].filter(Boolean).join(' · '),
     corte: r.corte || 0, khz: r.khz || 0, curva: r.curva || null, bits: r.bits || 0, bitsReales: r.bitsReales || 0, huecos: r.huecos == null ? null : r.huecos }; }
 async function apartarSolo(p, k, r) {
@@ -353,6 +360,47 @@ async function apartarSolo(p, k, r) {
     r.apartado = m.a; cargar().apartados.unshift({ de: m.de, a: m.a, clave: k, nombre: path.basename(p), size: r.size, motivo: detalle, fecha: new Date().toISOString() });
     DB.apartados = DB.apartados.slice(0, 500); guardar(); log(`Revisar: apartado solo ${p} -> ${m.a} (${detalle})`);
   } catch (e) { log(`Revisar: error al apartar ${p}: ${e.message}`) } }
+/* ---------- Cambiar un falso por uno bueno ----------
+   Hernan (11 dic): desde el aviso o desde Ordenar se busca otra version de la cancion. Cuando baja una que pasa la revision
+   (FLAC/WAV bueno, misma cancion y bajada despues de pedirlo), el falso se manda solo a la Papelera de Windows (se puede recuperar). */
+const parejaN = (x, y) => { const X = sinTilde(x), Y = sinTilde(y); return !!X && !!Y && (X === Y || X.startsWith(Y + ' ') || Y.startsWith(X + ' ')) };
+const artistaPrincipal = s => String(s || '').split(/\s*(?:;|\/|,|&|\s(?:feat\.?|ft\.?|featuring|con|y|x)\s)\s*/i)[0].trim();
+async function cancionDe(p, r) {
+  let t = await etiquetas(p).catch(() => ({})); if (!t.artist || !t.title) t = Object.assign({}, nombreATags(path.basename(p)), t.artist && t.title ? t : {});
+  if ((!t.artist || !t.title) && r && r.web && r.web.artista) t = { artist: r.web.artista, title: r.web.titulo };
+  return t.artist && t.title ? { artista: artistaPrincipal(t.artist), titulo: String(t.title).trim() } : null; }
+async function pedirReemplazo(b) {
+  const db = cargar(); let falso = null, motivo = '', r = null;
+  if (b.clave != null) { r = db.arch[String(b.clave)]; if (!r) return { code: 404, obj: { error: 'ya no está en la lista' } }; falso = r.apartado || r.p; motivo = [r.motivo, r.motivoDur].filter(Boolean).join(' · ') }
+  else if (b.i != null) { const x = db.apartados[+b.i]; if (!x) return { code: 404, obj: { error: 'ya no está en la lista' } }; falso = x.a; motivo = x.motivo || ''; r = db.arch[x.clave] || null }
+  else return { code: 400, obj: { error: 'falta cuál' } };
+  let st; try { st = await fsp.stat(falso) } catch { return { code: 404, obj: { error: 'el archivo ya no está' } } }
+  const c = await cancionDe(falso, r); if (!c) return { code: 422, obj: { error: 'No sé de qué canción es (no tiene artista ni título). Búsquela a mano en Buscar.' } };
+  const q = `${c.artista} ${c.titulo.replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]/ig, '')}`.trim();
+  db.reemplazos = db.reemplazos.filter(x => !(lc(x.falso) === lc(falso)));
+  db.reemplazos.unshift({ falso, size: st.size, nombre: path.basename(falso), artista: c.artista, titulo: c.titulo, motivo, fecha: Date.now() });
+  db.reemplazos = db.reemplazos.slice(0, 200); guardar(); log(`Revisar: buscar otra para ${falso} (${c.artista} - ${c.titulo})`);
+  return { code: 200, obj: { ok: true, q, artista: c.artista, titulo: c.titulo } }; }
+let probando = false;
+async function probarReemplazo(p, st, r) {
+  const db = cargar(); if (!db.reemplazos.length || !r || r.veredicto !== 'ok' || r.durMal || probando) return;
+  const vivos = db.reemplazos.filter(x => Date.now() - x.fecha < 30 * 86400e3 && lc(x.falso) !== lc(p) && st.mtimeMs > x.fecha - 60e3);
+  if (!vivos.length) return;
+  probando = true;
+  try {
+    const c = await cancionDe(p, r); if (!c) return;
+    for (const x of vivos) {
+      if (!parejaN(c.artista, x.artista) || !parejaN(c.titulo, x.titulo)) continue;
+      const i = db.reemplazos.indexOf(x);
+      let sf = null; try { sf = await fsp.stat(x.falso) } catch {}
+      if (sf && sf.size !== x.size) { log(`Revisar: el falso ${x.falso} cambió de tamaño; no se borró`); db.reemplazos.splice(i, 1); guardar(); continue }
+      if (sf) { if (!papelera) return; try { await papelera(x.falso) } catch (e) { log(`Revisar: no se pudo mandar a la Papelera ${x.falso}: ${e.message}`); continue } }
+      db.reemplazos.splice(i, 1);
+      for (const [k, a] of Object.entries(db.arch)) if (lc(a.p) === lc(x.falso) || a.apartado && lc(a.apartado) === lc(x.falso)) delete db.arch[k];
+      db.apartados = db.apartados.filter(a => lc(a.a) !== lc(x.falso));
+      db.cambiados.unshift({ nombre: x.nombre, nuevo: path.basename(p), papelera: !!sf, fecha: new Date().toISOString() }); db.cambiados = db.cambiados.slice(0, 100);
+      guardar(); log(`Revisar: llegó una buena (${p}); el falso ${x.falso} ${sf ? 'se mandó a la Papelera' : 'ya no estaba'}`); }
+  } finally { probando = false } }
 async function devolver(i) {
   const db = cargar(), x = db.apartados[i]; if (!x) return { code: 404, obj: { error: 'ya no está en la lista' } };
   try { await fsp.access(x.a) } catch { db.apartados.splice(i, 1); guardar(); return { code: 404, obj: { error: 'ese archivo ya no está en _No era esta' } } }
@@ -368,7 +416,7 @@ function sospechosos() {
   const db = cargar(), out = [];
   for (const [k, r] of Object.entries(db.arch)) {
     const malo = ['falso', 'probable', 'hires'].includes(r.veredicto) || r.durMal; if (!malo || r.apartado || db.bien[k] || !permitido(r.p)) continue;
-    out.push({ id: idDe(r.p), clave: k, nombre: path.basename(r.p), size: r.size, zona: r.zona, veredicto: r.veredicto, falso: ['falso', 'probable', 'hires'].includes(r.veredicto),
+    out.push({ id: idDe(r.p), clave: k, buscando: db.reemplazos.some(x => lc(x.falso) === lc(r.p)), nombre: path.basename(r.p), size: r.size, zona: r.zona, veredicto: r.veredicto, falso: ['falso', 'probable', 'hires'].includes(r.veredicto),
       fuerte: r.veredicto === 'falso' || r.veredicto === 'hires' || !!r.durMal, motivo: [r.motivo, r.motivoDur].filter(Boolean).join(' · '), corte: r.corte || 0, khz: r.khz, dur: r.dur, web: r.web || null, t: r.t }) }
   return out.sort((a, b) => b.t - a.t); }
 // Para el aviso en Buscar: nombre y tamano de lo sospechoso
@@ -383,7 +431,9 @@ async function atender(req, res, u) {
   try {
     if (p === '/api/verificar/estado' && m === 'GET') { const db = cargar();
       return enviarJson(res, 200, Object.assign({}, estado, { sospechosos: sospechosos(), revisados: Object.keys(db.arch).length,
-        apartados: db.apartados.slice(0, 100).map((x, i) => ({ i, nombre: x.nombre, motivo: x.motivo, fecha: x.fecha, size: x.size })) })) }
+        apartados: db.apartados.slice(0, 100).map((x, i) => ({ i, nombre: x.nombre, motivo: x.motivo, fecha: x.fecha, size: x.size, buscando: db.reemplazos.some(r => lc(r.falso) === lc(x.a)) })),
+        reemplazos: db.reemplazos.map((x, i) => ({ i, nombre: x.nombre, artista: x.artista, titulo: x.titulo, fecha: new Date(x.fecha).toISOString() })),
+        cambiados: db.cambiados.slice(0, 20) })) }
     if (p === '/api/verificar/revisar' && m === 'POST') { const b = await cuerpo(req) || {}; revisar(b.donde === 'biblioteca' ? 'biblioteca' : 'descargas'); return enviarJson(res, 200, { ok: true }) }
     if (p === '/api/verificar/devolver' && m === 'POST') { if (req.headers['x-ticovibes'] !== '1') return enviarJson(res, 403, { error: 'falta confirmar' });
       const b = await cuerpo(req) || {}; const r = await devolver(+b.i); return enviarJson(res, r.code, r.obj) }
@@ -392,6 +442,9 @@ async function atender(req, res, u) {
       if (!r.curva) { try { await fsp.access(r.p) } catch { return enviarJson(res, 404, { error: 'el archivo ya no está' }) }
         const x = await analizarEnHilo(r.p); if (x.curva) { r.curva = x.curva; r.corte = x.corte || r.corte; r.bitsReales = x.bitsReales; r.huecos = x.huecos; guardar() } }
       return r.curva ? enviarJson(res, 200, { curva: r.curva, corte: r.corte || 0, khz: r.khz || 0, bits: r.bits || 0, bitsReales: r.bitsReales || 0, huecos: r.huecos == null ? null : r.huecos }) : enviarJson(res, 404, { error: 'no se pudo sacar el gráfico' }) }
+    if (p === '/api/verificar/reemplazar' && m === 'POST') { const b = await cuerpo(req) || {}; const r = await pedirReemplazo(b); return enviarJson(res, r.code, r.obj) }
+    if (p === '/api/verificar/reemplazar/cancelar' && m === 'POST') { const b = await cuerpo(req) || {}; const db = cargar();
+      if (!db.reemplazos[+b.i]) return enviarJson(res, 404, { error: 'ya no está en la lista' }); db.reemplazos.splice(+b.i, 1); guardar(); return enviarJson(res, 200, { ok: true }) }
     if (p === '/api/verificar/descartar' && m === 'POST') { const b = await cuerpo(req) || {}; const db = cargar();
       if (!b.clave || !db.arch[b.clave]) return enviarJson(res, 404, { error: 'ya no está en la lista' });
       db.bien[String(b.clave)] = Date.now(); guardar(); log(`Revisar: marcado como bueno ${db.arch[b.clave].p}`); return enviarJson(res, 200, { ok: true }) }
@@ -401,7 +454,7 @@ async function atender(req, res, u) {
 module.exports = function (o) {
   if (o && o.log) log = o.log; if (o && o.etiquetas) etiquetas = o.etiquetas; if (o && o.jsonWeb) jsonWeb = o.jsonWeb;
   if (o && o.raices) raices = o.raices; if (o && o.idDe) idDe = o.idDe; if (o && o.permitido) permitido = o.permitido;
-  if (o && o.enDescargas) enDescargas = o.enDescargas; if (o && o.apartarRutas) apartarRutas = o.apartarRutas; if (o && o.quitarRech) quitarRech = o.quitarRech;
+  if (o && o.enDescargas) enDescargas = o.enDescargas; if (o && o.apartarRutas) apartarRutas = o.apartarRutas; if (o && o.quitarRech) quitarRech = o.quitarRech; if (o && o.papelera) papelera = o.papelera;
   // las descargas nuevas se revisan solas: al minuto de arrancar y despues cada 10 minutos
   if (!E.TV_SIN_REVISAR) { setTimeout(() => revisar('descargas'), 60e3).unref(); setInterval(() => revisar('descargas'), 10 * 60e3).unref() }
   return { atender, sospechosos, paraBuscar, revisar, revisarUna, analizar }; };

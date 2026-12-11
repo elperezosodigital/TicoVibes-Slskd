@@ -643,9 +643,11 @@ async function armarPlan() {
       const aparte = tipo === 'falso' && !c.deNuevos && !dentro(c.f.ruta, MUSIC);
       if (aparte) claros++;
       retenidas.push({ clave: r ? r.clave : '', id: r && !aparte ? r.id || '' : '', corte: r ? r.corte || 0 : 0, khz: r ? r.khz || 0 : 0, curva: r ? r.curva || null : null, bits: r ? r.bits || 0 : 0, bitsReales: r ? r.bitsReales || 0 : 0, huecos: r && r.huecos != null ? r.huecos : null,
-        falsoAudio: !!r && ['falso', 'hires', 'probable'].includes(r.veredicto), tipo, deC: corto(c.f.ruta), nombre: c.f.nombre, aparte,
+        falsoAudio: !!r && ['falso', 'hires', 'probable'].includes(r.veredicto), tipo, deC: corto(c.f.ruta), nombre: c.f.nombre, aparte, ruta: c.f.ruta,
         motivo: tipo === 'pendiente' ? 'Todavía no se revisó el audio (eran muchas); se revisa en la próxima vuelta' : r.motivo || '' });
       canciones.splice(i--, 1); }
+    // si mientras tanto llego una version buena, el falso ya se fue a la Papelera: no se muestra
+    for (let i = retenidas.length - 1; i >= 0; i--) { if (!(await existe(retenidas[i].ruta))) retenidas.splice(i, 1); else delete retenidas[i].ruta }
     if (claros && verificarAhora) setTimeout(() => { try { verificarAhora() } catch {} }, 1000); }
   // ---- ETIQUETAS: comparar con iTunes/Deezer (solo FLAC, que es lo que se puede reescribir sin tocar el audio) ----
   let consultas = 0;
@@ -944,4 +946,4 @@ async function atender(req, res, u) {
   } catch (e) { log('Ordenar, error: ' + (e && e.stack || e)); return enviarJson(res, 500, { error: 'error interno: ' + (e && e.message) }) } }
 
 module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; if (opciones && opciones.carpetas) carpetasRedes = opciones.carpetas;
-  return { atender, etiquetas, jsonWeb, usarVerificar: (f, ahora) => { verificarUna = f; verificarAhora = ahora }, registros: REGISTROS, soulseek: SOULSEEK, origenesAhora: async () => { const extra = await actualizarOrigenes(); return { extra, fuera: [...FUERA] } } }; };
+  return { atender, etiquetas, jsonWeb, aPapelera, usarVerificar: (f, ahora) => { verificarUna = f; verificarAhora = ahora }, registros: REGISTROS, soulseek: SOULSEEK, origenesAhora: async () => { const extra = await actualizarOrigenes(); return { extra, fuera: [...FUERA] } } }; };

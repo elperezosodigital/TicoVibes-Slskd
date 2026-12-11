@@ -437,10 +437,13 @@ try{history.replaceState({s:'listas'},'')}catch(e){}
 
 
 /* ---------- biblioteca y listas ---------- */
-async function cargarLib(nuevo){const l=arr(await api('/lib'+(nuevo?'?nuevo=1':'')));LIB=new Map();for(const x of l){const k=baseT(x.t);if(!LIB.has(k))LIB.set(k,[]);LIB.get(k).push(norm(x.a))}}
+let LIBART=new Set(); // carpetas de artistas que hay en Music
+async function cargarLib(nuevo){const l=arr(await api('/lib'+(nuevo?'?nuevo=1':'')));LIB=new Map();LIBART=new Set();for(const x of l){const k=baseT(x.t);if(!LIB.has(k))LIB.set(k,[]);LIB.get(k).push(norm(x.a));if(norm(x.a))LIBART.add(norm(x.a))}}
 function estado(s){
   const fs=LIB.get(baseT(s.t)); const as=arts(s.a);
   if(fs&&fs.some(f=>as.some(a=>f.includes(a)||a.includes(f))))return['ok','Ya está'];
+  /* Renglón sin «Artista - Canción» (solo un nombre, como "Shakira"): ya está si Music tiene una carpeta de ese artista o una canción con ese nombre */
+  if(!as.length&&norm(s.t)&&(LIBART.has(norm(s.t))||fs))return['ok','Ya está'];
   const m=MINE[keyOf(s)];
   if(m){const x=XFERS.find(f=>f.filename==m.filename&&f.username==m.username);
     if(x){if(/Succeeded/.test(x.state))return['dl','Descargado'];if(/Errored|Rejected|Failed|Cancelled|TimedOut/.test(x.state))return['falta','Falló'];

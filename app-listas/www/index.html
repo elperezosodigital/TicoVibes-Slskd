@@ -126,6 +126,10 @@ nav svg{width:28px;height:28px}
 .arch .det1{border-radius:12px;margin-top:8px}
 .noera{background:#e5484d;color:#fff;width:100%;margin-top:14px}
 .rechav{font-size:12.5px;color:#e5484d;font-weight:700;margin-top:3px;white-space:normal}.rechav.suave{color:#f0a35e}.yabaj{font-size:12.5px;color:var(--acc);font-weight:600;margin-top:3px}
+.exv{width:calc(100% - 32px);margin:0 16px 12px}
+.exg{font-size:13px;font-weight:700;opacity:.7;margin:18px 4px 6px;text-transform:uppercase;letter-spacing:.04em}
+.exf .l1{padding-left:28px}.exf .l1 .t{font-size:14px}.exf{background:var(--card2)}
+.exaqui .l1>.tx>.t{color:var(--acc)}
 .l1.rech .t{opacity:.6;text-decoration:line-through;text-decoration-color:rgba(229,72,77,.7)}
 .rev{background:var(--card);border-radius:22px;padding:12px 16px;margin:0 0 12px}.rev .t{font-weight:700}.rvf{display:block;padding:9px 0;border-top:1px solid rgba(255,255,255,.08)}.rvs{font-size:13px;font-weight:700;opacity:.7;margin:12px 0 2px;text-transform:uppercase;letter-spacing:.04em}.rev .m{font-size:12.5px;opacity:.85;white-space:normal}.rvf .row{margin-top:6px}.rev button{padding:7px 12px;font-size:14px}
 .oirbtn{display:flex;gap:8px;margin-top:10px}.oirbtn button{flex:1;padding:9px 10px;font-size:15px}
@@ -297,6 +301,11 @@ main .acciones button.pri{background:var(--acc)}
   <div class="top"><button class="listo" id="vaListo">Listo</button></div>
   <h1 style="margin-top:4px">Bajar varias</h1>
   <div id="vaCuerpo"></div>
+</div></div>
+<div class="panel" id="explo"><div class="hoja">
+  <div class="top"><button class="listo" id="exListo">Listo</button></div>
+  <h1 style="margin-top:4px;word-break:break-word" id="exTit">Archivos</h1>
+  <div id="exCuerpo"></div>
 </div></div>
 <div class="toast" id="toast"></div>
 
@@ -1111,7 +1120,8 @@ function detalle(r){const S=r.red=='slsk',T=TORR(r.red),fil=[];const add=(k,v)=>
   if(r.fecha){const d=new Date(r.fecha);add('Publicado',isNaN(d)?r.fecha:d.toLocaleDateString('es-CR',{dateStyle:'medium'}))}add('Sitio',r.sitio);
   const sabidos=new Set('n fn dir red u carpeta ext ll bd sr br len size free ql spd fuentes libre ya k key sid pares archivos fecha sitio'.split(' '));
   for(const k in r)if(!sabidos.has(k)&&!k.startsWith('_')&&['string','number','boolean'].includes(typeof r[k]))add(k,String(r[k]));
-  return `<div class="det1">${fil.map(([k,v])=>`<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>`+(rj?`<button data-quitarrech="${esc(r.key)}" style="width:calc(100% - 32px);margin:0 16px 12px">Quitar este aviso (sí sirve)</button>`:'')}
+  const fn0=S?(r.fn||(r.lista&&r.lista[0]&&r.lista[0].filename)||''):'';
+  return `<div class="det1">${fil.map(([k,v])=>`<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>`+(S&&r.u?`<button class="exv" data-explorar="${esc(r.u)}" data-fn="${esc(fn0)}">📂 Ver todo lo que comparte ${esc(r.u)}</button>`:'')+(rj?`<button data-quitarrech="${esc(r.key)}" style="width:calc(100% - 32px);margin:0 16px 12px">Quitar este aviso (sí sirve)</button>`:'')}
 function pintarTodas(){const o=TODAS;if(!o){$('#resultados').innerHTML=ALB_LISTA?'':`<div class="empty">${MODO_ALB?'Escriba artista y álbum y toque Buscar.':'Busque una canción o tóquela en la lista.'}</div>`;return}
   const rs=listaTodas().slice(0,150);
   $('#resultados').innerHTML=rs.length?'<div class="lista1">'+rs.map(r=>filaRes(r,o)).join('')+'</div>'
@@ -1153,6 +1163,77 @@ function htmlP2PDL(pd){if(!pd.length)return'';const oir=x=>x.estado=='listo'?`<d
   const canc=x=>x.estado!='listo'&&x.id&&['airdc','qbt','amule'].includes(x.red)?botonCancelar('p|'+x.red+'|'+x.id,'p'+PDL.indexOf(x)):'';
   return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${x.estado=='bajando'&&x.pct<100?x.pct+'% de ':''}${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}${infoP2P(x)}${x.estado=='fallo'||sinFuentes(x)?botonSiguiente(cancionP2P(x),'p'+PDL.indexOf(x)):''}${oir(x)}${canc(x)}</div>`).join('')}
 setInterval(()=>{if($('#s-buscar').classList.contains('on')||$('#s-desc').classList.contains('on'))cargarRedes()},60000);
+
+/* ---------- Explorar los archivos de un usuario de Soulseek ----------
+   Desde los detalles de un resultado de Soulseek: "📂 Ver todo lo que comparte X". Solo mira (/api/explorar).
+   Cada carpeta con música se puede abrir; bajar la carpeta entera o una canción lleva dos toques, como todo. */
+let EX=null;
+const exKey=(d,n)=>n==null?'d|'+d:'f|'+d+'|'+n;
+function exResumen(c){const p=[c.k+(c.k==1?' canción':' canciones')];
+  p.push((c.ext||'').toUpperCase()+(c.ll&&c.bd?' '+c.bd+'/'+(c.sr?c.sr/1000:'?'):''));if(c.dur)p.push(mm(Math.round(c.dur)));
+  p.push(c.size>=1073741824?(c.size/1073741824).toFixed(1)+' GB':mb(c.size));return p.join(' · ')}
+function abrirExplorar(u,fn,otra){const ps=String(fn||'').split(/[\\/]/);
+  EX={u,dirFn:ps.slice(0,-1).join('\\'),fn:ps.pop()||'',estado:'buscando',prog:0,seg:0,carpetas:[],filtro:'',abierta:null,fs:{},conf:null,ok:{},mostrar:60,msg:''};
+  $('#exTit').textContent=u;$('#explo').classList.add('on');pintarExplorar();seguirExplorar(EX,otra)}
+async function seguirExplorar(x,otra){for(let k=0;EX===x;k++){let v;
+    try{v=await api('/api/explorar?u='+encodeURIComponent(x.u)+(otra&&!k?'&otra=1':''))}
+    catch(e){if(EX!==x)return;if(e.status==429&&k<60){x.msg='Esperando turno: ya está viendo los archivos de otro usuario…';pintarExplorar();await dormir(5000);continue}
+      x.estado='error';x.error=msgErr(e)||'No se pudo pedir la lista';pintarExplorar();return}
+    if(EX!==x)return;x.msg='';
+    if(v.estado=='buscando'){x.prog=v.prog||0;x.seg=v.seg||0;pintarExplorar();await dormir(2000);continue}
+    if(v.estado=='error'){x.estado='error';x.error=v.error;pintarExplorar();return}
+    x.estado='listo';x.sep=v.sep||'\\';x.bloqueadas=v.bloqueadas||0;x.cortado=v.cortado;
+    const dirN=x.dirFn.split(/[\\/]/).join(x.sep),padre=dirN.split(x.sep).slice(0,-1).join(x.sep);x.dirN=dirN;
+    x.carpetas=arr(v.carpetas).map(c=>Object.assign(c,{_g:c.d===dirN?0:padre&&c.padre===padre?1:2}));
+    x.carpetas.sort((a,b)=>a._g-b._g);
+    if(x.carpetas.some(c=>c._g===0)){x.abierta=dirN;exArchivos(x,dirN)}
+    pintarExplorar();return}}
+async function exArchivos(x,d){if(x.fs[d])return x.fs[d];
+  const v=await api('/api/explorar/carpeta?u='+encodeURIComponent(x.u)+'&d='+encodeURIComponent(d));x.fs[d]=arr(v.fs);if(EX===x)pintarExplorar();return x.fs[d]}
+function exFila(x,c){const k=exKey(c.d),ab=x.abierta===c.d,ok=x.ok[k],conf=x.conf===k,fs=x.fs[c.d];
+  let h=`<div class="l1 ${ab?'abierto':''}" data-exd="${esc(c.d)}"><div class="tx"><div class="t">${esc(c.n||c.d)}</div><div class="a">${esc(exResumen(c))}${c.padre?' · '+esc(c.padre.split(x.sep).slice(-2).join(' › ')):''}</div></div>
+    <button class="dl1 ${conf?'pri':''}" data-exdl="${esc(c.d)}" ${ok?'disabled':''} aria-label="Bajar la carpeta entera">${ok?'✓':conf?'¿Bajar '+c.k+'?':'↓'}</button></div>`;
+  if(ab){h+='<div class="exf">'+(fs?fs.map(f=>{const kf=exKey(c.d,f.n),okf=x.ok[kf]||ok,cf=x.conf===kf,aqui=c.d===x.dirN&&f.n===x.fn;
+      return `<div class="l1 ${aqui?'exaqui':''}"><div class="tx"><div class="t">${aqui?'📍 ':''}${esc(f.n)}</div><div class="a"><b class="${f.ll?'ll':''}">${esc((f.ext||'').toUpperCase()+(f.ll?(f.bd?' '+f.bd+'/'+(f.sr?f.sr/1000:'?'):''):(f.br?' '+f.br:'')))}</b>${f.len?' · '+mm(Math.round(f.len)):''} · ${mb(f.size||0)}</div></div>
+        <button class="dl1 ${cf?'pri':''}" data-exfd="${esc(c.d)}" data-exfn="${esc(f.n)}" ${okf?'disabled':''} aria-label="Bajar esta canción">${okf?'✓':cf?'¿Sí?':'↓'}</button></div>`}).join('')
+      :'<div class="l1"><div class="spin"></div><div class="tx"><div class="a">Abriendo la carpeta…</div></div></div>')+'</div>'}
+  return h}
+function pintarExplorar(){const el=$('#exCuerpo'),x=EX;if(!x){el.innerHTML='';return}
+  if(x.estado=='buscando'){el.innerHTML=`<div class="busc"><div class="row" style="gap:10px"><div class="spin"></div><span>Pidiéndole a <b style="display:inline">${esc(x.u)}</b> la lista de lo que comparte…${x.prog?' '+x.prog+' %':''}${x.seg?' · '+x.seg+' s':''}</span></div></div>
+    <div class="hint">${esc(x.msg||'Si comparte muchísimo puede tardar un par de minutos. No se baja nada todavía.')}</div>`;return}
+  if(x.estado=='error'){el.innerHTML=`<div class="busc">No se pudo ver lo que comparte.<b>${esc(x.error||'')}</b></div><button id="exOtra" style="width:100%;margin-top:12px">Probar otra vez</button>`;return}
+  const q=norm(x.filtro||''),cs=q?x.carpetas.filter(c=>norm(c.d).includes(q)):x.carpetas,vis=cs.slice(0,x.mostrar);
+  const tit=['Donde está la canción','En la misma carpeta','Todo lo demás'];let g=-1,h='',abierto=false;
+  for(const c of vis){if(!q&&c._g!==g){if(abierto)h+='</div>';g=c._g;h+=`<div class="exg">${tit[g]}</div><div class="lista1">`;abierto=true}
+    else if(q&&!abierto){h+='<div class="lista1">';abierto=true}h+=exFila(x,c)}
+  if(abierto)h+='</div>';
+  const total=x.carpetas.reduce((t,c)=>t+c.k,0);
+  if($('#exFiltro')&&document.activeElement===$('#exFiltro')){$('#exLista').innerHTML=(h||'<div class="empty">Ninguna carpeta tiene ese nombre.</div>')+(cs.length>vis.length?`<button id="exMas" class="link">Mostrar más (${cs.length-vis.length})</button>`:'');return}
+  el.innerHTML=`<div class="hint" style="margin:6px 4px 10px">${x.carpetas.length} carpeta${x.carpetas.length==1?'':'s'} con música · ${total} canciones${x.bloqueadas?` · ${x.bloqueadas} carpeta${x.bloqueadas==1?'':'s'} privada${x.bloqueadas==1?'':'s'} (no se pueden ver)`:''}${x.cortado?' · son tantas que solo se muestran las primeras':''}. Toque una carpeta para ver sus canciones; ↓ baja la carpeta entera (dos toques).</div>
+    <input id="exFiltro" placeholder="Buscar carpeta (artista, álbum…)" value="${esc(x.filtro||'')}" autocomplete="off">
+    ${x.msg?`<div class="hint">${esc(x.msg)}</div>`:''}<div id="exLista">${h||(x.carpetas.length?'<div class="empty">Ninguna carpeta tiene ese nombre.</div>':'<div class="empty">No comparte música (o no deja verla).</div>')}${cs.length>vis.length?`<button id="exMas" class="link">Mostrar más (${cs.length-vis.length})</button>`:''}</div>`}
+async function exPedir(x,lista,k){x.conf=null;pintarExplorar();
+  try{await api('/api/v0/transfers/downloads/'+encodeURIComponent(x.u),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(lista)});
+    x.ok[k]=1;x.msg=`✓ Pedida${lista.length==1?'':'s'} ${lista.length} canci${lista.length==1?'ón':'ones'}. Están en Descargas.`;toast('Agregada a descargas')}
+  catch(err){x.msg='No se pudo pedir: '+(msgErr(err)||'error')}
+  if(EX===x)pintarExplorar()}
+function exConfirmar(x,k){x.conf=k;pintarExplorar();setTimeout(()=>{if(EX===x&&x.conf===k){x.conf=null;pintarExplorar()}},4000)}
+document.addEventListener('click',e=>{const b=e.target.closest('button[data-explorar]');if(b){e.stopPropagation();abrirExplorar(b.dataset.explorar,b.dataset.fn)}},true);
+$('#exCuerpo').oninput=e=>{if(e.target.id=='exFiltro'&&EX){EX.filtro=e.target.value;EX.mostrar=60;pintarExplorar()}};
+$('#exCuerpo').onclick=async e=>{const x=EX;if(!x)return;
+  if(e.target.id=='exOtra'){abrirExplorar(x.u,x.dirFn+'\\'+x.fn,true);return}
+  if(e.target.id=='exMas'){x.mostrar+=60;$('#exFiltro')&&$('#exFiltro').blur();pintarExplorar();return}
+  const bd=e.target.closest('button[data-exdl]');
+  if(bd){const d=bd.dataset.exdl,k=exKey(d);if(x.ok[k])return;if(x.conf!==k){exConfirmar(x,k);return}
+    bd.disabled=true;bd.textContent='Pidiendo…';let fs;try{fs=await exArchivos(x,d)}catch(err){x.conf=null;x.msg='No se pudo abrir la carpeta: '+(msgErr(err)||'error');pintarExplorar();return}
+    await exPedir(x,fs.map(f=>({filename:d+x.sep+f.n,size:f.size})),k);return}
+  const bf=e.target.closest('button[data-exfd]');
+  if(bf){const d=bf.dataset.exfd,n=bf.dataset.exfn,k=exKey(d,n);if(x.ok[k]||x.ok[exKey(d)])return;if(x.conf!==k){exConfirmar(x,k);return}
+    const f=(x.fs[d]||[]).find(f=>f.n===n);if(!f)return;bf.disabled=true;bf.textContent='…';await exPedir(x,[{filename:d+x.sep+n,size:f.size}],k);return}
+  const f=e.target.closest('.l1[data-exd]');
+  if(f){const d=f.dataset.exd;x.abierta=x.abierta===d?null:d;$('#exFiltro')&&$('#exFiltro').blur();pintarExplorar();if(x.abierta)exArchivos(x,d).catch(err=>{x.msg='No se pudo abrir la carpeta: '+(msgErr(err)||'error');x.abierta=null;pintarExplorar()})}};
+$('#exListo').onclick=()=>{$('#explo').classList.remove('on');EX=null};
+$('#explo').onclick=e=>{if(e.target.id=='explo')$('#exListo').click()};
 
 /* ---------- Escuchar lo bajado y "No era esta" ----------
    Escuchar: el servidor busca el archivo ya bajado y la pagina lo toca, con sus etiquetas, duracion, bits y kHz.

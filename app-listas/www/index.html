@@ -767,7 +767,11 @@ const enBib=k=>UBI[k]&&(UBI[k].lugar=='biblioteca'||UBI[k].lugar=='duplicados');
 function pintarDescargas(xs,pd){
   const libS=xs.filter(x=>/Succeeded/.test(x.state)&&enBib(clave('s',x))), libP=pd.filter(x=>x.estado=='listo'&&enBib(clave('p',x)));
   xs=xs.filter(x=>!libS.includes(x));pd=pd.filter(x=>!libP.includes(x));
-  const slsk=xs.map(x=>{const k=XFERS.indexOf(x);const mal=FALLO.test(x.state);
+  /* Las fallidas de una misma carpeta (un álbum) van juntas en un solo renglón */
+  const grp=new Map();for(const x of xs)if(FALLO.test(x.state)){const g=carpetaDe(x);if(!grp.has(g))grp.set(g,[]);grp.get(g).push(x)}
+  for(const [g,v] of grp)if(v.length<2)grp.delete(g);const hechos=new Set();
+  const slsk=xs.map(x=>{const g=FALLO.test(x.state)&&carpetaDe(x);if(g&&grp.has(g)){if(hechos.has(g))return'';hechos.add(g);return htmlAlbFallo(g,grp.get(g),xs)}
+    const k=XFERS.indexOf(x);const mal=FALLO.test(x.state);
     return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}${infoSlsk(x)}
     ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>${botonSiguiente(cancionDe(x),'s'+k)}`:''}
     ${/Succeeded/.test(x.state)?`<div class="oirbtn"><button data-oir="s${k}">▶ Escuchar</button></div>`:''}
@@ -791,10 +795,32 @@ async function cancelarDescarga(b){const k=b.dataset.ck,cod=b.dataset.canc;
     toast('Descarga cancelada'+(s?': la canción volvió a Faltan':''))}
   catch(err){toast(msgErr(err)||'No se pudo cancelar')}
   cargarDescargas();if(LIST.length)pintarLista()}
+/* ---------- Álbumes que fallaron: un renglón por carpeta, Reintentar las que fallaron o Buscar el álbum completo (modo 💿) ---------- */
+const carpetaDe=x=>x.username+'|'+x.filename.split(/[\\/]/).slice(0,-1).join('\\');
+const GENERICA=/^(@@\w+|music|musica|música|mp3|flac|audio|albums?|álbumes|downloads?|descargas|complete|completed|shared?|compartid[ao]s?|soulseek|incoming|[a-z]:)$/i;
+function albumDeRuta(fn){const ps=fn.split(/[\\/]/).slice(0,-1);let i=ps.length-1;if(i>0&&/^(cd|dis[ck]o?|disk)\s*\d+$/i.test(ps[i].trim()))i--;
+  const limpia=t=>String(t||'').replace(/[\[\(\{][^\]\)\}]*[\]\)\}]/g,' ').replace(/\b(flac|mp3|wav|web|cd|vinyl|24bit|16bit|24-\d+|16-\d+|lossless|hi-?res|320|v0)\b/ig,' ').replace(/^\s*(19|20)\d{2}\s*[-–.]\s*/,'').replace(/[_]+/g,' ').replace(/\s+/g,' ').trim();
+  const alb=limpia(ps[i]);const art=i>0&&!GENERICA.test(ps[i-1].trim())?limpia(ps[i-1]):'';
+  if(/\s[-–]\s/.test(alb))return alb.replace(/\s[-–]\s/,' ');
+  return (art&&!alb.toLowerCase().includes(art.toLowerCase())?art+' '+alb:alb).trim()}
+let ALBRE=null;
+function htmlAlbFallo(g,v,xs){const x0=v[0],dir=x0.filename.split(/[\\/]/).slice(-2,-1)[0]||'',tot=xs.filter(x=>carpetaDe(x)==g).length,q=albumDeRuta(x0.filename),c=ALBRE===g;
+  return `<div class="res"><div class="t">💿 ${esc(dir)}</div><div class="row"><span class="a" style="flex:1;white-space:normal">de ${esc(x0.username)} · ${v.length} de ${tot} canciones fallaron · ${mb(v.reduce((t,x)=>t+(x.size||0),0))}</span><span class="badge falta">Falló</span></div>
+    <div class="dinfo" style="white-space:normal">${[...v].sort((a,b)=>a.filename.localeCompare(b.filename,'es',{numeric:true})).map(x=>esc(x.filename.split(/[\\/]/).pop().replace(/\.[^.]+$/,''))).join(' · ')}</div>
+    <div class="row" style="margin-top:10px"><button data-albre="${esc(g)}" class="${c?'pri':''}" style="flex:1">${c?`¿Sí? Pedir las ${v.length} otra vez`:`Reintentar las ${v.length}`}</button><button data-albbus="${esc(q)}" style="flex:1">🔎 Buscar el álbum</button></div></div>`}
+async function reintentarAlbum(b){const g=b.dataset.albre;if(ALBRE!==g){ALBRE=g;cargarDescargas();setTimeout(()=>{if(ALBRE===g){ALBRE=null;cargarDescargas()}},4000);return}
+  ALBRE=null;b.disabled=true;b.textContent='Pidiendo…';const v=XFERS.filter(x=>FALLO.test(x.state)&&carpetaDe(x)==g);let ok=0;
+  for(const x of v){try{if(x.id)await api(`/api/v0/transfers/downloads/${encodeURIComponent(x.username)}/${x.id}`,{method:'DELETE'})}catch(e){}}
+  try{await api('/api/v0/transfers/downloads/'+encodeURIComponent(v[0].username),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v.map(x=>({filename:x.filename,size:x.size})))});ok=v.length}catch(e){}
+  toast(ok?`Se pidieron de nuevo las ${ok}`:'No se pudo reintentar; pruebe Buscar el álbum');cargarDescargas()}
+function buscarAlbumDesde(q){MODO_ALB=true;store('tv-modo-album',true);$('#modoAlbum').classList.add('on');$('#q').placeholder='Artista y álbum';
+  fromSong=null;OIDO_RES=null;pintarOido();$('#q').value=q;go('buscar');elegirAlbum()}
 function cancionDe(x){for(const s of LIST){const m=MINE[keyOf(s)];if(m&&m.filename==x.filename&&m.username==x.username)return s}return null}
 $('#descargas').onclick=async e=>{
   const bc=e.target.closest('button[data-canc]'); if(bc){cancelarDescarga(bc);return}
   const bs=e.target.closest('button[data-sig]'); if(bs){probarSiguiente(bs);return}
+  const ar=e.target.closest('button[data-albre]'); if(ar){reintentarAlbum(ar);return}
+  const ab=e.target.closest('button[data-albbus]'); if(ab){buscarAlbumDesde(ab.dataset.albbus);return}
   const bo=e.target.closest('button[data-oir]'); if(bo){abrirOir(bo.dataset.oir,false);return}
   const re=e.target.closest('button[data-re]'); if(re){const x=XFERS[+re.dataset.re];if(!x)return;re.disabled=true;re.textContent='Pidiendo…';
     try{if(x.id)await api(`/api/v0/transfers/downloads/${encodeURIComponent(x.username)}/${x.id}`,{method:'DELETE'})}catch(err){}

@@ -463,7 +463,7 @@ function estado(s){
 let LISTAS=[],LISTA='';
 async function cargarListas(){LISTAS=arr(await api('/listas'));const prev=store('tv-lista');
   LISTA=prev&&LISTAS.includes(prev)?prev:(LISTAS[0]||''); await abrirLista()}
-async function abrirLista(){if(BT)BT.parar=true;for(const k in OPEN)delete OPEN[k];const n=LISTA;store('tv-lista',n);LIST=n?arr(await api('/listas/'+encodeURIComponent(n))):[];pintarLista();retomarLupas()}
+async function abrirLista(){if(BT){BT.pausa=true;BT.parar=true;BT=null}for(const k in OPEN)delete OPEN[k];const n=LISTA;store('tv-lista',n);LIST=n?arr(await api('/listas/'+encodeURIComponent(n))):[];pintarLista();retomarLupas();seguirBT()}
 function pintarLista(){
   const q=norm($('#filtro').value); let c={ok:0,falta:0,dl:0}; const rows=[];
   for(const s of LIST){const [cl0,tx]=estado(s);const k=keyOf(s);
@@ -917,16 +917,31 @@ function opciones(i){const o=OPEN[i];if(!o)return[];const k=keyOf(LIST[i]);
 const lista4=i=>candidata(i)&&OPEN[i]&&(OPEN[i].done||OPEN[i].slDone)&&opciones(i).length>0; // lista apenas termina Soulseek; lo de otras redes se suma después
 
 /* --- Buscar todas las que faltan: le pone la lupa a cada una, pocas a la vez (el servidor igual las hace en fila) --- */
-const BT_A_LA_VEZ=20; // Soulseek igual va a como mucho 30 por minuto: lo pone la fila del servidor
+/* Hernán: tandas de 5 cada 11 segundos (unas 27 por minuto, debajo del tope de 30 de la fila del servidor).
+   Si ya hay 20 buscando todavía (Soulseek lento), la tanda espera a que se libere lugar. */
+const BT_TANDA=5, BT_CADA=11000, BT_MAX=20;
 const enFilaBT=s=>!!(BT&&!BT.parar&&BT.cola.includes(keyOf(s)));
-async function empezarBT(){if(BT)return;
-  const idx=LIST.map((s,i)=>i).filter(i=>candidata(i)&&!OPEN[i]);
-  if(!idx.length){toast('Todas las que faltan ya tienen su búsqueda');return}
-  const b=BT={cola:idx.map(i=>keyOf(LIST[i])),total:idx.length,hechas:0,parar:false,lista:LISTA};cargarRech();pintarLista();
-  const trabajar=async()=>{while(BT===b&&!b.parar&&b.cola.length){const k=b.cola.shift();const i=LIST.findIndex(s=>keyOf(s)==k);
-    if(i>=0&&!OPEN[i]&&candidata(i)&&LISTA===b.lista){try{const pr=buscarAqui(i,true),o=OPEN[i];await (o&&o.slP||pr)}catch(e){}}
-    b.hechas++;if(BT===b)pintarLista()}};
-  await Promise.all(Array.from({length:BT_A_LA_VEZ},trabajar));
+/* Hernán: no se detiene nunca hasta buscarlas todas, salvo que toque otra vez el mismo botón.
+   Lo que falta se guarda en el celular (tv-bt): si recarga la página o cambia de lista y vuelve, sigue donde iba. */
+function guardarBT(b,lista){const m=store('tv-bt')||{},l=b?b.lista:lista;if(!l&&l!=='')return;
+  if(b&&b.cola.length)m[l]={cola:b.cola,total:b.total,hechas:b.hechas,t:Date.now()};else delete m[l];store('tv-bt',m)}
+function seguirBT(){const m=store('tv-bt')||{},g=m[LISTA];if(!g||BT)return;if(!arr(g.cola).length){guardarBT(null,LISTA);return}empezarBT(g)}
+async function empezarBT(g){if(BT)return;
+  let cola,total,hechas=0;
+  if(g){cola=arr(g.cola);total=g.total||cola.length;hechas=g.hechas||0}
+  else{const idx=LIST.map((s,i)=>i).filter(i=>candidata(i)&&!OPEN[i]);
+    if(!idx.length){toast('Todas las que faltan ya tienen su búsqueda');return}
+    cola=idx.map(i=>keyOf(LIST[i]));total=idx.length}
+  const b=BT={cola,total,hechas,activas:0,parar:false,pausa:false,lista:LISTA};guardarBT(b);cargarRech();pintarLista();if(g)toast(`Sigo buscando las que faltan: van ${Math.min(hechas,total)} de ${total}`);
+  const una=async i=>{b.activas++;try{const pr=buscarAqui(i,true),o=OPEN[i];await (o&&o.slP||pr)}catch(e){}b.activas--;b.hechas++;if(BT===b)pintarLista()};
+  const vuelo=[];
+  while(BT===b&&!b.parar&&b.cola.length){let n=0;
+    while(n<BT_TANDA&&b.cola.length&&b.activas<BT_MAX){const k=b.cola.shift();const i=LIST.findIndex(s=>keyOf(s)==k);
+      if(i>=0&&!OPEN[i]&&candidata(i)&&LISTA===b.lista){vuelo.push(una(i));n++}else b.hechas++}
+    if(BT===b){pintarLista();if(!b.parar)guardarBT(b)}
+    if(b.cola.length)for(const t=Date.now();Date.now()-t<BT_CADA&&BT===b&&!b.parar;)await dormir(500)}
+  await Promise.all(vuelo);
+  if(!b.pausa)guardarBT(null,b.lista); // terminó o la detuvo: ya no se retoma. Si solo cambió de lista, queda guardada
   if(BT===b){BT=null;if(!b.parar){const n=LIST.map((s,i)=>i).filter(lista4).length;toast(n?`Listo: ${n} con resultados. Toque Repasar`:'Listo: terminó de buscar')}pintarLista()}}
 function accionesHTML(){if(!LIST.length)return'';const cand=LIST.map((s,i)=>i).filter(candidata);
   const sin=cand.filter(i=>!OPEN[i]).length,listas=cand.filter(lista4).length;let h='';
@@ -935,7 +950,7 @@ function accionesHTML(){if(!LIST.length)return'';const cand=LIST.map((s,i)=>i).f
   if(listas)h+=`<button class="pri" id="btRepaso">Repasar ${listas}</button><button id="btVarias">Bajar varias</button>`;
   return h?`<div class="acciones">${h}</div>`:''}
 $('#stats').addEventListener('click',e=>{
-  if(e.target.closest('#btTodas')){if(BT){BT.parar=true;BT.cola=[];pintarLista();toast('Detenido: las que ya estaban buscando terminan')}else empezarBT();return}
+  if(e.target.closest('#btTodas')){if(BT){BT.parar=true;BT.cola=[];guardarBT(null,BT.lista);pintarLista();toast('Detenido: las que ya estaban buscando terminan')}else empezarBT();return}
   if(e.target.closest('#btRepaso')){abrirRepaso();return}
   if(e.target.closest('#btVarias')){abrirVarias();return}});
 

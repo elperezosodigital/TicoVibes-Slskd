@@ -344,6 +344,23 @@ async function albumDeCancion(artista, titulo) {
   if (cand.length) return { sencillo: true, album: cand[0].x.collectionName.replace(ES_SENCILLO, ''), artista: cand[0].x.artistName };
   return null; }
 
+/* Buscar un album entero desde Buscar: lo que escribio (artista y album) -> hasta 8 albumes de iTunes/Deezer para elegir.
+   Solo consulta iTunes/Deezer; no baja nada. Los sencillos ("- Single") quedan al final. */
+async function buscarAlbumes(q) {
+  const t = encodeURIComponent(q), out = [], vistos = new Set(), nq = norm(q);
+  const tapa = u => u ? String(u).replace(/\d+x\d+bb/, '300x300bb') : '';
+  const sumar = x => { const k = norm(x.artista) + '|' + norm(String(x.album).replace(ES_SENCILLO, '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, ''));
+    if (!x.album || vistos.has(k)) return; vistos.add(k);
+    // que tanto se parece a lo que escribio: artista + album juntos dentro de la busqueda (o al reves)
+    const a = norm(x.artista), b = norm(sinFeat(x.album)); x.p = (a && nq.includes(a) ? 2 : 0) + (b && (nq.includes(b) || (a + b).includes(nq) || (b + a).includes(nq)) ? 2 : b && nq.includes(b.slice(0, 6)) ? 1 : 0);
+    x.sencillo = ES_SENCILLO.test(x.album) || (x.pistas > 0 && x.pistas <= 3); out.push(x) };
+  const it = await jsonWeb(`${ITUNES}/search?country=us&limit=15&entity=album&term=${t}`);
+  for (const x of (it && it.results) || []) sumar({ fuente: 'iTunes', album: x.collectionName, artista: x.artistName, anio: String(x.releaseDate || '').slice(0, 4), pistas: x.trackCount || 0, portada: tapa(x.artworkUrl100), explicito: x.collectionExplicitness === 'explicit' });
+  if (out.filter(x => !x.sencillo).length < 3) {
+    const dz = await jsonWeb(`${DEEZER}/search/album?limit=15&q=${t}`);
+    for (const x of (dz && dz.data) || []) sumar({ fuente: 'Deezer', album: x.title, artista: x.artist && x.artist.name, anio: '', pistas: x.nb_tracks || 0, portada: x.cover_medium || '', explicito: !!x.explicit_lyrics }) }
+  return out.filter(x => x.p > 0 || out.length <= 8).sort((a, b) => (a.sencillo - b.sencillo) || (b.p - a.p)).slice(0, 8).map(({ p, ...x }) => x); }
+
 /* ---------- cambiar algo ADENTRO de un FLAC sin tocar el audio (como corregir-etiquetas.ps1) ---------- */
 async function bloquesFlac(ruta) {
   const fd = await fsp.open(ruta, 'r');
@@ -886,6 +903,10 @@ async function atender(req, res, u) {
       if (!a || !t) return enviarJson(res, 400, { error: 'falta artista o canción' });
       const r = await albumDeCancion(principal(a.split(/\s*(?:,|&|\sx\s|\sy\s)\s*/i)[0]), t).catch(() => null);
       return r ? enviarJson(res, 200, r) : enviarJson(res, 404, { error: 'No encontré de qué álbum es esa canción' }) }
+    if (p === '/api/ordenar/albumes' && m === 'GET') {
+      const q = String(u.searchParams.get('q') || '').slice(0, 200).trim();
+      if (!q) return enviarJson(res, 400, { error: 'escriba el artista y el álbum' });
+      return enviarJson(res, 200, await buscarAlbumes(q).catch(() => [])) }
     if (p === '/api/ordenar/ultimo' && m === 'GET') { const r = await ultimo(); return enviarJson(res, 200, r ? resumen(r) : null) }
     if (p === '/api/ordenar/deshacer' && m === 'POST') {
       const b = await cuerpo(req) || {};

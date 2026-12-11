@@ -188,6 +188,8 @@ main #btnOido{flex:none;width:34px;height:34px;padding:0;border-radius:50%;backg
 .oidoRes{display:flex;gap:12px;align-items:center;background:var(--card);border-radius:var(--r);padding:10px 12px;margin:2px 0 10px}
 .oidoRes img,.oidoRes .sinp{width:52px;height:52px;border-radius:10px;object-fit:cover;flex:none;background:var(--card2);display:flex;align-items:center;justify-content:center;font-size:22px}
 .oidoRes .tx{flex:1;min-width:0}.oidoRes .tx b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.oidoRes .tx span{font-size:14px;color:var(--mut)}
+.albRow img,.albRow .sinp{width:46px;height:46px;border-radius:8px;object-fit:cover;flex:none;background:var(--card2);display:flex;align-items:center;justify-content:center;font-size:20px}
+.albCab{display:flex;align-items:center;gap:8px;margin:2px 0 6px}.albCab .hint{flex:1;margin:0;white-space:normal}.albCab button{height:30px;padding:0 12px;font-size:14px}
 .oidoRes .x{background:none;color:var(--mut);font-size:20px;padding:0 4px;height:auto}
 /* Buscar todas, Repaso rápido y Bajar varias */
 .acciones{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
@@ -222,7 +224,7 @@ main .acciones button.pri{background:var(--acc)}
     <div class="row"><input id="q" placeholder="Artista y canción" type="search" enterkeyhint="search"><button id="btnOido" aria-label="Identificar la canción que suena"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><button class="pri" id="btnBuscar">Buscar</button></div>
     <div id="oidoBox"></div>
     <div class="chips" id="redes" style="display:none"></div>
-    <div class="chips"><span class="chip on" id="soloLL">Solo FLAC y WAV</span></div>
+    <div class="chips"><span class="chip on" id="soloLL">Solo FLAC y WAV</span><span class="chip" id="modoAlbum">💿 Álbum entero</span></div>
     <div id="albumBox"></div>
     <div class="hint" id="estadoBusq"></div>
     <div id="resultados"></div>
@@ -604,7 +606,9 @@ const esFlac=r=>r.ext=='flac'||r.ext=='wav'||(!r.ext&&/\b(flac|wav)\b/i.test((r.
 const esFlacSolo=r=>r.ext=='flac'||(!r.ext&&/\bflac\b/i.test((r.n||r.fn||'')+' '+(r.dir||'')));
 let soloLL=true, busq=null, RES=[];
 $('#soloLL').onclick=()=>{soloLL=!soloLL;$('#soloLL').classList.toggle('on',soloLL);pintarRes();if(RED=='todas')estadoTodas()};
-$('#btnBuscar').onclick=()=>{fromSong=null;OIDO_RES=null;pintarOido();buscar()}; $('#q').onkeydown=e=>{if(e.key=='Enter'){fromSong=null;OIDO_RES=null;pintarOido();buscar()}};
+/* Botón Buscar / Enter: con "💿 Álbum entero" encendido primero se elige el álbum (iTunes/Deezer) y luego se buscan carpetas completas */
+function buscarBoton(){fromSong=null;OIDO_RES=null;pintarOido();if(MODO_ALB)elegirAlbum();else{ALB_LISTA=null;buscar()}}
+$('#btnBuscar').onclick=buscarBoton; $('#q').onkeydown=e=>{if(e.key=='Enter')buscarBoton()};
 const OPEN={};
 const qDe=s=>`${s.a.split(/,|&/)[0].trim()} ${s.t.replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]/ig,'')}`.trim();
 /* Las búsquedas van a una cola en el servidor: pocas a la vez para que Soulseek no las frene.
@@ -975,9 +979,12 @@ async function clicP2P(e){const b=e.target.closest('button[data-p]');if(!b)retur
 let TODAS=null;
 /* Album completo: desde una cancion de la lista se averigua su album (iTunes/Deezer) y se busca "Artista Album".
    En Soulseek se juntan los archivos por carpeta para bajar la carpeta entera de una vez. */
-let ALBUM=null,ALBUM_PEND=false;const AUDIO=/\.(flac|wav|mp3|m4a|aiff?|alac|ogg|opus|aac)$/i;
+let ALBUM=null,ALBUM_PEND=false,ALB_LISTA=null,MODO_ALB=!!store('tv-modo-album');const AUDIO=/\.(flac|wav|mp3|m4a|aiff?|alac|ogg|opus|aac)$/i;
 function pintarAlbumBox(){const b=$('#albumBox');if(!b)return;
-  if(ALBUM)b.innerHTML=`<div class="hint" style="white-space:normal">💿 Álbum <b>${esc(ALBUM.album)}</b> · ${esc(ALBUM.artista)}${ALBUM.anio?' · '+esc(ALBUM.anio):''}${ALBUM.pistas?' · '+ALBUM.pistas+' canciones':''}. En Soulseek se muestran carpetas completas.</div>`;
+  if(ALBUM)b.innerHTML=`<div class="albCab"><div class="hint">💿 Álbum <b>${esc(ALBUM.album)}</b>${ALBUM.artista?' · '+esc(ALBUM.artista):''}${ALBUM.anio?' · '+esc(ALBUM.anio):''}${ALBUM.pistas?' · '+ALBUM.pistas+' canciones':''}. Solo se muestran carpetas y torrents con el álbum entero.</div>${ALB_LISTA?'<button id="albOtro">Otro álbum</button>':''}</div>`;
+  else if(ALB_LISTA)b.innerHTML=ALB_LISTA.cargando?'<div class="hint">Buscando qué álbumes hay con ese nombre…</div>'
+    :`<div class="hint" style="white-space:normal">¿Cuál álbum? Toque uno y busco las carpetas completas.</div><div class="lista1">${ALB_LISTA.res.map((x,i)=>`<div class="l1 albRow" data-alb="${i}">${x.portada?`<img src="${esc(x.portada)}" alt="" loading="lazy">`:'<div class="sinp">💿</div>'}<div class="tx"><div class="t">${esc(x.album)}</div><div class="a">${esc(x.artista)}${x.anio?' · '+esc(x.anio):''}${x.pistas?' · '+x.pistas+' canciones':''}${x.sencillo?' · sencillo':''}</div></div></div>`).join('')}
+      <div class="l1 albRow" data-alb="-1"><div class="sinp">🔎</div><div class="tx"><div class="t">Buscar «${esc(ALB_LISTA.q)}» tal como lo escribí</div><div class="a">Carpetas completas en Soulseek y torrents</div></div></div></div>`;
   else if(fromSong)b.innerHTML=`<button id="btnAlbum" style="width:100%;margin-bottom:10px">💿 Buscar el álbum completo de «${esc(fromSong.t)}»</button>`;
   else b.innerHTML=''}
 async function buscarAlbum(){const s=fromSong;if(!s)return;const b=$('#btnAlbum');if(b){b.disabled=true;b.textContent='Buscando de qué álbum es…'}
@@ -986,6 +993,19 @@ async function buscarAlbum(){const s=fromSong;if(!s)return;const b=$('#btnAlbum'
     ALBUM=r;ALBUM_PEND=true;$('#q').value=`${r.artista} ${r.album.replace(/\s*[\(\[][^\)\]]*(deluxe|edition|edición|remaster|expanded|version)[^\)\]]*[\)\]]/ig,'')}`;buscarTodas()}
   catch(err){toast(msgErr(err)||'No encontré de qué álbum es esa canción');pintarAlbumBox()}}
 document.addEventListener('click',e=>{if(e.target.closest('#btnAlbum'))buscarAlbum()});
+$('#modoAlbum').classList.toggle('on',MODO_ALB);$('#q').placeholder=MODO_ALB?'Artista y álbum':'Artista y canción';
+$('#modoAlbum').onclick=()=>{MODO_ALB=!MODO_ALB;store('tv-modo-album',MODO_ALB);$('#modoAlbum').classList.toggle('on',MODO_ALB);$('#q').placeholder=MODO_ALB?'Artista y álbum':'Artista y canción';
+  if(!MODO_ALB){ALB_LISTA=null;if(!fromSong&&ALBUM){ALBUM=null;pintarRes();estadoTodas()}pintarAlbumBox()}else{toast('Escriba artista y álbum y toque Buscar');$('#q').focus()}};
+const sinEdicion=a=>String(a||'').replace(/\s+-\s+(single|ep)$/i,'').replace(/\s*[\(\[][^\)\]]*(deluxe|edition|edición|remaster|expanded|version|versión)[^\)\]]*[\)\]]/ig,'').trim();
+async function elegirAlbum(){const q=$('#q').value.trim();if(!q)return;const yo={q,cargando:true,res:[]};ALB_LISTA=yo;ALBUM=null;TODAS=null;busq=null;
+  $('#estadoBusq').textContent='';pintarAlbumBox();pintarRes();
+  let r=[];try{r=arr(await api('/api/ordenar/albumes?q='+encodeURIComponent(q)))}catch(e){}
+  if(ALB_LISTA!==yo)return;yo.cargando=false;yo.res=r;pintarAlbumBox();
+  if(!r.length)toast('iTunes y Deezer no lo conocen; puede buscarlo tal como lo escribió')}
+function abrirAlbum(i){const L=ALB_LISTA;if(!L||L.cargando)return;const x=i>=0?L.res[i]:{album:L.q,artista:'',anio:'',pistas:0};if(!x)return;
+  ALBUM=x;ALBUM_PEND=true;$('#q').value=i>=0?`${x.artista} ${sinEdicion(x.album)}`:L.q;buscarTodas();window.scrollTo({top:0})}
+document.addEventListener('click',e=>{const f=e.target.closest('.albRow[data-alb]');if(f){abrirAlbum(+f.dataset.alb);return}
+  if(e.target.closest('#albOtro')){ALBUM=null;TODAS=null;busq=null;$('#q').value=ALB_LISTA.q;$('#estadoBusq').textContent='';pintarAlbumBox();pintarRes()}});
 async function buscarTodas(){const q=$('#q').value.trim();if(!q)return;cargarRech().then(()=>{if(TODAS)pintarRes()});const tok={};if(!ALBUM_PEND)ALBUM=null;ALBUM_PEND=false;pintarAlbumBox();
   P2P=null;RES=[];const id=uuid();busq=id;store('tv-busq',{id,q,song:fromSong});
   const redes=REDES.filter(r=>r.instalado&&r.ok);
@@ -1006,13 +1026,13 @@ async function buscarUnaRed(red,q,vivo){const E=TODAS.est;let id;
 function listaTodas(){const o=TODAS,out=[];
   if(ALBUM){const g=new Map();for(const r of o.slsk){const ps=r.fn.split(/[\\/]/),dir=ps.slice(0,-1).join('\\'),k=r.u+'|'+dir;
       if(!AUDIO.test(r.fn))continue;if(!g.has(k))g.set(k,{u:r.u,dir,fs:[]});g.get(k).fs.push(r)}
-    for(const [k,c] of g){if(c.fs.length<2)continue;const f0=c.fs[0];
-      out.push({red:'slsk',key:'slskdir|'+k,carpeta:true,n:c.dir.split('\\').pop()+' · '+c.fs.length+' canciones',dir:c.dir.split('\\').slice(-2,-1)[0]||'',u:c.u,archivos:c.fs.length,
+    for(const [k,c] of g){if(c.fs.length<2)continue;const f0=c.fs[0],tot=ALBUM.pistas||0,nf=c.fs.length;
+      out.push({red:'slsk',key:'slskdir|'+k,carpeta:true,_falta:tot&&nf<tot?1:0,n:(tot?(nf>=tot?'✓ Completo ('+nf+')':nf+' de '+tot):nf+' canciones')+' · '+c.dir.split('\\').pop(),dir:c.dir.split('\\').slice(-2,-1)[0]||'',u:c.u,archivos:c.fs.length,
         lista:c.fs.map(x=>({filename:x.fn,size:x.size})),size:c.fs.reduce((t,x)=>t+(x.size||0),0),len:c.fs.every(x=>x.len>0)?c.fs.reduce((t,x)=>t+x.len,0):0,ext:c.fs.every(x=>x.ext==f0.ext)?f0.ext:'',
         ll:c.fs.every(x=>x.ll),bd:Math.min(...c.fs.map(x=>x.bd||0)),sr:Math.min(...c.fs.map(x=>x.sr||0)),free:f0.free,ql:f0.ql,spd:f0.spd,fuentes:1})}}
   else for(const r of o.slsk)out.push(slskRes(r));
-  for(const red in o.p2p){const b=o.p2p[red];for(const r of b.res)out.push(Object.assign({},r,{red,sid:b.id,key:red+'|'+r.k}))}
-  return ordenRes(out)}
+  for(const red in o.p2p){const b=o.p2p[red];for(const r of b.res)if(!ALBUM||r.carpeta)out.push(Object.assign({},r,{red,sid:b.id,key:red+'|'+r.k}))}
+  const L=ordenRes(out);return ALBUM?L.sort((a,b)=>(a._falta||0)-(b._falta||0)):L}
 const slskRes=r=>Object.assign({},r,{red:'slsk',key:'slsk|'+r.u+'|'+r.fn,n:r.fn.split(/[\\/]/).pop(),dir:r.fn.split(/[\\/]/).slice(-2,-1)[0]||'',fuentes:1,libre:r.free});
 /* Mismo filtro y orden en Buscar y en la lupa: torrent sin semillas al final (casi nunca baja), luego por calidad */
 function ordenRes(rs){const muerto=r=>TORR(r.red)&&!(r.fuentes>0);return rs.filter(r=>!soloLL||esFlac(r)).sort((a,b)=>(muerto(a)-muerto(b))||porCalidad(a,b))}
@@ -1041,7 +1061,7 @@ function detalle(r){const S=r.red=='slsk',T=TORR(r.red),fil=[];const add=(k,v)=>
   const sabidos=new Set('n fn dir red u carpeta ext ll bd sr br len size free ql spd fuentes libre ya k key sid pares archivos fecha sitio'.split(' '));
   for(const k in r)if(!sabidos.has(k)&&!k.startsWith('_')&&['string','number','boolean'].includes(typeof r[k]))add(k,String(r[k]));
   return `<div class="det1">${fil.map(([k,v])=>`<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>`+(rj?`<button data-quitarrech="${esc(r.key)}" style="width:calc(100% - 32px);margin:0 16px 12px">Quitar este aviso (sí sirve)</button>`:'')}
-function pintarTodas(){const o=TODAS;if(!o){$('#resultados').innerHTML='<div class="empty">Busque una canción o tóquela en la lista.</div>';return}
+function pintarTodas(){const o=TODAS;if(!o){$('#resultados').innerHTML=ALB_LISTA?'':`<div class="empty">${MODO_ALB?'Escriba artista y álbum y toque Buscar.':'Busque una canción o tóquela en la lista.'}</div>`;return}
   const rs=listaTodas().slice(0,150);
   $('#resultados').innerHTML=rs.length?'<div class="lista1">'+rs.map(r=>filaRes(r,o)).join('')+'</div>'
     :(Object.values(o.est).every(e=>/listo|no responde/.test(e.txt))?'<div class="empty">Nada que mostrar aquí.</div>':'')}

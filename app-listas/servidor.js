@@ -1,5 +1,6 @@
 // TicoVibes Listas - servidor de la pagina para el celular (Node, sin paquetes extra).
-// Sirve la pagina, lee la biblioteca y las listas, y pasa a slskd SOLO busquedas y descargas que usted pide desde la pagina.
+// Sirve la pagina, lee la biblioteca y las listas, y pasa a slskd SOLO busquedas, descargas que usted pide desde la pagina
+// y (solo para mirar) la lista de archivos de un usuario que usted abre desde un resultado.
 // Para aguantar muchas busquedas: atiende muchas peticiones a la vez, pone las busquedas en una COLA
 // (pocas a la vez y con pausa entre una y otra, para que Soulseek no las frene) y recuerda resultados por 6 horas.
 // No descarga nada solo: las descargas solo salen cuando usted toca "Descargar".
@@ -51,11 +52,11 @@ ordenar.usarVerificar(verificar.revisarUna, () => verificar.revisar('descargas')
 
 /* ---------- hablar con slskd ---------- */
 let token = null, loginEnCurso = null;
-function pedir(method, p, body, headers = {}) {
+function pedir(method, p, body, headers = {}, espera = ESPERA) {
   return new Promise(res => {
     const r = http.request({ host: SLSKD.hostname, port: SLSKD.port || 80, path: p, method,
       headers: Object.assign({ Accept: 'application/json' }, body ? { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': body.length } : {}, headers),
-      timeout: ESPERA, agent: false }, resp => {
+      timeout: espera, agent: false }, resp => {
       const ch = []; resp.on('data', c => ch.push(c));
       resp.on('end', () => res({ code: resp.statusCode, bytes: Buffer.concat(ch) }));
       resp.on('error', () => res({ code: 502, bytes: Buffer.from('{"error":"slskd corto la respuesta"}') })); });
@@ -69,11 +70,11 @@ async function login() {
     if (!token) log(`No se pudo iniciar sesion en slskd (codigo ${r.code})`);
   })().finally(() => { loginEnCurso = null });
   await loginEnCurso; }
-async function slskd(method, p, body) {
+async function slskd(method, p, body, espera) {
   for (let i = 0; i < 2; i++) {
     if (!token) await login();
     if (!token) return { code: 502, bytes: Buffer.from('{"error":"no se pudo entrar a slskd"}') };
-    const r = await pedir(method, p, body, { Authorization: 'Bearer ' + token });
+    const r = await pedir(method, p, body, { Authorization: 'Bearer ' + token }, espera);
     if (r.code === 401 && i === 0) { token = null; continue }
     return r; }
   return { code: 401, bytes: Buffer.from('{"error":"slskd rechazo el usuario"}') }; }
@@ -150,6 +151,9 @@ async function estadoBusqueda(id, respuestas) {
   if (!respuestas && r.code === 200 && real !== id) { const o = json(r.bytes); if (o) { o.id = id; return { code: 200, bytes: Buffer.from(JSON.stringify(o)) } } }
   return r; }
 
+// Ver los archivos que comparte un usuario de Soulseek (solo mirar; bajar sigue siendo con dos toques): explorar.js, bajo /api/explorar
+const explorar = require('./explorar')({ log, slskd, enviarJson: (...a) => enviarJson(...a) });
+
 /* ---------- biblioteca y listas ---------- */
 const EXT = new Set(['.flac', '.mp3', '.m4a', '.wav', '.aac', '.ogg', '.opus', '.aiff']);
 let lib = null, libT = 0, libEnCurso = null;
@@ -196,6 +200,7 @@ async function atender(req, res) {
   if (p === '/api/estadisticas') return estadisticas.atender(req, res, enviarJson);
   if (p.startsWith('/api/actualizar/')) return actualizar.atender(req, res, u);
   if (p.startsWith('/api/verificar/')) return verificar.atender(req, res, u);
+  if (p === '/api/explorar' || p === '/api/explorar/carpeta') return explorar.atender(req, res, u);
   if (p === '/api/identificar' || p.startsWith('/api/identificar/')) return identificar.atender(req, res, u, { enviarJson, leerCuerpo });
   if (p === '/api/v0/searches') {
     if (m !== 'POST') return enviarJson(res, 405, { error: 'no permitido' });

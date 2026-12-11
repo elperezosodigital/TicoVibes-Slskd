@@ -189,6 +189,19 @@ main #btnOido{flex:none;width:34px;height:34px;padding:0;border-radius:50%;backg
 .oidoRes img,.oidoRes .sinp{width:52px;height:52px;border-radius:10px;object-fit:cover;flex:none;background:var(--card2);display:flex;align-items:center;justify-content:center;font-size:22px}
 .oidoRes .tx{flex:1;min-width:0}.oidoRes .tx b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.oidoRes .tx span{font-size:14px;color:var(--mut)}
 .oidoRes .x{background:none;color:var(--mut);font-size:20px;padding:0 4px;height:auto}
+/* Buscar todas, Repaso rápido y Bajar varias */
+.acciones{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+main .acciones button{flex:1 1 auto;border-radius:999px;background:color-mix(in srgb,var(--bg) 55%,transparent)}
+main .acciones button.pri{background:var(--acc)}
+.mini.enfila{color:var(--mut);font-size:20px;letter-spacing:1px}
+.rp{display:flex;gap:14px;align-items:center;margin:14px 0 6px}.rp .cov{width:64px;height:64px;flex:none}
+.rp .t{font-size:20px;font-weight:700;word-break:break-word}.rp .a{color:var(--mut);font-size:15px}
+.rpgt{color:var(--mut);font-size:14px;font-weight:600;margin:16px 4px 0}
+.rpbtn{display:flex;gap:10px;margin-top:16px}.rpbtn button{flex:1}
+.vchk{flex:none;width:26px;height:26px;border-radius:50%;border:2px solid var(--mut);display:flex;align-items:center;justify-content:center;font-size:16px;color:#0e212b}
+.vchk.on{background:var(--acc);border-color:var(--acc)}
+.fila.var{cursor:pointer;gap:12px}.fila.var .a b{font-weight:700}.fila.var .a b.ll{color:var(--acc)}
+.varbar{position:sticky;bottom:0;padding:12px 0 4px;background:color-mix(in srgb,var(--bg) 80%,#000)}.varbar button{width:100%}
 </style>
 </head>
 <body>
@@ -269,6 +282,16 @@ main #btnOido{flex:none;width:34px;height:34px;padding:0;border-radius:50%;backg
   <div class="hint" id="oidoTxt">Acerque el celular a la música</div>
   <div class="onda" id="oidoOnda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
   <div class="row" style="margin-top:6px" id="oidoBtns"><button id="oidoCancelar" style="flex:1">Cancelar</button></div>
+</div></div>
+<div class="panel" id="repaso"><div class="hoja">
+  <div class="top"><button class="listo" id="rpListo">Listo</button></div>
+  <h1 style="margin-top:4px">Repaso rápido</h1>
+  <div id="rpCuerpo"></div>
+</div></div>
+<div class="panel" id="varias"><div class="hoja">
+  <div class="top"><button class="listo" id="vaListo">Listo</button></div>
+  <h1 style="margin-top:4px">Bajar varias</h1>
+  <div id="vaCuerpo"></div>
 </div></div>
 <div class="toast" id="toast"></div>
 
@@ -379,6 +402,7 @@ $('#panel').onclick=e=>{if(e.target.id=='panel')$('#panel').classList.remove('on
 ponerTema(store('tv-tema')||'ola');
 
 let COMPARANDO=false;
+let BT=null, PROB=store('tv-probadas')||{}; // Buscar todas las que faltan y lo ya intentado por canción
 let LIB=new Map(), LIST=[], FILT='faltan', MINE=store('tv-mine')||{}, ACK=store('tv-ack')||{}, XFERS=[], fromSong=null;
 
 /* ---------- navegación ---------- */
@@ -422,7 +446,7 @@ function estado(s){
 let LISTAS=[],LISTA='';
 async function cargarListas(){LISTAS=arr(await api('/listas'));const prev=store('tv-lista');
   LISTA=prev&&LISTAS.includes(prev)?prev:(LISTAS[0]||''); await abrirLista()}
-async function abrirLista(){for(const k in OPEN)delete OPEN[k];const n=LISTA;store('tv-lista',n);LIST=n?arr(await api('/listas/'+encodeURIComponent(n))):[];pintarLista();retomarLupas()}
+async function abrirLista(){if(BT)BT.parar=true;for(const k in OPEN)delete OPEN[k];const n=LISTA;store('tv-lista',n);LIST=n?arr(await api('/listas/'+encodeURIComponent(n))):[];pintarLista();retomarLupas()}
 function pintarLista(){
   const q=norm($('#filtro').value); let c={ok:0,falta:0,dl:0}; const rows=[];
   for(const s of LIST){const [cl0,tx]=estado(s);const k=keyOf(s);
@@ -434,7 +458,8 @@ function pintarLista(){
     const EQUIS='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
     let btn='';
     if(pend&&!cola) btn=`<button class="mini equis" data-x="${i}" aria-label="Listo, sacar de Faltan">${EQUIS}</button>`;
-    else if(cl0=='falta'||cola){ if(!o) btn=`<button class="mini" data-b="${i}" aria-label="Buscar">${LUPA}</button>`;
+    else if(cl0=='falta'||cola){ if(!o&&enFilaBT(s)) btn=`<button class="mini enfila" data-b="${i}" aria-label="En la fila de Buscar todas; toque para buscarla ya">⋯</button>`;
+      else if(!o) btn=`<button class="mini" data-b="${i}" aria-label="Buscar">${LUPA}</button>`;
       else if(!o.done&&!o.res.length) btn=`<button class="mini" data-b="${i}" aria-label="Buscando"><span class="spin"></span></button>`;
       else if(o.res.some(r=>!soloLL||esFlac(r))) btn=`<button class="mini verde" data-b="${i}" aria-label="Ver resultados">${LUPA}</button>`;
       else if(o.res.length) btn=`<button class="mini amarilla" data-b="${i}" aria-label="Hay resultados, pero ninguno en FLAC o WAV">${LUPA}</button>`;
@@ -444,7 +469,7 @@ function pintarLista(){
   const NOM=`<button class="nomLista" id="btnListas" aria-label="Cambiar de lista"><span>${esc(LISTA||'Sin listas')}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>`;
   $('#stats').innerHTML=!LIST.length?`<div class="hero">${NOM}<div class="big">${LISTA?'Esta lista está vacía':'Toque arriba para crear su primera lista'}</div></div>`:`<div class="hero"><button class="comparar${COMPARANDO?' gira':''}" id="btnComparar" aria-label="Comparar con la biblioteca" title="Comparar con la biblioteca">↻</button>${NOM}<div class="big">${c.ok} de ${LIST.length} ya están en TicoVibes</div>
     <div class="prog"><i style="width:${p(c.ok)};background:var(--ok)"></i><i style="width:${p(c.dl)};background:var(--warn)"></i></div>
-    <div class="tres"><span><b style="color:var(--ok)">${Math.round(c.ok/T*100)}%</b>listo</span><span><b style="color:var(--warn)">${c.dl}</b>bajando</span><span><b style="color:var(--acc)">${c.falta}</b>faltan</span></div></div>`}
+    <div class="tres"><span><b style="color:var(--ok)">${Math.round(c.ok/T*100)}%</b>listo</span><span><b style="color:var(--warn)">${c.dl}</b>bajando</span><span><b style="color:var(--acc)">${c.falta}</b>faltan</span></div>${accionesHTML()}</div>`}
   $('#lista').innerHTML=rows.join('')||'<div class="empty">Nada que mostrar aquí.</div>';
   observarPortadas();
 }
@@ -461,9 +486,7 @@ $('#lista').onclick=async e=>{
   const bd=lp&&e.target.closest('button[data-t]'); if(bd){const i=+lp.dataset.lupa,j=bd.dataset.t;const o=OPEN[i];if(!o)return;const r=o.res.find(x=>x.key===j);if(!r)return;
     if(o.ok[j])return; if(o.conf!==j){o.conf=j;pintarLista();const j0=rechDe(r);if(j0)toast(rechTx(j0).replace('⚠ ','Ojo: '));else if(yaBajado(r))toast('Ojo: ese archivo ya lo tiene bajado');setTimeout(()=>{if(OPEN[i]&&o.conf===j){o.conf=null;pintarLista()}},4000);return}
     o.conf=null;bd.disabled=true;bd.textContent='Pidiendo…';
-    try{if(r.red=='slsk')await pedirDescarga(r,LIST[i]);
-      else{await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});MINE[keyOf(LIST[i])]={red:r.red,n:r.n};store('tv-mine',MINE)}
-      o.ok[j]=1;o.open=false;delete ACK[keyOf(LIST[i])];store('tv-ack',ACK);toast('Agregada a descargas')}catch(err){toast('No se pudo pedir la descarga')} pintarLista();return}
+    try{await pedirDe(i,r);o.open=false;toast('Agregada a descargas')}catch(err){toast(msgErr(err)||'No se pudo pedir la descarga')} pintarLista();return}
   const ba=e.target.closest('button[data-all]'); if(ba){const i=+ba.dataset.all;fromSong=LIST[i];$('#q').value=qDe(LIST[i]);go('buscar');buscarTodas();return}
   if(lp)return;
   const it=e.target.closest('.item');if(!it)return;const s=LIST[+it.dataset.i];if(estado(s)[0]=='ok'){fromSong=s;ALBUM=null;TODAS=null;$('#q').value='';$('#resultados').innerHTML='';$('#estadoBusq').textContent='';go('buscar');pintarAlbumBox();toast('Esa ya está en la biblioteca; aquí puede buscar su álbum completo');return}
@@ -730,7 +753,7 @@ function pintarDescargas(xs,pd){
   xs=xs.filter(x=>!libS.includes(x));pd=pd.filter(x=>!libP.includes(x));
   const slsk=xs.map(x=>{const k=XFERS.indexOf(x);const mal=FALLO.test(x.state);
     return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}${infoSlsk(x)}
-    ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>`:''}
+    ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>${botonSiguiente(cancionDe(x),'s'+k)}`:''}
     ${/Succeeded/.test(x.state)?`<div class="oirbtn"><button data-oir="s${k}">▶ Escuchar</button></div>`:''}
     ${!/Succeeded/.test(x.state)&&!mal&&x.id?botonCancelar('s|'+x.username+'|'+x.id,'s'+k):''}</div>`}).join('');
   const bib=r=>{const u=UBI[r.k];return `<div class="res"><div class="t">${esc(u.nombre||r.n)}</div><div class="a" style="white-space:normal">${esc(u.carpeta||'')}${u.archivos>1?` · ${u.archivos} canciones`:''}</div>
@@ -755,6 +778,7 @@ async function cancelarDescarga(b){const k=b.dataset.ck,cod=b.dataset.canc;
 function cancionDe(x){for(const s of LIST){const m=MINE[keyOf(s)];if(m&&m.filename==x.filename&&m.username==x.username)return s}return null}
 $('#descargas').onclick=async e=>{
   const bc=e.target.closest('button[data-canc]'); if(bc){cancelarDescarga(bc);return}
+  const bs=e.target.closest('button[data-sig]'); if(bs){probarSiguiente(bs);return}
   const bo=e.target.closest('button[data-oir]'); if(bo){abrirOir(bo.dataset.oir,false);return}
   const re=e.target.closest('button[data-re]'); if(re){const x=XFERS[+re.dataset.re];if(!x)return;re.disabled=true;re.textContent='Pidiendo…';
     try{if(x.id)await api(`/api/v0/transfers/downloads/${encodeURIComponent(x.username)}/${x.id}`,{method:'DELETE'})}catch(err){}
@@ -776,6 +800,134 @@ $('#stats').onclick=async e=>{if(!e.target.closest('#btnComparar')||COMPARANDO)r
     toast(`Ya están ${ya} · Faltan ${faltan}`)}
   catch(err){toast('No pude leer la biblioteca')}
   finally{COMPARANDO=false;pintarLista()}};
+
+/* ---------- Más fácil: Buscar todas las que faltan, Repaso rápido, Bajar varias y Probar la siguiente ----------
+   Todo esto solo BUSCA y ayuda a escoger. Cada descarga la escoge Hernán, una por una o marcándolas, y siempre
+   se confirma con un segundo toque. No hay "marcar todas": nada baja una lista sola. */
+/* Lo que ya se intentó bajar para cada canción (para no volver a ofrecer el mismo archivo si falló) */
+function marcarProbada(k,r){if(!k||!r)return;const m=PROB[k]||(PROB[k]={});m[r.key||('x|'+(r.n||''))]=Date.now();
+  for(const s in PROB){for(const j in PROB[s])if(Date.now()-PROB[s][j]>14*864e5)delete PROB[s][j];if(!Object.keys(PROB[s]).length)delete PROB[s]}
+  store('tv-probadas',PROB)}
+const probada=(k,r)=>!!(PROB[k]&&PROB[k][r.key]);
+/* Pide la descarga de un resultado de la lupa de una canción (lo mismo que tocar ↓ y ¿Sí?) */
+async function pedirDe(i,r){const s=LIST[i],o=OPEN[i],k=keyOf(s);
+  if(r.red=='slsk'&&r.lista){await api('/api/v0/transfers/downloads/'+encodeURIComponent(r.u),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(r.lista)});MINE[k]={username:r.u,filename:r.lista[0].filename};store('tv-mine',MINE)}
+  else if(r.red=='slsk')await pedirDescarga(r,s);
+  else{await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});MINE[k]={red:r.red,n:r.n};store('tv-mine',MINE)}
+  if(o)o.ok[r.key]=1;delete ACK[k];store('tv-ack',ACK);marcarProbada(k,r)}
+/* Una canción que falta y que no se ha pedido (o cuya descarga falló) */
+function candidata(i){const s=LIST[i];if(!s)return false;const [cl0,tx]=estado(s);if(cl0!='falta')return false;return !MINE[keyOf(s)]||tx=='Falló'}
+/* Los resultados que se pueden ofrecer: con el filtro, del mejor al peor, sin lo ya intentado ni lo que la revisión apartó */
+function opciones(i){const o=OPEN[i];if(!o)return[];const k=keyOf(LIST[i]);
+  return ordenRes(o.res).filter(r=>!o.ok[r.key]&&!probada(k,r)&&!(rechDe(r)||{}).fuerte)}
+const lista4=i=>candidata(i)&&OPEN[i]&&OPEN[i].done&&opciones(i).length>0;
+
+/* --- Buscar todas las que faltan: le pone la lupa a cada una, pocas a la vez (el servidor igual las hace en fila) --- */
+const BT_A_LA_VEZ=5;
+const enFilaBT=s=>!!(BT&&!BT.parar&&BT.cola.includes(keyOf(s)));
+async function empezarBT(){if(BT)return;
+  const idx=LIST.map((s,i)=>i).filter(i=>candidata(i)&&!OPEN[i]);
+  if(!idx.length){toast('Todas las que faltan ya tienen su búsqueda');return}
+  const b=BT={cola:idx.map(i=>keyOf(LIST[i])),total:idx.length,hechas:0,parar:false,lista:LISTA};cargarRech();pintarLista();
+  const trabajar=async()=>{while(BT===b&&!b.parar&&b.cola.length){const k=b.cola.shift();const i=LIST.findIndex(s=>keyOf(s)==k);
+    if(i>=0&&!OPEN[i]&&candidata(i)&&LISTA===b.lista){try{await buscarAqui(i)}catch(e){}}
+    b.hechas++;if(BT===b)pintarLista()}};
+  await Promise.all(Array.from({length:BT_A_LA_VEZ},trabajar));
+  if(BT===b){BT=null;if(!b.parar){const n=LIST.map((s,i)=>i).filter(lista4).length;toast(n?`Listo: ${n} con resultados. Toque Repasar`:'Listo: terminó de buscar')}pintarLista()}}
+function accionesHTML(){if(!LIST.length)return'';const cand=LIST.map((s,i)=>i).filter(candidata);
+  const sin=cand.filter(i=>!OPEN[i]).length,listas=cand.filter(lista4).length;let h='';
+  if(BT)h+=`<button id="btTodas">${BT.parar?'Deteniendo…':`Buscando ${Math.min(BT.hechas,BT.total)} de ${BT.total} · Detener`}</button>`;
+  else if(sin)h+=`<button id="btTodas">🔎 Buscar las ${sin} que faltan</button>`;
+  if(listas)h+=`<button class="pri" id="btRepaso">Repasar ${listas}</button><button id="btVarias">Bajar varias</button>`;
+  return h?`<div class="acciones">${h}</div>`:''}
+$('#stats').addEventListener('click',e=>{
+  if(e.target.closest('#btTodas')){if(BT){BT.parar=true;BT.cola=[];pintarLista();toast('Detenido: las que ya estaban buscando terminan')}else empezarBT();return}
+  if(e.target.closest('#btRepaso')){abrirRepaso();return}
+  if(e.target.closest('#btVarias')){abrirVarias();return}});
+
+/* --- Repaso rápido: una canción a la vez con la mejor ya escogida. Bajar (dos toques), Ver otras o Saltar --- */
+let RP=null;
+function abrirRepaso(){const orden=LIST.map((s,i)=>i).filter(lista4).map(i=>keyOf(LIST[i]));if(!orden.length){toast('Todavía no hay canciones con resultados');return}
+  RP={orden,vistas:new Set(orden),pos:0,conf:null,big:false,abierto:null,otras:false,ok:{},bajadas:0,saltadas:0};$('#repaso').classList.add('on');pintarRepaso()}
+const rpIdx=()=>RP&&RP.pos<RP.orden.length?LIST.findIndex(s=>keyOf(s)==RP.orden[RP.pos]):-1;
+function rpAvanzar(){RP.pos++;RP.conf=null;RP.big=false;RP.abierto=null;RP.otras=false;
+  while(RP.pos<RP.orden.length){const i=rpIdx();if(i>=0&&lista4(i))break;RP.pos++}
+  if(RP.pos>=RP.orden.length){const nuevas=LIST.map((s,i)=>i).filter(i=>lista4(i)&&!RP.vistas.has(keyOf(LIST[i]))).map(i=>keyOf(LIST[i]));
+    for(const k of nuevas){RP.orden.push(k);RP.vistas.add(k)}}
+  pintarRepaso()}
+function pintarRepaso(){const el=$('#rpCuerpo');if(!RP){el.innerHTML='';return}
+  const i=rpIdx();
+  if(i<0){const bus=LIST.map((s,j)=>j).filter(j=>candidata(j)&&OPEN[j]&&!OPEN[j].done).length;
+    el.innerHTML=`<div class="hero" style="margin-top:14px"><div class="big">Terminó el repaso</div><div class="hint" style="margin-top:6px">Pidió ${RP.bajadas} · saltó ${RP.saltadas}.${bus?` Todavía se están buscando ${bus}; cuando terminen, vuelva a tocar Repasar.`:''} Lo pedido está en Descargas.</div></div>`;return}
+  const s=LIST[i],ops=opciones(i),r=ops[0],ctx={ok:RP.ok,conf:RP.conf,abierto:RP.abierto},quedan=RP.orden.length-RP.pos;
+  el.innerHTML=`<div class="hint">${RP.pos+1} de ${RP.orden.length}${quedan>1?` · quedan ${quedan-1}`:''}</div>
+    <div class="rp">${cover(s.a,s.t,false)}<div style="min-width:0"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div></div></div>
+    <div class="rpgt">La mejor que encontré</div><div class="lista1" data-rp="1">${filaRes(r,ctx)}</div>
+    ${ops.length>1?(RP.otras?`<div class="rpgt">Otras</div><div class="lista1" data-rp="1">${ops.slice(1,8).map(x=>filaRes(x,ctx)).join('')}</div>`:`<button class="link" id="rpOtras">Ver otras (${ops.length-1})</button>`):''}
+    <div class="rpbtn"><button id="rpSaltar">Saltar</button><button class="pri" id="rpBajar">${RP.big?'¿Sí? Toque otra vez':'Bajar la mejor'}</button></div>`;
+  observarPortadas()}
+async function rpPedir(r,b){const i=rpIdx();if(i<0||!r)return;b.disabled=true;b.textContent='Pidiendo…';
+  try{await pedirDe(i,r);RP.bajadas++;toast('Agregada a descargas');pintarLista();rpAvanzar()}
+  catch(err){toast(msgErr(err)||'No se pudo pedir la descarga');RP.conf=null;RP.big=false;pintarRepaso()}}
+$('#rpCuerpo').onclick=async e=>{if(!RP)return;const i=rpIdx();
+  if(e.target.id=='rpSaltar'){RP.saltadas++;rpAvanzar();return}
+  if(e.target.id=='rpOtras'){RP.otras=true;pintarRepaso();return}
+  if(e.target.id=='rpBajar'){const r=opciones(i)[0];if(!r)return;
+    if(!RP.big){RP.big=true;RP.conf=null;pintarRepaso();const j0=rechDe(r);if(j0)toast(rechTx(j0).replace('⚠ ','Ojo: '));else if(yaBajado(r))toast('Ojo: ese archivo ya lo tiene bajado');
+      const p=RP.pos;setTimeout(()=>{if(RP&&RP.pos===p&&RP.big){RP.big=false;pintarRepaso()}},4000);return}
+    rpPedir(r,e.target);return}
+  const bq=e.target.closest('button[data-quitarrech]');if(bq){const r=opciones(i).find(x=>x.key===bq.dataset.quitarrech)||ordenRes(OPEN[i].res).find(x=>x.key===bq.dataset.quitarrech);if(r){bq.disabled=true;await quitarRech(r);pintarRepaso()}return}
+  const bd=e.target.closest('button[data-t]');
+  if(bd){const k=bd.dataset.t,r=opciones(i).find(x=>x.key===k);if(!r)return;
+    if(RP.conf!==k){RP.conf=k;RP.big=false;pintarRepaso();const j0=rechDe(r);if(j0)toast(rechTx(j0).replace('⚠ ','Ojo: '));else if(yaBajado(r))toast('Ojo: ese archivo ya lo tiene bajado');
+      setTimeout(()=>{if(RP&&RP.conf===k){RP.conf=null;pintarRepaso()}},4000);return}
+    rpPedir(r,bd);return}
+  const f=e.target.closest('.l1[data-v]');if(f){RP.abierto=RP.abierto===f.dataset.v?null:f.dataset.v;pintarRepaso()}};
+$('#rpListo').onclick=()=>{$('#repaso').classList.remove('on');RP=null;pintarLista()};
+$('#repaso').onclick=e=>{if(e.target.id=='repaso')$('#rpListo').click()};
+
+/* --- Bajar varias: cada canción con su mejor resultado; Hernán marca una por una y confirma con dos toques --- */
+let VA=null;
+function abrirVarias(){const orden=LIST.map((s,i)=>i).filter(lista4).map(i=>keyOf(LIST[i]));if(!orden.length){toast('Todavía no hay canciones con resultados');return}
+  VA={orden,marc:new Set(),conf:false,ocupado:false,hechas:0,fallas:0};$('#varias').classList.add('on');pintarVarias()}
+function resumenRes(r){const rj=rechDe(r),ya=!rj&&yaBajado(r);
+  return `${esc(NOMRED[r.red]||r.red)} · <b class="${r.ll?'ll':''}">${esc(calCorta(r))}</b> · ${esc(fuentesDe(r))} · ${esc(durDe(r))}${r.size?' · '+mb(r.size):''}${rj?`<div class="rechav ${rj.fuerte?'':'suave'}">${esc(rechTx(rj))}</div>`:ya?'<div class="yabaj">✓ Ya lo tiene bajado (mismo archivo)</div>':''}`}
+function pintarVarias(){const el=$('#vaCuerpo');if(!VA){el.innerHTML='';return}
+  const filas=VA.orden.map(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);if(i<0)return'';const s=LIST[i];
+    if(!lista4(i)){return VA.hechas||VA.fallas?`<div class="fila var" style="opacity:.55"><div class="vchk on">✓</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${MINE[k]?'Pedida':'Ya no tiene resultados para ofrecer'}</div></div></div>`:''}
+    const r=opciones(i)[0],on=VA.marc.has(k);
+    return `<div class="fila var" data-va="${esc(k)}"><div class="vchk ${on?'on':''}">${on?'✓':''}</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${resumenRes(r)}</div></div></div>`}).join('');
+  const n=VA.marc.size;
+  el.innerHTML=`<div class="hint" style="margin:6px 4px 14px">Toque las que quiere. De cada una se pide la mejor que encontré (la primera de su lupa). Para escoger otra, use Repasar.</div>
+    <div class="grupo">${filas||'<div class="fila"><div class="tx"><div class="a">No quedan canciones con resultados.</div></div></div>'}</div>
+    <div class="varbar"><button class="pri" id="vaBajar" ${!n||VA.ocupado?'disabled':''}>${VA.ocupado?`Pidiendo ${VA.hechas+VA.fallas} de ${VA.total}…`:VA.conf?`¿Seguro? Bajar ${n} ${n==1?'canción':'canciones'}`:`Bajar ${n} ${n==1?'marcada':'marcadas'}`}</button></div>`;
+  observarPortadas()}
+$('#vaCuerpo').onclick=async e=>{if(!VA||VA.ocupado)return;
+  const f=e.target.closest('[data-va]');if(f){const k=f.dataset.va;if(VA.marc.has(k))VA.marc.delete(k);else VA.marc.add(k);VA.conf=false;pintarVarias();return}
+  if(e.target.id!='vaBajar'||!VA.marc.size)return;
+  if(!VA.conf){VA.conf=true;pintarVarias();const v=VA;setTimeout(()=>{if(VA===v&&v.conf&&!v.ocupado){v.conf=false;pintarVarias()}},4000);return}
+  const v=VA,ks=[...v.marc];v.conf=false;v.ocupado=true;v.total=ks.length;v.hechas=0;v.fallas=0;pintarVarias();
+  for(const k of ks){const i=LIST.findIndex(s=>keyOf(s)==k),r=i>=0&&lista4(i)&&opciones(i)[0];
+    if(!r){v.fallas++;continue}
+    try{await pedirDe(i,r);v.hechas++}catch(err){v.fallas++}
+    v.marc.delete(k);if(VA===v)pintarVarias();await dormir(300)}
+  v.ocupado=false;if(VA===v)pintarVarias();pintarLista();
+  toast(`Pedidas ${v.hechas}${v.fallas?` · no se pudieron ${v.fallas}`:''}. Están en Descargas`)};
+$('#vaListo').onclick=()=>{if(VA&&VA.ocupado){toast('Espere: todavía está pidiendo');return}$('#varias').classList.remove('on');VA=null;pintarLista()};
+$('#varias').onclick=e=>{if(e.target.id=='varias')$('#vaListo').click()};
+
+/* --- Probar la siguiente: si una descarga falla (o no tiene fuentes), pide la siguiente mejor de la misma búsqueda.
+   Dos toques; el primero dice cuál va a pedir. --- */
+let SIGCONF=null;
+const sinFuentes=x=>x.estado!='listo'&&x.estado!='fallo'&&!!x.fuentes&&!(x.red=='qbt'?x.fuentes.conectadas:x.fuentes.total)&&x.estado!='bajando';
+function botonSiguiente(s,cod){if(!s)return'';const i=LIST.indexOf(s);if(i<0)return'';const r=opciones(i)[0];if(!r)return'';
+  const c=SIGCONF===cod;return `<div class="oirbtn"><button data-sig="${esc(cod)}" class="${c?'pri':''}">${c?`¿Sí? Pedir ${esc(calCorta(r))} de ${esc(NOMRED[r.red]||r.red)}`:'↻ Probar la siguiente mejor'}</button></div>`}
+async function probarSiguiente(b){const cod=b.dataset.sig,t=cod[0],x=t=='s'?XFERS[+cod.slice(1)]:PDL[+cod.slice(1)];if(!x)return;
+  const s=t=='s'?cancionDe(x):cancionP2P(x),i=s?LIST.indexOf(s):-1,r=i>=0&&opciones(i)[0];if(!r){toast('No quedan otros resultados; use Buscar otra');return}
+  if(SIGCONF!==cod){SIGCONF=cod;cargarDescargas();setTimeout(()=>{if(SIGCONF===cod){SIGCONF=null;cargarDescargas()}},4000);return}
+  SIGCONF=null;b.disabled=true;b.textContent='Pidiendo…';
+  try{await pedirDe(i,r);toast('Pedí la siguiente: '+(r.n||''))}catch(err){toast(msgErr(err)||'No se pudo pedir')}
+  cargarDescargas();if(LIST.length)pintarLista()}
 
 /* ---------- otras redes: AirDC++ (Direct Connect), qBittorrent (Torrents) y aMule (eMule) ----------
    El servidor las pone en fila igual que Soulseek. Nada se descarga solo: hay que tocar Descargar dos veces. */
@@ -910,7 +1062,7 @@ async function clicTodas(e){const bq=e.target.closest('button[data-quitarrech]')
     else if(r.red=='slsk')await pedirDescarga({u:r.u,fn:r.fn,size:r.size},fromSong);
     else{await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});
       if(fromSong){MINE[keyOf(fromSong)]={red:r.red,n:r.n};store('tv-mine',MINE)}}
-    o.ok[k]=1;toast('Agregada a descargas')}
+    o.ok[k]=1;if(fromSong)marcarProbada(keyOf(fromSong),r);toast('Agregada a descargas')}
   catch(err){toast(msgErr(err)||'No se pudo pedir la descarga')}
   pintarRes();return true}
 async function traerP2PDL(){if(!REDES.some(r=>r.instalado))return[];try{return arr(await api('/api/p2p/descargas'))}catch(e){return[]}}
@@ -928,7 +1080,7 @@ function infoSlsk(x){if(/Succeeded/.test(x.state)||FALLO.test(x.state))return'';
   return x.vel>0?`<div class="dinfo">${esc(velTx(x.vel))}</div>`:''}
 function htmlP2PDL(pd){if(!pd.length)return'';const oir=x=>x.estado=='listo'?`<div class="oirbtn"><button data-oir="p${PDL.indexOf(x)}">▶ Escuchar</button></div>`:'';const TX={listo:'Listo',fallo:'Falló',bajando:'Bajando',cola:'En cola'};
   const canc=x=>x.estado!='listo'&&x.id&&['airdc','qbt','amule'].includes(x.red)?botonCancelar('p|'+x.red+'|'+x.id,'p'+PDL.indexOf(x)):'';
-  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${x.estado=='bajando'&&x.pct<100?x.pct+'% de ':''}${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}${infoP2P(x)}${oir(x)}${canc(x)}</div>`).join('')}
+  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${x.estado=='bajando'&&x.pct<100?x.pct+'% de ':''}${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}${infoP2P(x)}${x.estado=='fallo'||sinFuentes(x)?botonSiguiente(cancionP2P(x),'p'+PDL.indexOf(x)):''}${oir(x)}${canc(x)}</div>`).join('')}
 setInterval(()=>{if($('#s-buscar').classList.contains('on')||$('#s-desc').classList.contains('on'))cargarRedes()},60000);
 
 /* ---------- Escuchar lo bajado y "No era esta" ----------

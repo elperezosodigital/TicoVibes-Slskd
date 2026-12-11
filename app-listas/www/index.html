@@ -55,6 +55,7 @@ button:disabled{opacity:.5}
 .nomLista span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nomLista svg{flex:none;width:14px;height:14px}
 .listo.mas{margin-right:auto;width:48px;height:48px;padding:0;font-size:28px;line-height:1;display:flex;align-items:center;justify-content:center}
 .fila.lst{cursor:pointer}
+.fila.lst .edLista{width:auto;flex:none;padding:6px 4px;color:var(--acc);font-weight:700;font-size:15px}
 .hero .big{font-size:21px;font-weight:600;margin:4px 0 2px}
 .hero .tres{display:flex;gap:18px;margin-top:12px;font-size:15px;color:var(--mut)}
 .hero .tres b{font-weight:700;margin-right:4px}
@@ -255,9 +256,9 @@ main .acciones button.pri{background:var(--acc)}
 </nav>
 
 <div class="sheet" id="sheet"><div class="box">
-  <h2 style="margin:0 0 12px">Nueva lista</h2>
+  <h2 style="margin:0 0 12px" id="nTitulo">Nueva lista</h2>
   <input id="nNombre" placeholder="Nombre (ej. Fiesta diciembre)">
-  <div class="hint">Una canción por línea: <b>Artista - Canción</b></div>
+  <div class="hint">Una por línea: <b>Artista - Canción</b>, o solo el artista</div>
   <textarea id="nTexto" placeholder="KAROL G - Provenza&#10;Yuridia - Cobarde"></textarea>
   <button id="nExcel" class="link" style="padding:12px 0 2px">Importar desde Excel</button><input type="file" id="nArchivo" accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain" hidden>
   <div class="row" style="margin-top:12px"><button id="nCancelar" style="flex:1">Cancelar</button><button class="pri" id="nGuardar" style="flex:1">Guardar</button></div>
@@ -504,12 +505,18 @@ $('#chips').onclick=e=>{const c=e.target.closest('.chip');if(!c)return;FILT=c.da
 /* nueva lista */
 /* Panel "Tus listas": se abre tocando el nombre de la lista en la tarjeta */
 function pintarListasPanel(){const g=$('#lpGrupo');
-  g.innerHTML=LISTAS.map(n=>`<div class="fila lst" data-l="${esc(n)}"><div class="tx"><div class="t">${esc(n)}</div></div><div class="check">${n==LISTA?'✓':''}</div></div>`).join('')||'<div class="rvf"><div class="tx"><div class="a">Todavía no hay listas. Toque + para crear una.</div></div></div>'}
+  g.innerHTML=LISTAS.map(n=>`<div class="fila lst" data-l="${esc(n)}"><div class="tx"><div class="t">${esc(n)}</div></div><button class="link edLista" data-ed="${esc(n)}" aria-label="Editar la lista ${esc(n)}">Editar</button><div class="check">${n==LISTA?'✓':''}</div></div>`).join('')||'<div class="rvf"><div class="tx"><div class="a">Todavía no hay listas. Toque + para crear una.</div></div></div>'}
 function abrirPanelListas(){pintarListasPanel();$('#lpanel').classList.add('on')}
 const cerrarPanelListas=()=>$('#lpanel').classList.remove('on');
 $('#lpListo').onclick=cerrarPanelListas; $('#lpanel').onclick=e=>{if(e.target.id=='lpanel')cerrarPanelListas()};
-$('#lpGrupo').onclick=e=>{const f=e.target.closest('[data-l]');if(!f)return;LISTA=f.dataset.l;pintarListasPanel();cerrarPanelListas();abrirLista()};
-$('#lpMas').onclick=()=>{cerrarPanelListas();$('#nNombre').value='';$('#nTexto').value='';$('#sheet').classList.add('on')};
+$('#lpGrupo').onclick=e=>{const ed=e.target.closest('[data-ed]');if(ed){editarLista(ed.dataset.ed);return}const f=e.target.closest('[data-l]');if(!f)return;LISTA=f.dataset.l;pintarListasPanel();cerrarPanelListas();abrirLista()};
+/* EDITANDO: nombre de la lista que se está editando ('' = lista nueva). Al editar, el nombre no se cambia: Guardar reemplaza esa misma lista. */
+let EDITANDO='';
+function abrirHoja(nombre,texto,editar){EDITANDO=editar?nombre:'';$('#nTitulo').textContent=editar?'Editar lista':'Nueva lista';
+  $('#nNombre').value=nombre;$('#nNombre').readOnly=!!editar;$('#nNombre').style.opacity=editar?'.6':'';$('#nTexto').value=texto;$('#sheet').classList.add('on')}
+async function editarLista(n){let l;try{l=arr(await api('/listas/'+encodeURIComponent(n)))}catch(e){toast('No pude abrir esa lista');return}
+  cerrarPanelListas();abrirHoja(n,l.map(x=>x.a?`${x.a} - ${x.t}`:x.t).join('\n'),true)}
+$('#lpMas').onclick=()=>{cerrarPanelListas();abrirHoja('','',false)};
 $('#stats').addEventListener('click',e=>{if(e.target.closest('#btnListas'))abrirPanelListas()});
 $('#nCancelar').onclick=()=>$('#sheet').classList.remove('on');
 /* Importar desde Excel (.xlsx) o CSV: solo llena el cuadro de texto; usted revisa y toca Guardar. No pide ni baja nada. */
@@ -562,10 +569,10 @@ $('#nArchivo').onchange=async e=>{const f=e.target.files[0];e.target.value='';if
     $('#nTexto').value=can.map(x=>x.a?`${x.a} - ${x.t}`:x.t).join('\n');
     if(!$('#nNombre').value.trim())$('#nNombre').value=f.name.replace(/\.[^.]+$/,'').replace(/[^\p{L}\p{N} _-]/gu,' ').replace(/\s+/g,' ').trim().slice(0,60);
     toast(`${can.length} canciones listas. Revise y toque Guardar`)}catch(err){toast('No pude leer el archivo: '+(err.message||err))}};
-$('#nGuardar').onclick=async()=>{const n=$('#nNombre').value.trim();if(!/^[\p{L}\p{N} _-]{1,60}$/u.test(n)){toast('Ponga un nombre con letras y números');return}
+$('#nGuardar').onclick=async()=>{const n=EDITANDO||$('#nNombre').value.trim();if(!/^[\p{L}\p{N} _-]{1,60}$/u.test(n)){toast('Ponga un nombre con letras y números');return}
   const items=$('#nTexto').value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const i=l.indexOf(' - ');return i>0?{a:l.slice(0,i).trim(),t:l.slice(i+3).trim()}:{a:'',t:l}});
   if(!items.length){toast('La lista está vacía');return}
-  try{await api('/listas/'+encodeURIComponent(n),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(items)});$('#sheet').classList.remove('on');store('tv-lista',n);await cargarListas();toast('Lista guardada')}catch(e){toast('No se pudo guardar')}};
+  try{await api('/listas/'+encodeURIComponent(n),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(items)});$('#sheet').classList.remove('on');store('tv-lista',n);const ed=EDITANDO;EDITANDO='';await cargarListas();toast(ed?'Lista cambiada':'Lista guardada')}catch(e){toast('No se pudo guardar')}};
 
 /* ---------- buscar en slskd ---------- */
 const AUD=['flac','wav','aiff','aif','alac','ape','mp3','m4a','aac','ogg','opus','wma'], LL=['flac','wav','aiff','aif','alac','ape'];

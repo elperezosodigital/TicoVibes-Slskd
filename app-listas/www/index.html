@@ -120,6 +120,8 @@ nav svg{width:28px;height:28px}
 .arch .cab{display:flex;gap:12px;align-items:center}.arch img{width:64px;height:64px;border-radius:10px;object-fit:cover;flex:none;background:var(--card2)}
 .arch .cab .t{font-size:17px;font-weight:700;word-break:break-word}.arch>.t{white-space:normal;font-weight:700}.arch .cab .a{white-space:normal}
 .arch audio{width:100%;margin:12px 0 4px}
+.retAud{width:100%;margin:10px 0 2px}.cv{margin:10px 0 2px}.cv svg{width:100%;height:auto;display:block;background:var(--card2);border-radius:12px}.cv .lee{font-size:13px;color:var(--mut);min-height:18px;margin-top:4px}
+.cv .exp{font-size:13px;color:var(--txt);margin-top:4px;line-height:1.4}
 .arch .det1{border-radius:12px;margin-top:8px}
 .noera{background:#e5484d;color:#fff;width:100%;margin-top:14px}
 .rechav{font-size:12.5px;color:#e5484d;font-weight:700;margin-top:3px;white-space:normal}.rechav.suave{color:#f0a35e}.yabaj{font-size:12.5px;color:var(--acc);font-weight:600;margin-top:3px}
@@ -1177,6 +1179,33 @@ function ordPorts(x){const sel=ORDPORT[x.i]??0;
     <button data-port="${x.i}:-1" class="${sel==-1?'on':''}">Ninguna</button>
     <div class="a">${esc(x.tipo=='portada-dentro'?'Portada para '+x.aC.split('\\').pop().replace(/ \(adentro.*$/,''):'Portada del álbum')} · ${sel>=0?esc(x.opciones[sel].fuente+': '+x.opciones[sel].nombre):'no se pone'}</div></div>`}
 function ordTitulo(l){return l.k.replace(/^(Music|Series|Películas)\\/,'').replace(/\\/g,' › ')}
+/* Grafico de frecuencias de una cancion que no pasa: hasta donde llega el sonido y donde se corta */
+let ORDCV={};
+function ordCurva(r){const d=r.curva?r:ORDCV[r.clave];
+  if(!d){if(r.clave&&!(r.clave in ORDCV)){ORDCV[r.clave]=null;api('/api/verificar/curva?clave='+encodeURIComponent(r.clave)).then(x=>{ORDCV[r.clave]=x;pintarOrd()}).catch(()=>{ORDCV[r.clave]=false})}
+    return ORDCV[r.clave]===false?'':'<div class="cv"><div class="lee">Sacando el gráfico…</div></div>'}
+  const W=320,H=130,L=6,R=6,T=8,B=20,ny=d.khz/2,X=k=>L+(W-L-R)*k/ny,Y=v=>T+(H-T-B)*(10-v)/100,c=d.curva,n=c.length,kk=i=>(i+.5)*ny/n;
+  const pts=c.map((v,i)=>`${X(kk(i)).toFixed(1)},${Y(v).toFixed(1)}`),paso=ny>30?10:5;
+  let g='';for(let k=paso;k<ny;k+=paso)g+=`<text x="${X(k)}" y="${H-6}" font-size="9" fill="var(--mut)" text-anchor="middle">${k}</text>`;
+  const ref=(k,t)=>k<ny?`<line x1="${X(k)}" x2="${X(k)}" y1="${T}" y2="${H-B}" stroke="var(--mut)" stroke-width="1" stroke-dasharray="3 3" opacity=".6"/><text x="${X(k)+3}" y="${T+9}" font-size="9" fill="var(--mut)">${t}</text>`:'';
+  const ck=d.corte/1000,hi=d.khz>=88;
+  const svg=`<svg viewBox="0 0 ${W} ${H}" data-cv="${esc(JSON.stringify({c,ny}))}" role="img" aria-label="Frecuencias: el sonido llega hasta ${ck.toFixed(1)} kHz">
+    <polygon points="${X(kk(0)).toFixed(1)},${H-B} ${pts.join(' ')} ${X(kk(n-1)).toFixed(1)},${H-B}" fill="var(--ok)" opacity=".22"/>
+    <polyline points="${pts.join(' ')}" fill="none" stroke="var(--ok)" stroke-width="2" stroke-linejoin="round"/>
+    ${hi?ref(22.05,'CD 22'):ref(16,'MP3 16')+ref(20,'20')}
+    ${ck?`<line x1="${X(ck)}" x2="${X(ck)}" y1="${T}" y2="${H-B}" stroke="#e5484d" stroke-width="2"/>`:''}
+    <line x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}" stroke="var(--line)"/>${g}<text x="${W-R}" y="${H-6}" font-size="9" fill="var(--mut)" text-anchor="end">kHz</text></svg>`;
+  const lin=[];
+  if(d.bits>=24&&d.bitsReales&&d.bitsReales<=16)lin.push(`Bits: dice ${d.bits} bits pero solo usa ${d.bitsReales}. Los otros ${d.bits-d.bitsReales} están siempre en cero: es un archivo de CD inflado. Suena igual a un CD, pero no es de 24 bits.`);
+  else if(d.bits)lin.push(`Bits: usa ${d.bitsReales||d.bits} de ${d.bits}. Está bien.`);
+  lin.push(hi?`Frecuencias: la línea roja es hasta donde llega el sonido (${ck.toFixed(1)} kHz). Este archivo dice ser de ${d.khz} kHz, así que debería tener sonido más allá de 22 kHz (la línea punteada). Si se acaba antes, es de CD subido.`
+    :`Frecuencias: la línea roja es hasta donde llega el sonido (${ck.toFixed(1)} kHz). Un FLAC de verdad (de CD) suele llegar hasta 20–22 kHz. Uno hecho de un MP3 se corta de golpe, como un acantilado, entre 16 y 20 kHz. Si la curva baja de a poco, puede ser una grabación vieja y estar bien.`);
+  if(d.huecos!=null)lin.push(d.huecos>=1.5?`Huecos: entre 10 y 16 kHz hay momentos en que el sonido desaparece (${d.huecos} %). Eso lo deja un MP3 o AAC de pocos kbps; un FLAC real casi no tiene (menos de 0.5 %).`:`Huecos: casi no tiene (${d.huecos} %). Está bien.`);
+  lin.push('De oído casi no se nota: fíjese en estas pruebas.');
+  return `<div class="cv">${svg}<div class="lee">Pase el dedo por el gráfico para ver cada frecuencia</div>${lin.map(t=>`<div class="exp">${esc(t)}</div>`).join('')}</div>`}
+function ordCvLeer(e){const sv=e.target.closest&&e.target.closest('svg[data-cv]');if(!sv)return;const d=JSON.parse(sv.dataset.cv),b=sv.getBoundingClientRect(),
+  x=((e.touches?e.touches[0].clientX:e.clientX)-b.left)/b.width*320,k=Math.max(0,Math.min(d.ny,(x-6)/(308)*d.ny)),i=Math.min(d.c.length-1,Math.floor(k/d.ny*d.c.length));
+  const el=sv.parentNode.querySelector('.lee');if(el)el.textContent=`${k.toFixed(1)} kHz: ${d.c[i]<=-60?'casi nada de sonido':d.c[i]<=-30?'muy poco sonido':'hay sonido'} (${d.c[i]} dB)`}
 function pintarOrd(){const el=$('#ordPlan');if(!ORD){el.innerHTML='';return}
   const ls=ordLotes(),sel=ls.filter(l=>ORDSEL.has(l.k)),n=sel.reduce((a,l)=>a+l.items.length,0),tam=sel.reduce((a,l)=>a+l.tam,0);
   let h=`<div class="hero" style="margin-top:14px"><div class="lbl">Plan</div><div class="big">${ORD.items.length?`${ORD.items.length} archivo${ORD.items.length==1?'':'s'} para ordenar`:'No hay nada para ordenar'}</div>
@@ -1186,6 +1215,8 @@ function pintarOrd(){const el=$('#ordPlan');if(!ORD){el.innerHTML='';return}
       const dest=r.aparte?'Se aparta sola a Descargas\\_No era esta (no se borra).':r.tipo=='pendiente'?'Se queda donde está.':'Se queda donde está hasta que usted diga que está bien.';
       return `<div class="lote"><div class="tx"><div class="t">${esc(r.nombre)}</div><div class="a">${esc(r.deC)}</div>
         <div class="nota" style="color:${r.tipo=='falso'?'#e5484d':'var(--warn)'}"><b>${esc(et)}:</b> ${esc(r.motivo)}</div><div class="a">${esc(dest)}</div>
+        ${r.id?`<audio class="retAud" controls preload="none" src="/api/escuchar/audio/${encodeURIComponent(r.id)}"></audio>`:''}
+        ${r.falsoAudio&&(r.curva||!r.aparte)?ordCurva(r):''}
         ${r.clave&&r.tipo!='pendiente'?`<button class="ver" data-bien="${esc(r.clave)}">Está bien, pasarla</button>`:''}</div></div>`}).join('');
   for(const [tipo,nom] of ORDGRUPOS){const g=ls.filter(l=>l.tipo==tipo);if(!g.length)continue;
     h+=`<div class="sub">${esc(nom)}</div>`+g.map(l=>{const on=ORDSEL.has(l.k),ver=ORDVER.has(l.k);const notas=[...new Set(l.items.map(x=>x.nota).filter(Boolean))];
@@ -1201,11 +1232,12 @@ function pintarOrd(){const el=$('#ordPlan');if(!ORD){el.innerHTML='';return}
   el.innerHTML=h}
 async function revisarOrd(){const b=$('#btnRevisarOrd');b.disabled=true;b.textContent='Revisando…';$('#ordEstado').innerHTML='<span class="spin" style="display:inline-block;vertical-align:middle"></span> Mirando Descargas y Soulseek (no se mueve nada)…';
   ORD=null;ORDCONF=false;pintarOrd();
-  try{ORD=await api('/api/ordenar/plan',null,300000);ORD.items=arr(ORD.items);ORD.revisar=arr(ORD.revisar);ORD.retenidas=arr(ORD.retenidas);ORDSEL=new Set(ORD.items.map(x=>x.lote));ORDVER=new Set();ORDPORT={};
+  try{ORD=await api('/api/ordenar/plan',null,300000);ORD.items=arr(ORD.items);ORD.revisar=arr(ORD.revisar);ORD.retenidas=arr(ORD.retenidas);ORDCV={};ORDSEL=new Set(ORD.items.map(x=>x.lote));ORDVER=new Set();ORDPORT={};
     $('#ordEstado').textContent=ORD.items.length?'Quite la marca de lo que no quiera mover. Toque "Ver qué va a dónde" para ver cada archivo.':''}
   catch(e){$('#ordEstado').textContent=msgErr(e)||'No se pudo revisar. ¿El servidor está al día?'}
   b.disabled=false;b.textContent='Revisar de nuevo';pintarOrd()}
 $('#btnRevisarOrd').onclick=revisarOrd;
+$('#ordPlan').addEventListener('pointermove',ordCvLeer);$('#ordPlan').addEventListener('touchmove',ordCvLeer,{passive:true});
 $('#ordPlan').onclick=async e=>{
   const c=e.target.closest('[data-lote]');if(c){const k=c.dataset.lote;ORDSEL.has(k)?ORDSEL.delete(k):ORDSEL.add(k);ORDCONF=false;pintarOrd();return}
   const bn=e.target.closest('[data-bien]');if(bn){bn.disabled=true;bn.textContent='Marcando…';

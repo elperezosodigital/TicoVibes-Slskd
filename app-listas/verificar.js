@@ -1,6 +1,9 @@
 // TicoVibes Listas - revision automatica de lo bajado (sin paquetes, solo Node). Solo mira: nunca mueve ni borra nada.
 // - Falso FLAC/WAV: lee pedazos del audio (al 20 %, 50 % y 80 %), saca el espectro y busca el "corte".
 //   Un FLAC hecho de un MP3/AAC tiene un corte seco en 16-20 kHz; un "hi-res" hecho de un CD corta en 22 kHz.
+// - Falso 24 bits: un archivo de 16 bits rellenado con ceros (los bits de abajo nunca cambian).
+// - Falso hi-res: dice 88-192 kHz pero no tiene nada mas alla de 22 kHz, o dentro de eso tiene el corte de un MP3.
+// - Huecos de MP3/AAC entre 10 y 16 kHz (solo avisa: dudosa).
 // - Cancion equivocada: compara la duracion con la de iTunes y Deezer para ese artista y titulo (de las etiquetas o del nombre).
 // - Las descargas nuevas se revisan solas cada 10 minutos; la biblioteca solo cuando se pide.
 // - Lo que esta claro (falso FLAC, falso hi-res, o la duracion no es la de esa cancion) y esta en Descargas se aparta SOLO
@@ -8,6 +11,7 @@
 //   En la biblioteca nunca se mueve nada: solo se avisa.
 // - GET  /api/verificar/estado              avance, lo apartado solo y lo dudoso
 // - POST /api/verificar/revisar {donde}     donde = 'descargas' | 'biblioteca'
+// - GET  /api/verificar/curva?clave=     grafico de frecuencias de un archivo revisado (lo calcula si falta)
 // - POST /api/verificar/devolver {i}        devuelve a su lugar algo que se aparto solo (y deja de marcarlo)
 // - Ordenar llama a revisarUna() con cada cancion antes de pasarla a la biblioteca: lo falso o dudoso no pasa.
 'use strict';
@@ -77,6 +81,13 @@ function cuadro(b, pos, info) {
   const ch = [];
   for (let c = 0; c < nch; c++) { const lado = (cha === 8 && c === 1) || (cha === 9 && c === 0) || (cha === 10 && c === 1); ch.push(subframe(r, n, bps + (lado ? 1 : 0))) }
   r.alinear(); const fin = (r.p >> 3) + 2; if (fin > b.length || crc16(b, pos, fin - 2) !== b.readUInt16BE(fin - 2)) return null;
+  // bits que de verdad se usan: OR de las muestras de cada canal (un "24 bits" rellenado de 16 deja los 8 de abajo siempre en 0)
+  let or = 0;
+  if (cha === 8) for (let i = 0; i < n; i++) { const L = ch[0][i]; or |= L | (L - ch[1][i]) }
+  else if (cha === 9) for (let i = 0; i < n; i++) { const R = ch[1][i]; or |= R | (ch[0][i] + R) }
+  else if (cha === 10) for (let i = 0; i < n; i++) { const sd = ch[1][i], m = ch[0][i] * 2 + (sd & 1); or |= ((m + sd) / 2) | ((m - sd) / 2) }
+  else for (let c = 0; c < nch; c++) for (let i = 0; i < n; i++) or |= ch[c][i];
+  info.or = (info.or || 0) | or;
   const mono = new Float64Array(n), esc = 1 / (2 ** (bps - 1)) / nch;
   if (cha === 8) for (let i = 0; i < n; i++) { const L = ch[0][i], R = L - ch[1][i]; mono[i] = (L + R) * esc }
   else if (cha === 9) for (let i = 0; i < n; i++) { const R = ch[1][i], L = ch[0][i] + R; mono[i] = (L + R) * esc }
@@ -123,15 +134,16 @@ function muestrasWav(ruta, porPunto) {
       if (id === 'fmt ') { const f = leerSync(fd, pos + 8, 16); fmt = { tag: f.readUInt16LE(0), canales: f.readUInt16LE(2), khz: f.readUInt32LE(4) / 1000, bits: f.readUInt16LE(14) } }
       else if (id === 'data') data = { ini: pos + 8, n }; pos += 8 + n + (n & 1) }
     if (!fmt || !data || ![8, 16, 24, 32].includes(fmt.bits) || (fmt.tag !== 1 && fmt.tag !== 0xfffe && fmt.tag !== 3)) throw new Error('WAV raro');
-    const float = fmt.tag === 3, bpm = fmt.bits / 8, cuadroB = bpm * fmt.canales, total = Math.floor(Math.min(data.n, fs.fstatSync(fd).size - data.ini) / cuadroB), puntos = [];
+    let or = 0; const float = fmt.tag === 3, bpm = fmt.bits / 8, cuadroB = bpm * fmt.canales, total = Math.floor(Math.min(data.n, fs.fstatSync(fd).size - data.ini) / cuadroB), puntos = [];
     for (const f of [0.2, 0.5, 0.8]) {
       const desde = Math.floor(total * f), n = Math.min(porPunto, total - desde); if (n <= 0) continue;
       const b = leerSync(fd, data.ini + desde * cuadroB, n * cuadroB), m = new Float64Array(Math.floor(b.length / cuadroB));
       for (let i = 0; i < m.length; i++) { let t = 0; for (let c = 0; c < fmt.canales; c++) { const o = i * cuadroB + c * bpm;
+          if (!float && bpm >= 2) or |= bpm === 2 ? b.readInt16LE(o) : bpm === 3 ? b.readIntLE(o, 3) : b.readInt32LE(o);
           t += float ? (bpm === 4 ? b.readFloatLE(o) : 0) : bpm === 1 ? (b[o] - 128) / 128 : bpm === 2 ? b.readInt16LE(o) / 32768 : bpm === 3 ? b.readIntLE(o, 3) / 8388608 : b.readInt32LE(o) / 2147483648 }
         m[i] = t / fmt.canales }
       puntos.push(m) }
-    return { info: { khz: fmt.khz, canales: fmt.canales, bits: fmt.bits, total }, puntos };
+    return { info: { khz: fmt.khz, canales: fmt.canales, bits: float ? 0 : fmt.bits, total, or }, puntos };
   } finally { fs.closeSync(fd) }
 }
 
@@ -145,22 +157,36 @@ function fft(re, im) {
         re[l] = re[k] - tr; im[l] = im[k] - ti; re[k] += tr; im[k] += ti; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t } } }
 }
 const N = 4096;
-function espectro(puntos) {
+const VERSION = 2; // sube cuando cambia el analisis: lo revisado con una version vieja se vuelve a revisar
+function espectro(puntos, hueA) { // hueA: Hz por casilla, para buscar huecos (solo en 44.1/48 kHz)
   const pot = new Float64Array(N / 2), han = new Float64Array(N); for (let i = 0; i < N; i++) han[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1));
-  let ventanas = 0, nivel = 0;
+  let ventanas = 0, nivel = 0; const filas = [];
+  const G = 16, ga = hueA ? Math.round(10000 / hueA) : 0, gb = hueA ? Math.round(16000 / hueA) : 0, ng = hueA ? Math.floor((gb - ga) / G) : 0;
   for (const m of puntos) for (let o = 0; o + N <= m.length; o += N) {
     const re = new Float64Array(N), im = new Float64Array(N); let e = 0;
     for (let i = 0; i < N; i++) { re[i] = m[o + i] * han[i]; e += m[o + i] * m[o + i] }
     if (e / N < 1e-7) continue; // silencio: no sirve para ver el corte
-    fft(re, im); for (let k = 0; k < N / 2; k++) pot[k] += re[k] * re[k] + im[k] * im[k]; ventanas++; nivel += e / N }
+    fft(re, im); for (let k = 0; k < N / 2; k++) pot[k] += re[k] * re[k] + im[k] * im[k]; ventanas++; nivel += e / N;
+    if (ng > 0) { let lo = 0; for (let k = Math.round(2000 / hueA); k < Math.round(8000 / hueA); k++) lo += re[k] * re[k] + im[k] * im[k];
+      const fila = new Float64Array(ng), dlo = 10 * Math.log10(lo + 1e-30);
+      for (let g = 0; g < ng; g++) { let t = 0; for (let k = ga + g * G; k < ga + (g + 1) * G; k++) t += re[k] * re[k] + im[k] * im[k]; fila[g] = 10 * Math.log10(t + 1e-30) - dlo }
+      filas.push(fila) } }
   if (ventanas < 8) return null;
+  // Huecos de MP3/AAC: pedazos de 10-16 kHz que en algunos momentos se quedan casi sin nada (25 dB menos que lo normal en esa banda)
+  let huecos = null;
+  if (ng > 0 && filas.length >= 8) { let dead = 0, tot = 0;
+    for (let g = 0; g < ng; g++) { const col = filas.map(f => f[g]).sort((x, y) => x - y), med = col[col.length >> 1]; for (const f of filas) { tot++; if (f[g] < med - 25) dead++ } }
+    huecos = Math.round(1000 * dead / tot) / 10 }
   const db = new Float64Array(N / 2); for (let k = 0; k < N / 2; k++) db[k] = 10 * Math.log10(pot[k] / ventanas + 1e-20);
-  return { db, ventanas };
+  return { db, ventanas, huecos };
 }
 // Busca la frecuencia mas alta con contenido real y si el corte es "seco" (como el de un MP3/AAC)
-function corte(db, khz) {
+function suave(db, khz) {
   const hzBin = khz * 1000 / N, nb = db.length, sua = new Float64Array(nb), w = Math.max(1, Math.round(150 / hzBin));
   for (let k = 0; k < nb; k++) { let t = 0, c = 0; for (let j = Math.max(0, k - w); j <= Math.min(nb - 1, k + w); j++) { t += db[j]; c++ } sua[k] = t / c }
+  return sua; }
+function corte(db, khz) {
+  const hzBin = khz * 1000 / N, nb = db.length, sua = suave(db, khz);
   const kRef = [Math.round(2000 / hzBin), Math.round(8000 / hzBin)], ref = [...sua.slice(kRef[0], kRef[1])].sort((a, b) => a - b)[Math.floor((kRef[1] - kRef[0]) / 2)];
   const top = [...sua.slice(Math.floor(nb * 0.92), nb - 2)].sort((a, b) => a - b), piso = top[Math.floor(top.length * 0.2)];
   if (ref - piso < 25) return { hz: khz * 500, seco: false, caida: 0 }; // llega con musica hasta arriba
@@ -170,23 +196,45 @@ function corte(db, khz) {
   const ant = avg(sua, k - 2 * d, k - d), des = avg(sua, k + d, k + 2 * d), caida = ant - des;
   return { hz, seco: caida > 45, caida: Math.round(caida) };
 }
+// Grafico para la pagina: 100 puntos de 0 Hz hasta la mitad de los kHz del archivo, en dB respecto del nivel de 2-8 kHz
+function curva(db, khz) {
+  const nb = db.length, hzBin = khz * 1000 / N, a = Math.round(2000 / hzBin), b = Math.round(8000 / hzBin);
+  const ref = [...db.slice(a, b)].sort((x, y) => x - y)[Math.floor((b - a) / 2)], out = [];
+  for (let i = 0; i < 100; i++) { const i0 = Math.floor(i * nb / 100), i1 = Math.max(i0 + 1, Math.floor((i + 1) * nb / 100));
+    out.push(Math.max(-90, Math.min(10, Math.round(avg(db, i0, i1 - 1) - ref)))) }
+  return out; }
 const avg = (a, i, j) => { i = Math.max(0, i); j = Math.min(a.length - 1, j); let t = 0, c = 0; for (let k = i; k <= j; k++) { t += a[k]; c++ } return c ? t / c : 0 };
 function analizar(ruta) {
   const ext = path.extname(ruta).toLowerCase(), porPunto = 70000;
   const { info, puntos } = ext === '.flac' ? muestrasFlac(ruta, porPunto) : muestrasWav(ruta, porPunto);
-  const r = { khz: info.khz, bits: info.bits, dur: info.total && info.khz ? Math.round(info.total / (info.khz * 1000)) : 0 };
-  const e = espectro(puntos); if (!e) return Object.assign(r, { veredicto: 'nose', motivo: 'Casi todo silencio: no se puede saber' });
-  const c = corte(e.db, info.khz); r.corte = c.hz; r.caida = c.caida; r.seco = c.seco;
-  const k = c.hz / 1000;
-  if (c.seco && k <= 17.5) Object.assign(r, { veredicto: 'falso', motivo: `Falso FLAC: el sonido se corta seco en ${k.toFixed(1)} kHz (viene de un MP3/AAC)` });
-  else if (c.seco && k <= 20.6) Object.assign(r, { veredicto: 'probable', motivo: `Posible falso FLAC: corte seco en ${k.toFixed(1)} kHz (como un MP3 de 256-320 kbps)` });
-  else if (info.khz >= 88 && (k <= 22.6 || (c.seco && k <= 26))) Object.assign(r, { veredicto: 'hires', motivo: `Falso hi-res: dice ${info.khz} kHz pero no pasa de ${k.toFixed(1)} kHz (es de CD, subido)` });
+  const r = { v: VERSION, khz: info.khz, bits: info.bits, dur: info.total && info.khz ? Math.round(info.total / (info.khz * 1000)) : 0 };
+  // bits que de verdad usa (24 bits rellenados de 16 dejan los de abajo en cero)
+  if (info.or && info.bits) { let z = 0, x = info.or; while (z < info.bits && !(x & 1)) { x >>= 1; z++ } r.bitsReales = info.bits - z }
+  const hzBin = info.khz * 1000 / N;
+  const e = espectro(puntos, info.khz <= 48 ? hzBin : 0);
+  if (!e) { if (r.bitsReales && info.bits >= 24 && r.bitsReales <= 16) return Object.assign(r, { veredicto: 'hires', motivo: `Falso 24 bits: dice ${info.bits} bits pero solo usa ${r.bitsReales} (es de CD, rellenado con ceros)` });
+    return Object.assign(r, { veredicto: 'nose', motivo: 'Casi todo silencio: no se puede saber' }) }
+  const c = corte(e.db, info.khz); r.corte = c.hz; r.caida = c.caida; r.seco = c.seco; r.curva = curva(e.db, info.khz); r.huecos = e.huecos;
+  // hi-res: se mira si hay algo arriba de lo que tiene un CD, y el corte dentro de la parte de CD (un MP3 subido a 96 kHz)
+  let cliff = 0, cCD = null;
+  if (info.khz >= 88) { const sua = suave(e.db, info.khz), b = f => Math.round(f / hzBin);
+    cliff = Math.round(avg(sua, b(16000), b(21000)) - avg(sua, b(25000), b(28000))); r.saltoCD = cliff;
+    cCD = corte(e.db.slice(0, b(22050)), info.khz); }
+  const k = c.hz / 1000, kCD = cCD ? cCD.hz / 1000 : 99;
+  if (cCD && cCD.seco && kCD <= 21.2) r.corte = cCD.hz; else if (cliff > 40) r.corte = 22050; // para la linea roja del grafico
+  if (c.seco && k <= 17.5 || cCD && cCD.seco && kCD <= 17.5) Object.assign(r, { veredicto: 'falso', motivo: `Falso FLAC: el sonido se corta seco en ${Math.min(k, kCD).toFixed(1)} kHz (viene de un MP3/AAC)` });
+  else if (cCD && cCD.seco && kCD <= 21.2) Object.assign(r, { veredicto: 'falso', motivo: `Falso hi-res: dice ${info.khz} kHz pero el sonido se corta seco en ${kCD.toFixed(1)} kHz (viene de un MP3/AAC, subido)` });
+  else if (info.khz >= 88 && (cliff > 60 || k <= 22.6 || (c.seco && k <= 26))) Object.assign(r, { veredicto: 'hires', motivo: `Falso hi-res: dice ${info.khz} kHz pero no tiene sonido más allá de 22 kHz (es de CD, subido)` });
+  else if (r.bitsReales && info.bits >= 24 && r.bitsReales <= 16) Object.assign(r, { veredicto: 'hires', motivo: `Falso 24 bits: dice ${info.bits} bits pero solo usa ${r.bitsReales} (es de CD, rellenado con ceros)` });
+  else if (c.seco && k <= 21.2) Object.assign(r, { veredicto: 'probable', motivo: `Posible falso FLAC: corte seco en ${k.toFixed(1)} kHz (como un MP3 de 256-320 kbps o un Opus)` });
+  else if (info.khz >= 88 && cliff > 40) Object.assign(r, { veredicto: 'probable', motivo: `Posible falso hi-res: casi no hay sonido más allá de 22 kHz` });
+  else if (e.huecos != null && e.huecos >= 1.5) Object.assign(r, { veredicto: 'probable', motivo: `Posible falso FLAC: tiene huecos entre 10 y 16 kHz como los que deja un MP3/AAC (${e.huecos} %)` });
   else r.veredicto = 'ok';
   return r;
 }
 
 if (!isMainThread) {
-  parentPort.on('message', m => { let r; try { r = analizar(m.ruta) } catch (e) { r = { veredicto: 'error', motivo: 'No pude leer el audio: ' + e.message } } parentPort.postMessage({ id: m.id, r }) });
+  parentPort.on('message', m => { let r; try { r = analizar(m.ruta) } catch (e) { r = { v: VERSION, veredicto: 'error', motivo: 'No pude leer el audio: ' + e.message } } parentPort.postMessage({ id: m.id, r }) });
 } else {
 /* =================== Parte del servidor =================== */
 const E = process.env;
@@ -263,7 +311,7 @@ async function revisar(donde) {
       // un archivo que todavia se esta bajando cambia de tamano: se deja para la proxima vuelta
       if (Date.now() - st.mtimeMs < 90e3) { estado.hechos++; continue }
       const k = claveDe(p, st); vivos.add(k);
-      if (!db.arch[k]) { estado.actual = path.basename(p);
+      if (!db.arch[k] || db.arch[k].v !== VERSION && !db.bien[k]) { estado.actual = path.basename(p);
         const r = await analizarEnHilo(p); r.p = p; r.size = st.size; r.t = Date.now(); r.zona = donde;
         try { await revisarDuracion(p, r) } catch {}
         db.arch[k] = r; guardar();
@@ -286,13 +334,15 @@ const claro = r => r.veredicto === 'falso' || r.veredicto === 'hires' || !!r.dur
 async function revisarUna(p, o = {}) {
   const db = cargar(); let st; try { st = await fsp.stat(p) } catch { return null }
   const k = claveDe(p, st); let r = db.arch[k];
+  if (r && r.v !== VERSION && !db.bien[k]) r = null; // revisado con la version vieja: se revisa otra vez
   if (!r) { if (o.soloCache) return null;
     r = await analizarEnHilo(p); r.p = p; r.size = st.size; r.t = Date.now(); r.zona = enDescargas(p) ? 'descargas' : 'biblioteca';
     try { await revisarDuracion(p, r) } catch {}
     if (/tardó demasiado|se detuvo/.test(r.motivo || '')) return { clave: k, bien: !!db.bien[k], veredicto: 'error', claro: false, motivo: r.motivo, sinCache: true };
     db.arch[k] = r; guardar();
     if (r.veredicto !== 'ok' && r.veredicto !== 'nose' || r.durMal) log(`Revisar (Ordenar): ${p}: ${r.motivo || ''} ${r.motivoDur || ''}`.trim()) }
-  return { clave: k, bien: !!db.bien[k], veredicto: r.veredicto, durMal: !!r.durMal, claro: claro(r), motivo: [r.motivo, r.motivoDur].filter(Boolean).join(' · ') }; }
+  return { clave: k, id: idDe(p), bien: !!db.bien[k], veredicto: r.veredicto, durMal: !!r.durMal, claro: claro(r), motivo: [r.motivo, r.motivoDur].filter(Boolean).join(' · '),
+    corte: r.corte || 0, khz: r.khz || 0, curva: r.curva || null, bits: r.bits || 0, bitsReales: r.bitsReales || 0, huecos: r.huecos == null ? null : r.huecos }; }
 async function apartarSolo(p, k, r) {
   if (!apartarRutas) return;
   const falso = r.veredicto === 'falso' || r.veredicto === 'hires', detalle = falso ? r.motivo : r.motivoDur;
@@ -337,6 +387,11 @@ async function atender(req, res, u) {
     if (p === '/api/verificar/revisar' && m === 'POST') { const b = await cuerpo(req) || {}; revisar(b.donde === 'biblioteca' ? 'biblioteca' : 'descargas'); return enviarJson(res, 200, { ok: true }) }
     if (p === '/api/verificar/devolver' && m === 'POST') { if (req.headers['x-ticovibes'] !== '1') return enviarJson(res, 403, { error: 'falta confirmar' });
       const b = await cuerpo(req) || {}; const r = await devolver(+b.i); return enviarJson(res, r.code, r.obj) }
+    if (p === '/api/verificar/curva' && m === 'GET') { const db = cargar(), k = String(u.searchParams.get('clave') || ''), r = db.arch[k];
+      if (!r) return enviarJson(res, 404, { error: 'ya no está en la lista' });
+      if (!r.curva) { try { await fsp.access(r.p) } catch { return enviarJson(res, 404, { error: 'el archivo ya no está' }) }
+        const x = await analizarEnHilo(r.p); if (x.curva) { r.curva = x.curva; r.corte = x.corte || r.corte; r.bitsReales = x.bitsReales; r.huecos = x.huecos; guardar() } }
+      return r.curva ? enviarJson(res, 200, { curva: r.curva, corte: r.corte || 0, khz: r.khz || 0, bits: r.bits || 0, bitsReales: r.bitsReales || 0, huecos: r.huecos == null ? null : r.huecos }) : enviarJson(res, 404, { error: 'no se pudo sacar el gráfico' }) }
     if (p === '/api/verificar/descartar' && m === 'POST') { const b = await cuerpo(req) || {}; const db = cargar();
       if (!b.clave || !db.arch[b.clave]) return enviarJson(res, 404, { error: 'ya no está en la lista' });
       db.bien[String(b.clave)] = Date.now(); guardar(); log(`Revisar: marcado como bueno ${db.arch[b.clave].p}`); return enviarJson(res, 200, { ok: true }) }

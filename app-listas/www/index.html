@@ -1180,7 +1180,13 @@ function ordTitulo(l){return l.k.replace(/^(Music|Series|Películas)\\/,'').repl
 function pintarOrd(){const el=$('#ordPlan');if(!ORD){el.innerHTML='';return}
   const ls=ordLotes(),sel=ls.filter(l=>ORDSEL.has(l.k)),n=sel.reduce((a,l)=>a+l.items.length,0),tam=sel.reduce((a,l)=>a+l.tam,0);
   let h=`<div class="hero" style="margin-top:14px"><div class="lbl">Plan</div><div class="big">${ORD.items.length?`${ORD.items.length} archivo${ORD.items.length==1?'':'s'} para ordenar`:'No hay nada para ordenar'}</div>
-    <div class="tres"><span><b>${ORD.revisados}</b>revisados</span>${ORD.libreC!=null?`<span><b>${ORD.libreC} GB</b>libres en C:</span>`:''}${ORD.libreD!=null?`<span><b>${ORD.libreD} GB</b>en D:</span>`:''}</div></div>`;
+    <div class="tres"><span><b>${ORD.revisados}</b>revisados</span>${ORD.retenidas.length?`<span><b style="color:#e5484d">${ORD.retenidas.length}</b>no pasan</span>`:''}${ORD.libreC!=null?`<span><b>${ORD.libreC} GB</b>libres en C:</span>`:''}${ORD.libreD!=null?`<span><b>${ORD.libreD} GB</b>en D:</span>`:''}</div></div>`;
+  if(ORD.retenidas.length)h+=`<div class="sub">No pasan a la biblioteca</div><div class="a" style="margin:-2px 0 6px">Se revisó el audio de cada canción antes de moverla. Estas no se mueven a Music.</div>`+ORD.retenidas.map(r=>{
+      const et=r.tipo=='falso'?'Falso o no es la canción':r.tipo=='dudoso'?'Dudosa':r.tipo=='error'?'No se pudo revisar':'Falta revisar';
+      const dest=r.aparte?'Se aparta sola a Descargas\\_No era esta (no se borra).':r.tipo=='pendiente'?'Se queda donde está.':'Se queda donde está hasta que usted diga que está bien.';
+      return `<div class="lote"><div class="tx"><div class="t">${esc(r.nombre)}</div><div class="a">${esc(r.deC)}</div>
+        <div class="nota" style="color:${r.tipo=='falso'?'#e5484d':'var(--warn)'}"><b>${esc(et)}:</b> ${esc(r.motivo)}</div><div class="a">${esc(dest)}</div>
+        ${r.clave&&r.tipo!='pendiente'?`<button class="ver" data-bien="${esc(r.clave)}">Está bien, pasarla</button>`:''}</div></div>`}).join('');
   for(const [tipo,nom] of ORDGRUPOS){const g=ls.filter(l=>l.tipo==tipo);if(!g.length)continue;
     h+=`<div class="sub">${esc(nom)}</div>`+g.map(l=>{const on=ORDSEL.has(l.k),ver=ORDVER.has(l.k);const notas=[...new Set(l.items.map(x=>x.nota).filter(Boolean))];
       const cnt=l.items.filter(x=>!SECUND.includes(x.tipo)).length,extra=ordExtras(l);
@@ -1195,13 +1201,16 @@ function pintarOrd(){const el=$('#ordPlan');if(!ORD){el.innerHTML='';return}
   el.innerHTML=h}
 async function revisarOrd(){const b=$('#btnRevisarOrd');b.disabled=true;b.textContent='Revisando…';$('#ordEstado').innerHTML='<span class="spin" style="display:inline-block;vertical-align:middle"></span> Mirando Descargas y Soulseek (no se mueve nada)…';
   ORD=null;ORDCONF=false;pintarOrd();
-  try{ORD=await api('/api/ordenar/plan',null,300000);ORD.items=arr(ORD.items);ORD.revisar=arr(ORD.revisar);ORDSEL=new Set(ORD.items.map(x=>x.lote));ORDVER=new Set();ORDPORT={};
+  try{ORD=await api('/api/ordenar/plan',null,300000);ORD.items=arr(ORD.items);ORD.revisar=arr(ORD.revisar);ORD.retenidas=arr(ORD.retenidas);ORDSEL=new Set(ORD.items.map(x=>x.lote));ORDVER=new Set();ORDPORT={};
     $('#ordEstado').textContent=ORD.items.length?'Quite la marca de lo que no quiera mover. Toque "Ver qué va a dónde" para ver cada archivo.':''}
   catch(e){$('#ordEstado').textContent=msgErr(e)||'No se pudo revisar. ¿El servidor está al día?'}
   b.disabled=false;b.textContent='Revisar de nuevo';pintarOrd()}
 $('#btnRevisarOrd').onclick=revisarOrd;
 $('#ordPlan').onclick=async e=>{
   const c=e.target.closest('[data-lote]');if(c){const k=c.dataset.lote;ORDSEL.has(k)?ORDSEL.delete(k):ORDSEL.add(k);ORDCONF=false;pintarOrd();return}
+  const bn=e.target.closest('[data-bien]');if(bn){bn.disabled=true;bn.textContent='Marcando…';
+    try{await api('/api/verificar/descartar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({clave:bn.dataset.bien})});toast('Marcada como buena; reviso de nuevo');revisarOrd()}
+    catch(err){toast(msgErr(err)||'No se pudo marcar');bn.disabled=false;bn.textContent='Está bien, pasarla'}return}
   const pt=e.target.closest('[data-port]');if(pt){const [i,k]=pt.dataset.port.split(':').map(Number);ORDPORT[i]=k;pintarOrd();return}
   const v=e.target.closest('[data-ver]');if(v){const k=v.dataset.ver;ORDVER.has(k)?ORDVER.delete(k):ORDVER.add(k);pintarOrd();return}
   const m=e.target.closest('#btnMoverOrd');if(!m||!ORD)return;

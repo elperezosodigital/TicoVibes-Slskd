@@ -15,6 +15,8 @@
 //   el audio se copia tal cual y se verifica con SHA256 que quedo identico antes de reemplazar (con copia del original).
 // - Etiquetas (FLAC): se comparan con iTunes/Deezer y se proponen arreglos (tildes, artista del album, titulo, pista, ano...).
 //   Igual: solo se reescribe el bloque de etiquetas y el audio se verifica identico. Todo se aprueba en la pagina.
+// - Antes de pasar una cancion a la biblioteca se revisa el audio (verificar.js): falso FLAC, falso hi-res, cancion equivocada
+//   o dudosa NO pasa; queda en "No pasan a la biblioteca" del plan. Lo claro en Descargas se aparta solo a _No era esta.
 // - Varias versiones de la misma pista: se queda la de mejor calidad (sin perdida > bits > kHz > kbps); la otra va a _Duplicados.
 'use strict';
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), crypto = require('crypto'), http = require('http'), https = require('https');
@@ -63,6 +65,9 @@ const MAX_PLAN = 1500;             // tope de cosas que se mueven de una vez
 const VIGENCIA = 30 * 60e3;        // un plan sirve por 30 minutos; despues hay que revisar de nuevo
 
 let log = () => {};
+// Revision del audio de verificar.js (falsos FLAC, cancion equivocada): la conecta servidor.js con usarVerificar
+let verificarUna = null, verificarAhora = null;
+const PRESUPUESTO_REVISION = 150e3; // en un plan se analizan canciones nuevas hasta 150 s; las demas esperan a la proxima vuelta
 const lc = s => String(s).toLowerCase();
 const mismo = (a, b) => lc(path.resolve(a)) === lc(path.resolve(b));
 const dentro = (hijo, padre) => { const h = lc(path.resolve(hijo)), p = lc(path.resolve(padre)); return h === p || h.startsWith(p.endsWith(path.sep) ? p : p + path.sep) };
@@ -619,6 +624,28 @@ async function armarPlan() {
       c.adivinado = 'sin etiquetas: por el nombre del archivo (no se pudo confirmar en internet)' }
     else c.pareceSer = `${g.artista} – ${g.titulo}`; }
   for (let i = canciones.length - 1; i >= 0; i--) if (canciones[i].deNuevos && !canciones[i].adivinado) canciones.splice(i, 1); // si no se supo de quién es, se queda en _Nuevos
+  // ---- REVISION DEL AUDIO (verificar.js) antes de pasar nada a la biblioteca ----
+  // Falso FLAC, falso hi-res, cancion equivocada (por la duracion) o dudosa: NO pasa a Music y se muestra en el plan.
+  // Lo claro que esta en Descargas lo aparta solo la revision automatica (a Descargas\_No era esta); lo dudoso se queda donde esta.
+  const retenidas = [];
+  if (verificarUna) {
+    const t1 = Date.now(); let claros = 0;
+    for (let i = 0; i < canciones.length; i++) {
+      const c = canciones[i], tarde = Date.now() - t1 > PRESUPUESTO_REVISION;
+      let r = null; try { r = await verificarUna(c.f.ruta, { soloCache: tarde }) } catch (e) { r = { veredicto: 'error', motivo: 'No pude revisar el audio: ' + e.message } }
+      let tipo = '';
+      if (!r) tipo = tarde ? 'pendiente' : '';                   // null sin estar tarde: el archivo ya no esta; se deja como venia
+      else if (r.bien) tipo = '';                                // usted dijo que esta bien
+      else if (r.claro) tipo = 'falso';
+      else if (r.veredicto === 'probable') tipo = 'dudoso';
+      else if (r.veredicto === 'error') tipo = 'error';
+      if (!tipo) continue;
+      const aparte = tipo === 'falso' && !c.deNuevos && !dentro(c.f.ruta, MUSIC);
+      if (aparte) claros++;
+      retenidas.push({ clave: r ? r.clave : '', tipo, deC: corto(c.f.ruta), nombre: c.f.nombre, aparte,
+        motivo: tipo === 'pendiente' ? 'Todavía no se revisó el audio (eran muchas); se revisa en la próxima vuelta' : r.motivo || '' });
+      canciones.splice(i--, 1); }
+    if (claros && verificarAhora) setTimeout(() => { try { verificarAhora() } catch {} }, 1000); }
   // ---- ETIQUETAS: comparar con iTunes/Deezer (solo FLAC, que es lo que se puede reescribir sin tocar el audio) ----
   let consultas = 0;
   const gruposEt = new Map();
@@ -769,7 +796,7 @@ async function armarPlan() {
   const lotes = [...new Set(items.map(x => x.lote))].length;
   return { id: crypto.randomBytes(8).toString('hex'), creado: Date.now(), seg: Math.round((Date.now() - t0) / 100) / 10,
     origenes: origenes.map(corto), revisados: archivos.length, libreC: await libre(MUSIC.slice(0, 3)), libreD: await libre(PELIS_D.slice(0, 3)),
-    items, revisar, lotes }; }
+    items, revisar, lotes, retenidas }; }
 
 /* ---------- mover lo aprobado ---------- */
 let plan = null, armando = null, trabajando = false;
@@ -916,4 +943,4 @@ async function atender(req, res, u) {
   } catch (e) { log('Ordenar, error: ' + (e && e.stack || e)); return enviarJson(res, 500, { error: 'error interno: ' + (e && e.message) }) } }
 
 module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; if (opciones && opciones.carpetas) carpetasRedes = opciones.carpetas;
-  return { atender, etiquetas, jsonWeb, registros: REGISTROS, soulseek: SOULSEEK, origenesAhora: async () => { const extra = await actualizarOrigenes(); return { extra, fuera: [...FUERA] } } }; };
+  return { atender, etiquetas, jsonWeb, usarVerificar: (f, ahora) => { verificarUna = f; verificarAhora = ahora }, registros: REGISTROS, soulseek: SOULSEEK, origenesAhora: async () => { const extra = await actualizarOrigenes(); return { extra, fuera: [...FUERA] } } }; };

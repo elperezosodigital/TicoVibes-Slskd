@@ -952,26 +952,38 @@ $('#repaso').onclick=e=>{if(e.target.id=='repaso')$('#rpListo').click()};
 
 /* --- Bajar varias: cada canción con su mejor resultado; Hernán marca una por una y confirma con dos toques --- */
 let VA=null;
+/* Hernán escoge qué versión pedir de cada marcada: la mejor (como antes), la mejor de 24 bits o la mejor de 16 bits.
+   24 bits: lo dice el archivo (Soulseek) o el nombre (24-bit, hi-res). 16 bits: lo dice el archivo o el nombre,
+   o es FLAC/WAV de 44,1 o 48 kHz sin decir bits. Si una canción no tiene de esa clase, no se puede marcar (no se cambia sola por otra). */
+const VA_BITS={mejor:'La mejor',b24:'24 bits',b16:'16 bits'};
+function deBits(r,b){if(b=='mejor')return true;const p=puntosNombre(r);
+  if(b=='b24')return p.bd>=24;
+  return p.bd==16||(!p.bd&&esFlac(r)&&p.sr>0&&p.sr<=48000)}
+const opcionVA=i=>opciones(i).find(r=>deBits(r,VA.bits));
 function abrirVarias(){const orden=LIST.map((s,i)=>i).filter(lista4).map(i=>keyOf(LIST[i]));if(!orden.length){toast('Todavía no hay canciones con resultados');return}
-  VA={orden,marc:new Set(),conf:false,ocupado:false,hechas:0,fallas:0};$('#varias').classList.add('on');pintarVarias()}
+  VA={orden,marc:new Set(),conf:false,ocupado:false,hechas:0,fallas:0,bits:VA_BITS[store('tv-va-bits')]?store('tv-va-bits'):'mejor'};$('#varias').classList.add('on');pintarVarias()}
 function resumenRes(r){const rj=rechDe(r),ya=!rj&&yaBajado(r);
   return `${esc(NOMRED[r.red]||r.red)} · <b class="${r.ll?'ll':''}">${esc(calCorta(r))}</b> · ${esc(fuentesDe(r))} · ${esc(durDe(r))}${r.size?' · '+mb(r.size):''}${rj?`<div class="rechav ${rj.fuerte?'':'suave'}">${esc(rechTx(rj))}</div>`:ya?'<div class="yabaj">✓ Ya lo tiene bajado (mismo archivo)</div>':''}`}
 function pintarVarias(){const el=$('#vaCuerpo');if(!VA){el.innerHTML='';return}
   const filas=VA.orden.map(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);if(i<0)return'';const s=LIST[i];
     if(!lista4(i)){return VA.hechas||VA.fallas?`<div class="fila var" style="opacity:.55"><div class="vchk on">✓</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${MINE[k]?'Pedida':'Ya no tiene resultados para ofrecer'}</div></div></div>`:''}
-    const r=opciones(i)[0],on=VA.marc.has(k);
+    const r=opcionVA(i);
+    if(!r){VA.marc.delete(k);return `<div class="fila var" style="opacity:.55"><div class="vchk"></div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">No encontré de ${esc(VA_BITS[VA.bits])} · la mejor que hay: ${resumenRes(opciones(i)[0])}</div></div></div>`}
+    const on=VA.marc.has(k);
     return `<div class="fila var" data-va="${esc(k)}"><div class="vchk ${on?'on':''}">${on?'✓':''}</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${resumenRes(r)}</div></div></div>`}).join('');
   const n=VA.marc.size;
-  el.innerHTML=`<div class="hint" style="margin:6px 4px 14px">Toque las que quiere. De cada una se pide la mejor que encontré (la primera de su lupa). Para escoger otra, use Repasar.</div>
+  el.innerHTML=`<div class="chips" id="vaBits" style="margin:6px 0 10px">${Object.entries(VA_BITS).map(([k,t])=>`<span class="chip ${VA.bits==k?'on':''}" data-bits="${k}">${t}</span>`).join('')}</div>
+    <div class="hint" style="margin:0 4px 14px">Toque las que quiere. De cada una se pide ${VA.bits=='mejor'?'la mejor que encontré (la primera de su lupa)':`la mejor de ${VA_BITS[VA.bits]}`}. Las que no tienen de esa clase salen apagadas. Para escoger otra, use Repasar.</div>
     <div class="grupo">${filas||'<div class="fila"><div class="tx"><div class="a">No quedan canciones con resultados.</div></div></div>'}</div>
     <div class="varbar"><button class="pri" id="vaBajar" ${!n||VA.ocupado?'disabled':''}>${VA.ocupado?`Pidiendo ${VA.hechas+VA.fallas} de ${VA.total}…`:VA.conf?`¿Seguro? Bajar ${n} ${n==1?'canción':'canciones'}`:`Bajar ${n} ${n==1?'marcada':'marcadas'}`}</button></div>`;
   observarPortadas()}
 $('#vaCuerpo').onclick=async e=>{if(!VA||VA.ocupado)return;
+  const cb=e.target.closest('[data-bits]');if(cb){VA.bits=cb.dataset.bits;store('tv-va-bits',VA.bits);VA.conf=false;pintarVarias();return}
   const f=e.target.closest('[data-va]');if(f){const k=f.dataset.va;if(VA.marc.has(k))VA.marc.delete(k);else VA.marc.add(k);VA.conf=false;pintarVarias();return}
   if(e.target.id!='vaBajar'||!VA.marc.size)return;
   if(!VA.conf){VA.conf=true;pintarVarias();const v=VA;setTimeout(()=>{if(VA===v&&v.conf&&!v.ocupado){v.conf=false;pintarVarias()}},4000);return}
   const v=VA,ks=[...v.marc];v.conf=false;v.ocupado=true;v.total=ks.length;v.hechas=0;v.fallas=0;pintarVarias();
-  for(const k of ks){const i=LIST.findIndex(s=>keyOf(s)==k),r=i>=0&&lista4(i)&&opciones(i)[0];
+  for(const k of ks){const i=LIST.findIndex(s=>keyOf(s)==k),r=i>=0&&lista4(i)&&opcionVA(i);
     if(!r){v.fallas++;continue}
     try{await pedirDe(i,r);v.hechas++}catch(err){v.fallas++}
     v.marc.delete(k);if(VA===v)pintarVarias();await dormir(300)}

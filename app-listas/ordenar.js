@@ -642,7 +642,8 @@ async function armarPlan() {
       if (!tipo) continue;
       const aparte = tipo === 'falso' && !c.deNuevos && !dentro(c.f.ruta, MUSIC);
       if (aparte) claros++;
-      retenidas.push({ clave: r ? r.clave : '', tipo, deC: corto(c.f.ruta), nombre: c.f.nombre, aparte,
+      retenidas.push({ clave: r ? r.clave : '', id: r && !aparte ? r.id || '' : '', corte: r ? r.corte || 0 : 0, khz: r ? r.khz || 0 : 0, curva: r ? r.curva || null : null, bits: r ? r.bits || 0 : 0, bitsReales: r ? r.bitsReales || 0 : 0, huecos: r && r.huecos != null ? r.huecos : null,
+        falsoAudio: !!r && ['falso', 'hires', 'probable'].includes(r.veredicto), tipo, deC: corto(c.f.ruta), nombre: c.f.nombre, aparte,
         motivo: tipo === 'pendiente' ? 'Todavía no se revisó el audio (eran muchas); se revisa en la próxima vuelta' : r.motivo || '' });
       canciones.splice(i--, 1); }
     if (claros && verificarAhora) setTimeout(() => { try { verificarAhora() } catch {} }, 1000); }

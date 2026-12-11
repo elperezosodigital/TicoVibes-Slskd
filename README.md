@@ -85,3 +85,13 @@ Dónde pone cada cosa (todo en C:, porque D: está casi lleno). **Solo FLAC y WA
 - Las etiquetas de MP3/M4A no se cambian (se avisa en "Para revisar").
 
 Para llevarlo al server: `app-listas/actualizar-pagina.ps1` (pega en Terminal Administrador; usa `$env:TV_RAMA` con el commit exacto).
+
+## Buscar y bajar más rápido (pestaña Listas)
+
+Todo es solo en `www/index.html`. Nada baja solo: cada descarga la escoge Hernán y se confirma con un segundo toque. No hay "marcar todas".
+
+- **🔎 Buscar las N que faltan** (en la tarjeta de arriba): le pone la lupa a cada canción que falta, 5 a la vez desde la página (el servidor igual las hace en su fila). Las que esperan muestran **⋯** (tocarla la busca ya). **Detener** deja terminar las que ya estaban buscando.
+- **Repasar N**: una canción a la vez con la mejor que encontró. **Bajar la mejor** (dos toques), **Ver otras** (cada una con su ↓ de dos toques) o **Saltar**.
+- **Bajar varias**: cada canción con su mejor resultado; se marcan una por una y **Bajar N marcadas** pide la confirmación.
+- **↻ Probar la siguiente mejor** (Descargas): si una descarga falla (u otra red dice que no tiene fuentes), pide la siguiente de la misma búsqueda. El primer toque dice cuál va a pedir.
+- Lo que ya se intentó para cada canción se guarda en el celular (`tv-probadas`, 14 días) para no volver a ofrecerlo. Lo que la revisión automática apartó tampoco se ofrece.

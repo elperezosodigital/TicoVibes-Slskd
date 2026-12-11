@@ -9,6 +9,7 @@
 // - GET  /api/verificar/estado              avance, lo apartado solo y lo dudoso
 // - POST /api/verificar/revisar {donde}     donde = 'descargas' | 'biblioteca'
 // - POST /api/verificar/devolver {i}        devuelve a su lugar algo que se aparto solo (y deja de marcarlo)
+// - Ordenar llama a revisarUna() con cada cancion antes de pasarla a la biblioteca: lo falso o dudoso no pasa.
 'use strict';
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os');
 const { Worker, isMainThread, parentPort } = require('worker_threads');
@@ -269,7 +270,9 @@ async function revisar(donde) {
         if (r.veredicto !== 'ok' && r.veredicto !== 'nose' || r.durMal) log(`Revisar: ${p}: ${r.motivo || ''} ${r.motivoDur || ''}`.trim());
         if (claro(r) && !db.bien[k] && enDescargas(p)) await apartarSolo(p, k, r);
         await new Promise(z => setTimeout(z, 150)); }
-      else db.arch[k].p = p;
+      else { const r = db.arch[k]; r.p = p;
+        // lo que Ordenar ya reviso (y quedo en la cache) tambien se aparta solo si es un caso claro
+        if (claro(r) && !r.apartado && !db.bien[k] && enDescargas(p)) await apartarSolo(p, k, r) }
       estado.hechos++; }
     // se olvida lo que ya no esta (movido o apartado) en la zona revisada
     for (const k of Object.keys(db.arch)) if (db.arch[k].zona === donde && !vivos.has(k)) { try { await fsp.access(db.arch[k].p) } catch { delete db.arch[k] } }
@@ -278,6 +281,18 @@ async function revisar(donde) {
   finally { estado.trabajando = false; estado.actual = ''; if (pedido) { const d = pedido; pedido = null; setImmediate(() => revisar(d)) } } }
 
 const claro = r => r.veredicto === 'falso' || r.veredicto === 'hires' || !!r.durMal;
+/* Para Ordenar: revisa UNA cancion antes de pasarla a la biblioteca (usa la cache; si no esta, la analiza en el hilo).
+   Solo mira. Con soloCache no analiza nada: devuelve null si todavia no se reviso. */
+async function revisarUna(p, o = {}) {
+  const db = cargar(); let st; try { st = await fsp.stat(p) } catch { return null }
+  const k = claveDe(p, st); let r = db.arch[k];
+  if (!r) { if (o.soloCache) return null;
+    r = await analizarEnHilo(p); r.p = p; r.size = st.size; r.t = Date.now(); r.zona = enDescargas(p) ? 'descargas' : 'biblioteca';
+    try { await revisarDuracion(p, r) } catch {}
+    if (/tardó demasiado|se detuvo/.test(r.motivo || '')) return { clave: k, bien: !!db.bien[k], veredicto: 'error', claro: false, motivo: r.motivo, sinCache: true };
+    db.arch[k] = r; guardar();
+    if (r.veredicto !== 'ok' && r.veredicto !== 'nose' || r.durMal) log(`Revisar (Ordenar): ${p}: ${r.motivo || ''} ${r.motivoDur || ''}`.trim()) }
+  return { clave: k, bien: !!db.bien[k], veredicto: r.veredicto, durMal: !!r.durMal, claro: claro(r), motivo: [r.motivo, r.motivoDur].filter(Boolean).join(' · ') }; }
 async function apartarSolo(p, k, r) {
   if (!apartarRutas) return;
   const falso = r.veredicto === 'falso' || r.veredicto === 'hires', detalle = falso ? r.motivo : r.motivoDur;
@@ -334,6 +349,6 @@ module.exports = function (o) {
   if (o && o.enDescargas) enDescargas = o.enDescargas; if (o && o.apartarRutas) apartarRutas = o.apartarRutas; if (o && o.quitarRech) quitarRech = o.quitarRech;
   // las descargas nuevas se revisan solas: al minuto de arrancar y despues cada 10 minutos
   if (!E.TV_SIN_REVISAR) { setTimeout(() => revisar('descargas'), 60e3).unref(); setInterval(() => revisar('descargas'), 10 * 60e3).unref() }
-  return { atender, sospechosos, paraBuscar, revisar, analizar }; };
+  return { atender, sospechosos, paraBuscar, revisar, revisarUna, analizar }; };
 module.exports.analizar = analizar;
 }

@@ -679,17 +679,25 @@ async function retomarLupas(){if(RETOMANDO)return;RETOMANDO=true;
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&$('#s-listas').classList.contains('on'))retomarLupas()});
 /* La lupa de una cancion busca en TODAS las redes listas (Soulseek y las otras) y junta los resultados por calidad:
    se pone verde en cuanto cualquiera encuentra algo. */
-async function buscarAqui(i){cargarRech();const s=LIST[i];const id=uuid(),q=qDe(s);const o={res:[],slsk:[],p2p:{},msg:'En espera…',conf:null,ok:{},id,open:false,done:false,vivo:true};OPEN[i]=o;guardarLupa(s,id);pintarLista();
+async function buscarAqui(i,bt){cargarRech();const s=LIST[i];const id=uuid(),q=qDe(s);const o={res:[],slsk:[],p2p:{},msg:'En espera…',conf:null,ok:{},id,open:false,done:false,vivo:true,bt:!!bt};OPEN[i]=o;guardarLupa(s,id);pintarLista();
   const vivo=()=>OPEN[i]===o;let slDone=false,pos=0;
   const juntar=()=>{const out=o.slsk.map(slskRes);
     for(const red in o.p2p){const b=o.p2p[red];for(const r of b.res)out.push(Object.assign({},r,{red,sid:b.id,key:red+'|'+r.k}))}
     o.res=out.sort(porCalidad);const enCurso=!slDone||Object.values(o.p2p).some(b=>!b.fin);o.msg=msgDe(o.res,!enCurso,o.res.length?0:pos);if(vivo())pintarLista()};
   const redes=REDES.filter(r=>r.instalado&&r.ok);
   for(const r of redes)o.p2p[r.id]={id:null,res:[],fin:false};
-  const sl=hacerBusqueda(q,(res,done,p)=>{o.slsk=res;pos=p;juntar()},vivo,id).catch(e=>{o.err=e.status==404?'La búsqueda de Soulseek se perdió':'Soulseek no responde'}).then(()=>{slDone=true;juntar()});
+  const sl=hacerBusqueda(q,(res,done,p)=>{o.slsk=res;pos=p;juntar()},vivo,id).catch(e=>{o.err=e.status==404?'La búsqueda de Soulseek se perdió':'Soulseek no responde'}).then(()=>{slDone=true;o.slDone=true;juntar()});
+  o.slP=sl; // "Buscar todas" solo espera a Soulseek para seguir con la siguiente; las otras redes terminan por su lado
   await Promise.all([sl,...redes.map(r=>lupaRed(r.id,q,o,vivo,juntar))]);
   o.vivo=false;o.done=true;if(vivo()){if(!o.res.length)o.msg=o.err&&!redes.length?o.err+'; toque para buscar de nuevo':'No se encontró nada';pintarLista()}}
-async function lupaRed(red,q,o,vivo,juntar){const b=o.p2p[red];
+/* Las otras redes son lentas (DC++ y eMule buscan de una en una en el servidor). Para que "Buscar todas" no deje
+   cientos de preguntas abiertas, la página tiene como mucho 3 búsquedas por red a la vez; una lupa tocada a mano pasa adelante. */
+const P2P_CUPO=3, P2PSEM={};
+function turnoRed(red,prio){const m=P2PSEM[red]||(P2PSEM[red]={n:0,q:[]});
+  return new Promise(res=>{const go=()=>{m.n++;let suelto=false;res(()=>{if(suelto)return;suelto=true;m.n--;const nx=m.q.shift();if(nx)nx()})};
+    if(m.n<P2P_CUPO)go();else if(prio)m.q.unshift(go);else m.q.push(go)})}
+async function lupaRed(red,q,o,vivo,juntar){const soltar=await turnoRed(red,!o.bt);try{if(vivo())await lupaRed1(red,q,o,vivo,juntar)}finally{soltar()}}
+async function lupaRed1(red,q,o,vivo,juntar){const b=o.p2p[red];
   try{for(let k=0;;k++){try{b.id=(await api(`/api/p2p/${red}/busquedas`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q})})).id;break}
       catch(e){if(e.status!=429||k>=20)throw e;await dormir(5000);if(!vivo())return}}
     for(const t0=Date.now();vivo()&&Date.now()-t0<20*60e3;){let v;
@@ -906,17 +914,17 @@ function candidata(i){const s=LIST[i];if(!s)return false;const [cl0,tx]=estado(s
 /* Los resultados que se pueden ofrecer: con el filtro, del mejor al peor, sin lo ya intentado ni lo que la revisión apartó */
 function opciones(i){const o=OPEN[i];if(!o)return[];const k=keyOf(LIST[i]);
   return ordenRes(o.res).filter(r=>!o.ok[r.key]&&!probada(k,r)&&!(rechDe(r)||{}).fuerte)}
-const lista4=i=>candidata(i)&&OPEN[i]&&OPEN[i].done&&opciones(i).length>0;
+const lista4=i=>candidata(i)&&OPEN[i]&&(OPEN[i].done||OPEN[i].slDone)&&opciones(i).length>0; // lista apenas termina Soulseek; lo de otras redes se suma después
 
 /* --- Buscar todas las que faltan: le pone la lupa a cada una, pocas a la vez (el servidor igual las hace en fila) --- */
-const BT_A_LA_VEZ=5;
+const BT_A_LA_VEZ=20; // Soulseek igual va a como mucho 30 por minuto: lo pone la fila del servidor
 const enFilaBT=s=>!!(BT&&!BT.parar&&BT.cola.includes(keyOf(s)));
 async function empezarBT(){if(BT)return;
   const idx=LIST.map((s,i)=>i).filter(i=>candidata(i)&&!OPEN[i]);
   if(!idx.length){toast('Todas las que faltan ya tienen su búsqueda');return}
   const b=BT={cola:idx.map(i=>keyOf(LIST[i])),total:idx.length,hechas:0,parar:false,lista:LISTA};cargarRech();pintarLista();
   const trabajar=async()=>{while(BT===b&&!b.parar&&b.cola.length){const k=b.cola.shift();const i=LIST.findIndex(s=>keyOf(s)==k);
-    if(i>=0&&!OPEN[i]&&candidata(i)&&LISTA===b.lista){try{await buscarAqui(i)}catch(e){}}
+    if(i>=0&&!OPEN[i]&&candidata(i)&&LISTA===b.lista){try{const pr=buscarAqui(i,true),o=OPEN[i];await (o&&o.slP||pr)}catch(e){}}
     b.hechas++;if(BT===b)pintarLista()}};
   await Promise.all(Array.from({length:BT_A_LA_VEZ},trabajar));
   if(BT===b){BT=null;if(!b.parar){const n=LIST.map((s,i)=>i).filter(lista4).length;toast(n?`Listo: ${n} con resultados. Toque Repasar`:'Listo: terminó de buscar')}pintarLista()}}
@@ -943,7 +951,7 @@ function rpAvanzar(){RP.pos++;RP.conf=null;RP.big=false;RP.abierto=null;RP.otras
   pintarRepaso()}
 function pintarRepaso(){const el=$('#rpCuerpo');if(!RP){el.innerHTML='';return}
   const i=rpIdx();
-  if(i<0){const bus=LIST.map((s,j)=>j).filter(j=>candidata(j)&&OPEN[j]&&!OPEN[j].done).length;
+  if(i<0){const bus=LIST.map((s,j)=>j).filter(j=>candidata(j)&&OPEN[j]&&!(OPEN[j].done||OPEN[j].slDone)).length;
     el.innerHTML=`<div class="hero" style="margin-top:14px"><div class="big">Terminó el repaso</div><div class="hint" style="margin-top:6px">Pidió ${RP.bajadas} · saltó ${RP.saltadas}.${bus?` Todavía se están buscando ${bus}; cuando terminen, vuelva a tocar Repasar.`:''} Lo pedido está en Descargas.</div></div>`;return}
   const s=LIST[i],ops=opciones(i),r=ops[0],ctx={ok:RP.ok,conf:RP.conf,abierto:RP.abierto},quedan=RP.orden.length-RP.pos;
   el.innerHTML=`<div class="hint">${RP.pos+1} de ${RP.orden.length}${quedan>1?` · quedan ${quedan-1}`:''}</div>

@@ -936,7 +936,12 @@ function candidata(i){const s=LIST[i];if(!s)return false;const [cl0,tx]=estado(s
 /* Los resultados que se pueden ofrecer: con el filtro, del mejor al peor, sin lo ya intentado ni lo que la revisión apartó */
 function opciones(i){const o=OPEN[i];if(!o)return[];const k=keyOf(LIST[i]);
   return ordenRes(o.res).filter(r=>!o.ok[r.key]&&!probada(k,r)&&!(rechDe(r)||{}).fuerte)}
-const lista4=i=>candidata(i)&&OPEN[i]&&(OPEN[i].done||OPEN[i].slDone)&&opciones(i).length>0; // lista apenas termina Soulseek; lo de otras redes se suma después
+/* Lista para Repasar y Bajar varias en cuanto la lupa tiene algo que ofrecer (la misma regla que la pone verde),
+   aunque Soulseek todavía esté esperando turno en la fila del servidor. Antes se esperaba a Soulseek y por eso
+   había lupas verdes que no salían en Bajar varias (Hernán, 12 dic). */
+const lista4=i=>candidata(i)&&!!OPEN[i]&&opciones(i).length>0;
+const slskPend=i=>{const o=OPEN[i];return !!o&&!(o.done||o.slDone)};
+const avisoSlsk=i=>slskPend(i)?'<div class="dinfo">Soulseek todavía buscando: puede aparecer una mejor</div>':'';
 
 /* --- Buscar todas las que faltan: le pone la lupa a cada una, pocas a la vez (el servidor igual las hace en fila) --- */
 /* Hernán: tandas de 5 cada 11 segundos (unas 27 por minuto, debajo del tope de 30 de la fila del servidor).
@@ -993,7 +998,7 @@ function pintarRepaso(){const el=$('#rpCuerpo');if(!RP){el.innerHTML='';return}
   const s=LIST[i],ops=opciones(i),r=ops[0],ctx={ok:RP.ok,conf:RP.conf,abierto:RP.abierto},quedan=RP.orden.length-RP.pos;
   el.innerHTML=`<div class="hint">${RP.pos+1} de ${RP.orden.length}${quedan>1?` · quedan ${quedan-1}`:''}</div>
     <div class="rp">${cover(s.a,s.t,false)}<div style="min-width:0"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div></div></div>
-    <div class="rpgt">La mejor que encontré</div><div class="lista1" data-rp="1">${filaRes(r,ctx)}</div>
+    <div class="rpgt">La mejor que encontré</div><div class="lista1" data-rp="1">${filaRes(r,ctx)}</div>${avisoSlsk(i)}
     ${ops.length>1?(RP.otras?`<div class="rpgt">Otras</div><div class="lista1" data-rp="1">${ops.slice(1,8).map(x=>filaRes(x,ctx)).join('')}</div>`:`<button class="link" id="rpOtras">Ver otras (${ops.length-1})</button>`):''}
     <div class="rpbtn"><button id="rpSaltar">Saltar</button><button class="pri" id="rpBajar">${RP.big?'¿Sí? Toque otra vez':'Bajar la mejor'}</button></div>`;
   observarPortadas()}
@@ -1037,7 +1042,7 @@ function pintarVarias(){const el=$('#vaCuerpo');if(!VA){el.innerHTML='';return}
     const r=opcionVA(i);
     if(!r){VA.marc.delete(k);return `<div class="fila var" style="opacity:.55"><div class="vchk"></div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">No encontré de ${esc(VA_BITS[VA.bits])} · la mejor que hay: ${resumenRes(opciones(i)[0])}</div></div></div>`}
     const on=VA.marc.has(k);
-    return `<div class="fila var" data-va="${esc(k)}"><div class="vchk ${on?'on':''}">${on?'✓':''}</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${resumenRes(r)}</div></div></div>`}).join('');
+    return `<div class="fila var" data-va="${esc(k)}"><div class="vchk ${on?'on':''}">${on?'✓':''}</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${resumenRes(r)}</div>${avisoSlsk(i)}</div></div>`}).join('');
   const n=VA.marc.size;
   el.innerHTML=`<div class="chips" id="vaBits" style="margin:6px 0 10px">${Object.entries(VA_BITS).map(([k,t])=>`<span class="chip ${VA.bits==k?'on':''}" data-bits="${k}">${t}</span>`).join('')}</div>
     <div class="hint" style="margin:0 4px 14px">Toque las que quiere. De cada una se pide ${VA.bits=='mejor'?'la mejor que encontré (la primera de su lupa)':`la mejor de ${VA_BITS[VA.bits]}`}. Las que no tienen de esa clase salen apagadas. Para escoger otra, use Repasar.</div>

@@ -152,6 +152,9 @@ async function estadoBusqueda(id, respuestas) {
   return r; }
 
 // Ver los archivos que comparte un usuario de Soulseek (solo mirar; bajar sigue siendo con dos toques): explorar.js, bajo /api/explorar
+// "Buscar las que faltan" corre aqui, en el servidor, aunque el celular este apagado. Solo busca: buscartodas.js, bajo /api/buscartodas/
+const buscartodas = require('./buscartodas')({ log, root: ROOT, nuevaSlsk: (id, q) => nuevaBusqueda(id, q, false), p2pNueva: (red, q) => p2p.nueva(red, q),
+  p2pRedes: () => p2p.redesListas(), enviarJson: (...a) => enviarJson(...a), leerCuerpo: (...a) => leerCuerpo(...a) });
 const explorar = require('./explorar')({ log, slskd, enviarJson: (...a) => enviarJson(...a) });
 
 /* ---------- biblioteca y listas ---------- */
@@ -195,6 +198,7 @@ async function atender(req, res) {
   let mm;
   if (p.startsWith('/api/p2p/')) return p2p.atender(req, res, u);
   if (p.startsWith('/api/ordenar/')) return ordenar.atender(req, res, u);
+  if (p.startsWith('/api/buscartodas/')) return buscartodas.atender(req, res, u);
   if (p === '/api/portada') return portadas.atender(req, res, u);
   if (p.startsWith('/api/escuchar/')) return escuchar.atender(req, res, u);
   if (p === '/api/estadisticas') return estadisticas.atender(req, res, enviarJson);

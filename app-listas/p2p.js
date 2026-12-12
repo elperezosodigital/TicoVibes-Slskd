@@ -360,6 +360,16 @@ function leer(req, max) {
     req.on('end', () => ok(Buffer.concat(ch))); req.on('error', mal); }); }
 
 const descargadas = new Set();  // red|clave ya pedidas (para no pedir dos veces la misma por un doble toque)
+// Pedir la descarga de un resultado (la usa el boton de la pagina y "Bajar varias" del servidor). Solo lo que Hernan escogio.
+async function descargarRes(b, r) {
+  const red = REDES[b.red], dk = red.id + '|' + r.k;
+  if (descargadas.has(dk)) return { code: 200, obj: { ok: true, repetida: true } };
+  try { const o2 = (await red.descargar(r)) || {}; descargadas.add(dk); log(`${o2.ya ? 'Ya estaba en' : 'Descarga pedida en'} ${red.programa}: ${r.n}`); return { code: 200, obj: { ok: true, ya: !!o2.ya } } }
+  catch (e) { log(`Descarga en ${red.programa} fallo: ${e && e.message} (${r.n})`); return { code: 502, obj: { error: e instanceof ErrorRed ? e.message : 'no se pudo pedir la descarga' } } } }
+async function descargarPorId(sid, k) {
+  const b = busquedas.get(String(sid || '')); if (!b) return { code: 404, obj: { error: 'esa busqueda ya no existe; busque de nuevo' } };
+  const r = b.res.find(x => x.k === String(k || '')); if (!r) return { code: 404, obj: { error: 'ese resultado ya no esta' } };
+  return descargarRes(b, r); }
 async function atender(req, res, u) {
   const p = u.pathname, m = req.method; let mm;
   if (p === '/api/p2p/redes' && m === 'GET') return enviar(res, 200, await estadoRedes());
@@ -383,10 +393,7 @@ async function atender(req, res, u) {
     const b = busquedas.get(mm[1]); if (!b) return enviar(res, 404, { error: 'esa busqueda ya no existe; busque de nuevo' });
     const o = json(await leer(req, 4096)) || {}; const r = b.res.find(x => x.k === String(o.k || ''));
     if (!r) return enviar(res, 404, { error: 'ese resultado ya no esta' });
-    const red = REDES[b.red], dk = red.id + '|' + r.k;
-    if (descargadas.has(dk)) return enviar(res, 200, { ok: true, repetida: true });
-    try { const o2 = (await red.descargar(r)) || {}; descargadas.add(dk); log(`${o2.ya ? 'Ya estaba en' : 'Descarga pedida en'} ${red.programa}: ${r.n}`); return enviar(res, 200, { ok: true, ya: !!o2.ya }) }
-    catch (e) { log(`Descarga en ${red.programa} fallo: ${e && e.message} (${r.n})`); return enviar(res, 502, { error: e instanceof ErrorRed ? e.message : 'no se pudo pedir la descarga' }) } }
+    const x = await descargarRes(b, r); return enviar(res, x.code, x.obj); }
   return enviar(res, 404, { error: 'no existe' }); }
 
 /* Carpetas reales de descarga de cada programa (las que usted haya puesto en su configuracion), para Ordenar y Escuchar.
@@ -401,7 +408,7 @@ async function carpetas() {
     catch (e) { /* si el programa esta apagado, se usan las carpetas de siempre */ } }
   carpetasCache = r; carpetasT = Date.now(); return r; }
 
-module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, REDES, carpetas,
+module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, REDES, carpetas, descargarPorId,
   // Para "Buscar las que faltan" en el servidor (buscartodas.js): solo BUSCA, con la misma fila de cada red
   redesListas: () => Object.values(REDES).filter(r => r.configurado() && r.cola.length < MAX_COLA - 10).map(r => r.id),
   nueva: (id, q) => { const red = REDES[id]; return red && red.configurado() ? nueva(red, q) : null } }; };

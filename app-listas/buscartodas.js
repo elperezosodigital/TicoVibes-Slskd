@@ -11,7 +11,7 @@ const TANDA = 5, CADA = 11000;
 const GUARDAR_HORAS = 6;            // las búsquedas viven 6 h en el servidor; después se olvidan
 const MAX_CANCIONES = 3000;
 
-module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJson, leerCuerpo }) {
+module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJson, leerCuerpo, slskBajar, p2pBajar }) {
   const ARCHIVO = path.join(root, 'buscartodas.json');
   let T = {};   // lista -> { cola:[{k,q}], hechas:{k:{s, p:{red:id}, t}}, total, activa, t }
   try { T = JSON.parse(fs.readFileSync(ARCHIVO, 'utf8')) || {} } catch { T = {} }
@@ -46,8 +46,10 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
   const vista = l => { const j = T[l]; if (!j) return { activa: false, total: 0, hechas: 0, cola: 0, canciones: {} };
     return { activa: !!j.activa, total: j.total, hechas: j.total - j.cola.length, cola: j.cola.length, canciones: j.hechas }; };
 
+  const lotes = new Map();
   async function atender(req, res, u) {
     const p = u.pathname, m = req.method;
+    let mm; if ((mm = p.match(/^\/api\/buscartodas\/bajar\/([0-9a-f-]{36})$/)) && m === 'GET') { const x = lotes.get(mm[1]); return x ? enviarJson(res, 200, x) : enviarJson(res, 404, { error: 'no existe' }) }
     if (p === '/api/buscartodas/estado' && m === 'GET') return enviarJson(res, 200, vista(String(u.searchParams.get('lista') || '')));
     if (m !== 'POST') return enviarJson(res, 405, { error: 'no permitido' });
     let b; try { b = JSON.parse((await leerCuerpo(req, 1024 * 1024)).toString('utf8')) || {} } catch { b = {} }
@@ -61,6 +63,21 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
       T[l] = { cola, hechas: ya, total: cola.length, activa: true, t: Date.now() };
       log(`Buscar las que faltan: empieza la lista ${l} (${cola.length} canciones, 5 cada 11 s)`);
       guardar(); tanda(); return enviarJson(res, 200, vista(l)); }
+    // "Bajar varias": la pagina manda de una vez las que Hernan marco y confirmo con dos toques; el servidor las pide
+    // una por una aunque el celular se apague o cierre la pagina. Solo pide lo que vino en esta lista.
+    if (p === '/api/buscartodas/bajar') {
+      const items = (Array.isArray(b.items) ? b.items : []).slice(0, MAX_CANCIONES);
+      if (!items.length) return enviarJson(res, 400, { error: 'no hay canciones' });
+      const id = crypto.randomUUID(), lote = { id, total: items.length, hechas: 0, fallas: [], fin: false, t: Date.now() };
+      lotes.set(id, lote); for (const [k, v] of lotes) if (Date.now() - v.t > 24 * 3600e3) lotes.delete(k);
+      log(`Bajar varias: ${items.length} canciones marcadas (lista ${l})`);
+      (async () => { for (const it of items) { let x;
+          try { x = it.red === 'slsk' ? await slskBajar(String(it.u || ''), Array.isArray(it.files) ? it.files.slice(0, 200) : []) : await p2pBajar(String(it.sid || ''), String(it.k || '')) }
+          catch (e) { x = { code: 502 } }
+          if (x && x.code < 300) lote.hechas++; else lote.fallas.push(String(it.c || '').slice(0, 300));
+          await new Promise(r => setTimeout(r, 300)) }
+        lote.fin = true; log(`Bajar varias: pedidas ${lote.hechas} de ${lote.total}${lote.fallas.length ? `, ${lote.fallas.length} no se pudieron` : ''}`) })();
+      return enviarJson(res, 200, lote); }
     if (p === '/api/buscartodas/detener') {
       if (T[l] && T[l].activa) { T[l].activa = false; T[l].cola = []; log(`Buscar las que faltan: detenida la lista ${l}`); guardar() }
       return enviarJson(res, 200, vista(l)); }

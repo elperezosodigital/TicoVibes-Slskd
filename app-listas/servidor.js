@@ -156,7 +156,12 @@ async function estadoBusqueda(id, respuestas) {
 // Ver los archivos que comparte un usuario de Soulseek (solo mirar; bajar sigue siendo con dos toques): explorar.js, bajo /api/explorar
 // "Buscar las que faltan" corre aqui, en el servidor, aunque el celular este apagado. Solo busca: buscartodas.js, bajo /api/buscartodas/
 const buscartodas = require('./buscartodas')({ log, root: ROOT, nuevaSlsk: (id, q) => nuevaBusqueda(id, q, false), p2pNueva: (red, q) => p2p.nueva(red, q),
-  p2pRedes: () => p2p.redesListas(), enviarJson: (...a) => enviarJson(...a), leerCuerpo: (...a) => leerCuerpo(...a) });
+  p2pRedes: () => p2p.redesListas(), enviarJson: (...a) => enviarJson(...a), leerCuerpo: (...a) => leerCuerpo(...a),
+  slskBajar: async (usuario, files) => { if (!usuario || !files.length) return { code: 400 };
+    const lista = files.map(f => ({ filename: String(f && f.filename || ''), size: +(f && f.size) || 0 })).filter(f => f.filename);
+    const r = await slskd('POST', '/api/v0/transfers/downloads/' + encodeURIComponent(usuario), Buffer.from(JSON.stringify(lista)));
+    if (r.code < 300) log(`Descarga pedida en Soulseek: ${lista[0].filename.split(/[\\/]/).pop()}${lista.length > 1 ? ` (+${lista.length - 1})` : ''}`); return r; },
+  p2pBajar: (sid, k) => p2p.descargarPorId(sid, k) });
 const explorar = require('./explorar')({ log, slskd, enviarJson: (...a) => enviarJson(...a) });
 
 /* ---------- biblioteca y listas ---------- */

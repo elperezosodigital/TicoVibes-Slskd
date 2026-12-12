@@ -158,8 +158,8 @@ nav svg{width:28px;height:28px}
 .det{margin-top:8px;font-size:14px;color:var(--mut)}.det div{padding:6px 0;border-top:1px solid var(--line);word-break:break-word}.det b{color:var(--txt);font-weight:500}
 .nota{display:block;font-size:13px;color:var(--warn);margin-top:4px}
 .ver{background:none;padding:6px 0 0;font-size:14px}
-.barraMover{position:sticky;bottom:calc(env(safe-area-inset-bottom) + 96px);margin-top:16px;z-index:4}
-.barraMover button{width:100%;padding:16px;border-radius:999px;font-size:17px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.hero .planMover{width:100%;margin-top:14px;padding:14px;font-size:17px;border-radius:12px;background:color-mix(in srgb,var(--bg) 45%,transparent)}
+.hero .planMover.pri{background:var(--acc);color:#fff}
 .ports{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:center}
 .ports img{width:76px;height:76px;border-radius:10px;object-fit:cover;border:3px solid transparent;background:var(--card2)}
 .ports img.on{border-color:var(--acc)}
@@ -1396,7 +1396,8 @@ function ordCvLeer(e){const sv=e.target.closest&&e.target.closest('svg[data-cv]'
 function pintarOrd(){const el=$('#ordPlan');if(!ORD){el.innerHTML='';return}
   const ls=ordLotes(),sel=ls.filter(l=>ORDSEL.has(l.k)),n=sel.reduce((a,l)=>a+l.items.length,0),tam=sel.reduce((a,l)=>a+l.tam,0);
   let h=`<div class="hero" style="margin-top:14px"><div class="lbl">Plan</div><div class="big">${ORD.items.length?`${ORD.items.length} archivo${ORD.items.length==1?'':'s'} para ordenar`:'No hay nada para ordenar'}</div>
-    <div class="tres"><span><b>${ORD.revisados}</b>revisados</span>${ORD.retenidas.length?`<span><b style="color:#e5484d">${ORD.retenidas.length}</b>no pasan</span>`:''}${ORD.libreC!=null?`<span><b>${ORD.libreC} GB</b>libres en C:</span>`:''}${ORD.libreD!=null?`<span><b>${ORD.libreD} GB</b>en D:</span>`:''}</div></div>`;
+    <div class="tres"><span><b>${ORD.revisados}</b>revisados</span>${ORD.retenidas.length?`<span><b style="color:#e5484d">${ORD.retenidas.length}</b>no pasan</span>`:''}${ORD.libreC!=null?`<span><b>${ORD.libreC} GB</b>libres en C:</span>`:''}${ORD.libreD!=null?`<span><b>${ORD.libreD} GB</b>en D:</span>`:''}</div>
+    ${ORD.items.length?`<button id="btnMoverOrd" class="planMover ${ORDCONF?'pri':''}" ${n?'':'disabled'}>${!n?'Escoja algo':ORDCONF?`¿Seguro? Hacer ${n} cambio${n==1?'':'s'}`:`Hacer ${n} cambio${n==1?'':'s'}`}</button>`:''}</div>`;
   if(ORD.retenidas.length)h+=`<div class="sub">No pasan a la biblioteca</div><div class="a" style="margin:-2px 0 6px">Se revisó el audio de cada canción antes de moverla. Estas no se mueven a Music.</div>`+barraVarias('ord',ORD.retenidas.filter(ordMarcable).map(r=>r.clave))+ORD.retenidas.map(r=>{
       const et=r.tipo=='falso'?'Falso o no es la canción':r.tipo=='dudoso'?'Dudosa':r.tipo=='error'?'No se pudo revisar':'Falta revisar';
       const dest=r.aparte?'Se aparta sola a Descargas\\_No era esta (no se borra).':r.tipo=='pendiente'?'Se queda donde está.':'Se queda donde está hasta que usted diga que está bien.';
@@ -1415,7 +1416,6 @@ function pintarOrd(){const el=$('#ordPlan');if(!ORD){el.innerHTML='';return}
         <button class="ver" data-ver="${esc(l.k)}">${ver?'Ocultar':'Ver qué va a dónde'}</button>
         ${ver?`<div class="det">${l.items.filter(x=>!x.opciones).map(ordDet).join('')}</div>`:''}</div></div>`}).join('')}
   if(ORD.revisar.length)h+=`<div class="sub">Para revisar (no se toca)</div><div class="res revisar">${ORD.revisar.map(r=>`<div>${esc(r)}</div>`).join('')}</div>`;
-  if(ORD.items.length)h+=`<div class="barraMover"><button id="btnMoverOrd" class="${ORDCONF?'pri':''}" ${n?'':'disabled'}>${!n?'Escoja algo':ORDCONF?`¿Seguro? Hacer ${n} cambio${n==1?'':'s'}`:`Hacer ${n} cambio${n==1?'':'s'}`}</button></div>`;
   el.innerHTML=h}
 async function revisarOrd(){const b=$('#btnRevisarOrd');b.disabled=true;b.textContent='Revisando…';$('#ordEstado').innerHTML='<span class="spin" style="display:inline-block;vertical-align:middle"></span> Mirando Descargas y Soulseek (no se mueve nada)…';
   ORD=null;ORDCONF=false;pintarOrd();

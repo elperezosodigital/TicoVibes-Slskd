@@ -1134,14 +1134,26 @@ $('#vaCuerpo').onclick=async e=>{if(!VA||VA.ocupado)return;
   const f=e.target.closest('[data-va]');if(f){const k=f.dataset.va;if(VA.marc.has(k))VA.marc.delete(k);else VA.marc.add(k);VA.conf=false;pintarVarias();return}
   if(e.target.id!='vaBajar'||!VA.marc.size)return;
   if(!VA.conf){VA.conf=true;pintarVarias();const v=VA;setTimeout(()=>{if(VA===v&&v.conf&&!v.ocupado){v.conf=false;pintarVarias()}},4000);return}
-  const v=VA,ks=[...v.marc];v.conf=false;v.ocupado=true;v.total=ks.length;v.hechas=0;v.fallas=0;pintarVarias();
-  for(const k of ks){const i=LIST.findIndex(s=>keyOf(s)==k),r=i>=0&&lista4(i)&&opcionVA(i);
-    if(!r){v.fallas++;continue}
-    try{await pedirDe(i,r);v.hechas++}catch(err){v.fallas++}
-    v.marc.delete(k);if(VA===v)pintarVarias();await dormir(300)}
-  v.ocupado=false;if(VA===v)pintarVarias();pintarLista();
-  toast(`Pedidas ${v.hechas}${v.fallas?` · no se pudieron ${v.fallas}`:''}. Están en Descargas`)};
-$('#vaListo').onclick=()=>{if(VA&&VA.ocupado){toast('Espere: todavía está pidiendo');return}$('#varias').classList.remove('on');VA=null;pintarLista()};
+  /* Se mandan TODAS de una vez al servidor y él las pide una por una: sigue aunque cierre la app o salga a otro menú (Hernán, 12 dic) */
+  const v=VA,items=[],usadas=[];
+  for(const k of v.marc){const i=LIST.findIndex(s=>keyOf(s)==k),r=i>=0&&lista4(i)&&opcionVA(i);if(!r)continue;
+    items.push(r.red=='slsk'?{red:'slsk',u:r.u,files:r.lista||[{filename:r.fn,size:r.size}],c:k}:{red:r.red,sid:r.sid,k:r.k,c:k});usadas.push([i,k,r])}
+  if(!items.length){toast('Esas ya no tienen resultados');v.conf=false;pintarVarias();return}
+  v.conf=false;v.ocupado=true;v.total=items.length;v.hechas=0;v.fallas=0;pintarVarias();
+  let lote;try{lote=await api('/api/buscartodas/bajar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lista:LISTA,items})})}
+  catch(err){v.ocupado=false;if(VA===v)pintarVarias();toast('No se pudo mandar al server. Pruebe otra vez');return}
+  for(const [i,k,r] of usadas){const o=OPEN[i];MINE[k]=r.red=='slsk'?{username:r.u,filename:(r.lista?r.lista[0].filename:r.fn)}:{red:r.red,n:r.n};
+    if(o)o.ok[r.key]=1;delete ACK[k];marcarProbada(k,r)}
+  store('tv-mine',MINE);store('tv-ack',ACK);
+  $('#varias').classList.remove('on');VA=null;pintarLista();
+  toast(`El server está pidiendo ${items.length} ${items.length==1?'canción':'canciones'}. Sigue aunque cierre la app`);
+  if(lote&&lote.id)seguirLote(lote.id,usadas)};
+/* Si la página sigue abierta, avisa al final cuáles no se pudieron pedir y las devuelve a "Falta" */
+async function seguirLote(id,usadas){for(let n=0;n<400;n++){await dormir(3000);let x;try{x=await api('/api/buscartodas/bajar/'+id)}catch(e){if(e.status==404)return;continue}
+  if(!x||!x.fin)continue;
+  if(x.fallas&&x.fallas.length){for(const k of x.fallas)delete MINE[k];store('tv-mine',MINE);pintarLista();toast(`Pedidas ${x.hechas} · no se pudieron ${x.fallas.length}: siguen en Falta`)}
+  return}}
+$('#vaListo').onclick=()=>{$('#varias').classList.remove('on');VA=null;pintarLista()};
 $('#varias').onclick=e=>{if(e.target.id=='varias')$('#vaListo').click()};
 
 /* --- Probar la siguiente: si una descarga falla (o no tiene fuentes), pide la siguiente mejor de la misma búsqueda.

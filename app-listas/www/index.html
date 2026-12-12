@@ -919,7 +919,7 @@ $('#stats').onclick=async e=>{if(!e.target.closest('#btnComparar')||COMPARANDO)r
 
 /* ---------- Más fácil: Buscar todas las que faltan, Repaso rápido, Bajar varias y Probar la siguiente ----------
    Todo esto solo BUSCA y ayuda a escoger. Cada descarga la escoge Hernán, una por una o marcándolas, y siempre
-   se confirma con un segundo toque. No hay "marcar todas": nada baja una lista sola. */
+   se confirma con un segundo toque. "Marcar todas" en Bajar varias lo pidió Hernán (12 dic); igual hay que confirmar con el segundo toque. */
 /* Lo que ya se intentó bajar para cada canción (para no volver a ofrecer el mismo archivo si falló) */
 function marcarProbada(k,r){if(!k||!r)return;const m=PROB[k]||(PROB[k]={});m[r.key||('x|'+(r.n||''))]=Date.now();
   for(const s in PROB){for(const j in PROB[s])if(Date.now()-PROB[s][j]>14*864e5)delete PROB[s][j];if(!Object.keys(PROB[s]).length)delete PROB[s]}
@@ -1056,6 +1056,8 @@ function abrirVarias(){const orden=LIST.map((s,i)=>i).filter(lista4).map(i=>keyO
 function resumenRes(r){const rj=rechDe(r),ya=!rj&&yaBajado(r);
   return `${esc(NOMRED[r.red]||r.red)} · <b class="${r.ll?'ll':''}">${esc(calCorta(r))}</b> · ${esc(fuentesDe(r))} · ${esc(durDe(r))}${r.size?' · '+mb(r.size):''}${rj?`<div class="rechav ${rj.fuerte?'':'suave'}">${esc(rechTx(rj))}</div>`:ya?'<div class="yabaj">✓ Ya lo tiene bajado (mismo archivo)</div>':''}`}
 function pintarVarias(){const el=$('#vaCuerpo');if(!VA){el.innerHTML='';return}
+  if(!VA.ocupado)for(let i=0;i<LIST.length;i++){const k=keyOf(LIST[i]);if(lista4(i)&&!VA.orden.includes(k))VA.orden.push(k)} // las que el server va encontrando
+  const marcables=VA.orden.filter(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);return i>=0&&lista4(i)&&opcionVA(i)}),todas=marcables.length>0&&marcables.every(k=>VA.marc.has(k));
   const filas=VA.orden.map(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);if(i<0)return'';const s=LIST[i];
     if(!lista4(i)){return VA.hechas||VA.fallas?`<div class="fila var" style="opacity:.55"><div class="vchk on">✓</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${MINE[k]?'Pedida':'Ya no tiene resultados para ofrecer'}</div></div></div>`:''}
     const r=opcionVA(i);
@@ -1064,12 +1066,15 @@ function pintarVarias(){const el=$('#vaCuerpo');if(!VA){el.innerHTML='';return}
     return `<div class="fila var" data-va="${esc(k)}"><div class="vchk ${on?'on':''}">${on?'✓':''}</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${resumenRes(r)}</div>${avisoSlsk(i)}</div></div>`}).join('');
   const n=VA.marc.size;
   el.innerHTML=`<div class="chips" id="vaBits" style="margin:6px 0 10px">${Object.entries(VA_BITS).map(([k,t])=>`<span class="chip ${VA.bits==k?'on':''}" data-bits="${k}">${t}</span>`).join('')}</div>
+    ${marcables.length?`<button id="vaTodas" style="width:100%;margin:0 0 10px" ${VA.ocupado?'disabled':''}>${todas?'Quitar todas':`Marcar todas (${marcables.length})`}</button>`:''}
     <div class="hint" style="margin:0 4px 14px">Toque las que quiere. De cada una se pide ${VA.bits=='mejor'?'la mejor que encontré (la primera de su lupa)':`la mejor de ${VA_BITS[VA.bits]}`}. Las que no tienen de esa clase salen apagadas. Para escoger otra, use Repasar.</div>
     <div class="grupo">${filas||'<div class="fila"><div class="tx"><div class="a">No quedan canciones con resultados.</div></div></div>'}</div>
     <div class="varbar"><button class="pri" id="vaBajar" ${!n||VA.ocupado?'disabled':''}>${VA.ocupado?`Pidiendo ${VA.hechas+VA.fallas} de ${VA.total}…`:VA.conf?`¿Seguro? Bajar ${n} ${n==1?'canción':'canciones'}`:`Bajar ${n} ${n==1?'marcada':'marcadas'}`}</button></div>`;
   observarPortadas()}
 $('#vaCuerpo').onclick=async e=>{if(!VA||VA.ocupado)return;
   const cb=e.target.closest('[data-bits]');if(cb){VA.bits=cb.dataset.bits;store('tv-va-bits',VA.bits);VA.conf=false;pintarVarias();return}
+  if(e.target.id=='vaTodas'){const ms=VA.orden.filter(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);return i>=0&&lista4(i)&&opcionVA(i)});
+    if(ms.length&&ms.every(k=>VA.marc.has(k)))VA.marc.clear();else ms.forEach(k=>VA.marc.add(k));VA.conf=false;pintarVarias();return}
   const f=e.target.closest('[data-va]');if(f){const k=f.dataset.va;if(VA.marc.has(k))VA.marc.delete(k);else VA.marc.add(k);VA.conf=false;pintarVarias();return}
   if(e.target.id!='vaBajar'||!VA.marc.size)return;
   if(!VA.conf){VA.conf=true;pintarVarias();const v=VA;setTimeout(()=>{if(VA===v&&v.conf&&!v.ocupado){v.conf=false;pintarVarias()}},4000);return}

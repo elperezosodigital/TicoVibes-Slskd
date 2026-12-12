@@ -808,7 +808,7 @@ function cajaVarias(z,k){const on=MARC[z].has(k);return `<button class="caja ${o
 function barraVarias(z,claves){const vivos=new Set(claves);for(const k of [...MARC[z]])if(!vivos.has(k))MARC[z].delete(k);if(claves.length<2&&!MARC[z].size)return'';
   const n=MARC[z].size,todas=n&&n==claves.length,b=(acc,tx)=>{const c=MCONF==z+':'+acc;return `<button data-varias="${z}:${acc}" class="${c?'pri':''}">${c?`¿Seguro? ${tx} ${n}`:`${tx} ${n}`}</button>`};
   return `<div class="row" style="flex-wrap:wrap;gap:8px;margin:6px 0 10px"><button data-mtodas="${z}">${todas?'Quitar marcas':'Marcar todas'}</button>${n?b('pasar','✓ Pasar')+b('rechazar','✕ Rechazar'):'<span class="m" style="align-self:center">Marque varias para pasarlas o rechazarlas juntas</span>'}</div>
-    ${n?`<div class="m" style="margin:-4px 0 10px">Pasar: quedan marcadas como buenas${z=='ord'?' y entran al plan':''}. Rechazar: se apartan a Descargas\\_No era esta (no se borran; «Devolver» las regresa) y la canción vuelve a Faltan.</div>`:''}`}
+    ${n?`<div class="m" style="margin:-4px 0 10px">Pasar: quedan marcadas como buenas${z=='ord'?' y entran al plan':''}. Rechazar: un posible falso FLAC se borra y la canción pasa a la lista «Falsos Flac» para bajarla de nuevo; lo demás se aparta a Descargas\\_No era esta («Devolver» lo regresa) y la canción vuelve a Faltan.</div>`:''}`}
 async function clicVarias(e,z,repintar,luego){
   const m=e.target.closest('[data-marca]');if(m&&m.dataset.marca.startsWith(z+':')){const k=m.dataset.marca.slice(z.length+1);MARC[z].has(k)?MARC[z].delete(k):MARC[z].add(k);MCONF=null;repintar();return true}
   const t=e.target.closest('[data-mtodas]');if(t&&t.dataset.mtodas==z){const ks=[...document.querySelectorAll(`[data-marca^="${z}:"]`)].map(x=>x.dataset.marca.slice(z.length+1));
@@ -820,13 +820,17 @@ async function clicVarias(e,z,repintar,luego){
     const err=arr(r.errores);toast(`${acc=='pasar'?'Pasadas':'Rechazadas'}: ${r.hechas}`+(err.length?` · ${err.length} con problema (${err[0].error})`:''));MARC[z].clear()}
   catch(err){toast(msgErr(err)||'No se pudo')}
   await luego(acc);return true}
-let REV=null,DEVCONF=null;
+let REV=null,DEVCONF=null,FFCONF=false;
 async function pintarRevision(){try{REV=await api('/api/verificar/estado')}catch(e){return}pintarRevisionLocal()}
 function pintarRevisionLocal(){const o=REV,el=$('#revision');if(!el||!o)return;
   const ap=arr(o.apartados),du=arr(o.sospechosos),f=d=>new Date(d).toLocaleString('es-CR',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
-  let h=`<div class="rev"><div class="t">🔎 Revisión automática</div><div class="m">${o.trabajando?`Revisando ${o.donde=='biblioteca'?'la biblioteca':'las descargas'}: ${o.hechos} de ${o.total}…`:`Revisa sola cada canción nueva (falso FLAC, falso hi-res, o que no sea la canción). ${o.revisados} revisadas.`} Lo que está claro lo aparta a Descargas\\_No era esta y la canción vuelve a Faltan. No borra nada: solo manda a la Papelera un falso que usted pidió cambiar, cuando ya bajó uno bueno.</div>`;
+  let h=`<div class="rev"><div class="t">🔎 Revisión automática</div><div class="m">${o.trabajando?`Revisando ${o.donde=='biblioteca'?'la biblioteca':'las descargas'}: ${o.hechos} de ${o.total}…`:`Revisa sola cada canción nueva (falso FLAC, falso hi-res, o que no sea la canción). ${o.revisados} revisadas.`} Un falso FLAC se borra solo (a la Papelera de Windows) y la canción pasa a la lista «${esc(o.lista||'Falsos Flac')}» para bajarla de nuevo. Lo demás que está claro lo aparta a Descargas\\_No era esta y la canción vuelve a Faltan.</div>`;
+  const fl=arr(o.falsos);
+  if(fl.length)h+=`<div class="rvs">Falsos FLAC borrados (pasaron a la lista «${esc(o.lista||'Falsos Flac')}»)</div><button data-vfal="${esc(o.lista||'Falsos Flac')}" style="width:100%;margin-bottom:8px">Ver la lista ${esc(o.lista||'Falsos Flac')}</button>`+fl.slice(0,10).map(x=>`<div class="rvf"><div style="word-break:break-word">${esc(x.artista+' – '+x.titulo)}</div><div class="m">${esc(x.nombre)}${x.nueva?'':' · ya estaba en la lista'} · ${f(x.fecha)}</div></div>`).join('');
   if(ap.length)h+=`<div class="rvs">Apartadas (en Descargas\\_No era esta)</div>`+ap.slice(0,20).map(x=>`<div class="rvf"><div style="word-break:break-word">${esc(x.nombre)}</div><div class="m">${esc(x.motivo||'')} · ${f(x.fecha)}</div>
     <div class="row"><button data-reemp="i:${x.i}" ${x.buscando?'disabled':''}>${x.buscando?'Esperando una buena…':'🔎 Buscar otra'}</button><button data-dev="${x.i}" class="${DEVCONF===x.i?'pri':''}">${DEVCONF===x.i?'¿Seguro? Devolver':'Devolver (sí servía)'}</button></div></div>`).join('');
+  const ffs=du.filter(x=>x.ff);
+  if(ffs.length)h+=`<button data-bfal="1" class="${FFCONF?'pri':''}" style="width:100%;margin:10px 0 4px;white-space:normal;height:auto;min-height:34px">${FFCONF?`¿Seguro? Borrar ${ffs.length} y pasarlos a la lista`:`🗑 Borrar todos los falsos FLAC (${ffs.length})`}</button><div class="m" style="margin-bottom:6px">Se borran de Descargas (a la Papelera de Windows) y las canciones pasan a la lista «${esc(o.lista||'Falsos Flac')}» para bajarlas de nuevo.</div>`;
   if(du.length)h+=`<div class="rvs">Dudosas (no se movieron)</div>`+barraVarias('rev',du.slice(0,30).map(x=>x.clave))+du.slice(0,30).map(x=>`<div class="rvf"><div style="display:flex;gap:10px;align-items:flex-start">${cajaVarias('rev',x.clave)}<div style="word-break:break-word;flex:1;min-width:0">${esc(x.nombre)}</div></div><div class="m">${esc(x.motivo)}${x.zona=='biblioteca'?' · en la biblioteca':''}</div>
     <div class="row"><button data-revoir="${esc(x.id)}">▶ Escuchar</button><button data-reemp="c:${esc(x.clave)}" ${x.buscando?'disabled':''}>${x.buscando?'Esperando una buena…':'🔎 Buscar otra'}</button></div></div>`).join('');
   const rp=arr(o.reemplazos),cb=arr(o.cambiados);
@@ -844,6 +848,12 @@ $('#revision').onclick=async e=>{
     await cargarRech(true);pintarRevision();return}
   if(await clicVarias(e,'rev',pintarRevisionLocal,async acc=>{if(acc=='rechazar')await cargarRech(true);await pintarRevision()}))return;
   const bo=e.target.closest('button[data-revoir]');if(bo){abrirArchivo(bo.dataset.revoir);return}
+  const bf=e.target.closest('button[data-bfal]');if(bf){if(!FFCONF){FFCONF=true;pintarRevisionLocal();setTimeout(()=>{if(FFCONF){FFCONF=false;pintarRevisionLocal()}},5000);return}
+    FFCONF=false;bf.disabled=true;bf.textContent='Borrando…';const claves=arr(REV&&REV.sospechosos).filter(x=>x.ff).map(x=>x.clave);
+    try{const r=await api('/api/verificar/varias',{method:'POST',headers:{'Content-Type':'application/json','X-TicoVibes':'1'},body:JSON.stringify({claves,accion:'rechazar'})},180000);
+      const err=arr(r.errores);toast(`Borrados: ${r.hechas}`+(err.length?` · ${err.length} con problema (${err[0].error})`:''))}catch(err){toast(msgErr(err)||'No se pudo')}
+    await cargarRech(true);await pintarRevision();return}
+  const bv=e.target.closest('button[data-vfal]');if(bv){const n=bv.dataset.vfal;try{LISTAS=arr(await api('/listas'))}catch(err){}if(!LISTAS.includes(n)){toast('Todavía no hay lista '+n);return}LISTA=n;go('listas');await abrirLista();window.scrollTo(0,0);return}
   const br=e.target.closest('button[data-reemp]');if(br){pedirOtra(br);return}
   const bb=e.target.closest('button[data-rbus]');if(bb){buscarEsto(bb.dataset.rbus);return}
   const bc=e.target.closest('button[data-rcan]');if(bc){bc.disabled=true;try{await api('/api/verificar/reemplazar/cancelar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({i:+bc.dataset.rcan})});toast('Ya no se espera; el falso se queda donde está')}catch(err){toast(msgErr(err)||'No se pudo')}pintarRevision();return}

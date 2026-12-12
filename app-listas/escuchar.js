@@ -188,13 +188,17 @@ async function apartar(ids, info) {
       IDS.delete(id); padres.add(path.dirname(p)); r.movidos.push({ de: corto(p), a: corto(dest) }); anotar.push({ n: path.basename(p), size: tam }); rutas.push({ de: p, a: dest });
       log(`No era esta: ${p} -> ${dest}`);
     } catch (e) { r.errores.push({ archivo: corto(p), error: e.message }) } }
-  // Solo se quitan carpetas que quedaron completamente vacias (nunca las fijas)
-  for (let d of [...padres].sort((a, b) => b.length - a.length)) {
-    while (permitido(d) && !FIJAS.some(f => mismo(f, d)) && !RAICES.some(f => mismo(f, d)) && ![MUSIC, path.join(MUSIC, '_Nuevos'), DUPS].some(f => mismo(f, d))) {
-      try { if ((await fsp.readdir(d)).length) break; await fsp.rmdir(d) } catch { break }
-      d = path.dirname(d); } }
+  await limpiarVacias(padres);
   if (anotar.length) await anotarRechazo(anotar, info || {}).catch(e => log('Rechazados, no se pudo anotar: ' + e.message));
   indice = null; REGS = null; EN_NOERA = null; return r; }
+
+// Solo se quitan carpetas que quedaron completamente vacias (nunca las fijas ni _No era esta)
+async function limpiarVacias(padres) {
+  for (let d of [...padres].sort((a, b) => b.length - a.length)) {
+    while ((permitido(d) || dentro(d, NOERA)) && !FIJAS.some(f => mismo(f, d)) && !RAICES.some(f => mismo(f, d)) && ![MUSIC, path.join(MUSIC, '_Nuevos'), DUPS, NOERA].some(f => mismo(f, d))) {
+      try { if ((await fsp.readdir(d)).length) break; await fsp.rmdir(d) } catch { break }
+      d = path.dirname(d); } }
+  indice = null; EN_NOERA = null; }
 
 /* ---------- Rechazados: para avisar en Buscar si un archivo que ya aparto vuelve a salir ----------
    Se guarda en rechazados.json (nombre, tamano, motivo, red, usuario, cancion). Tambien cuenta lo que ya esta
@@ -302,4 +306,5 @@ async function atender(req, res, u) {
 module.exports = function (o) { if (o && o.log) log = o.log; if (o && o.etiquetas) etiquetas = o.etiquetas; if (o && o.origenes) origenesAhora = o.origenes; return { atender, NOERA,
     // para verificar.js (revision automatica)
     raices: async () => { await actualizarRaices(); return [...RAICES] }, idDe, permitido: p => permitido(p), enDescargas: p => enDescargas(p),
-    apartarRutas: async (rutas, info) => apartar(rutas.map(idDe), info), quitarRech, usarVerificar: f => { deVerificar = f } }; };
+    apartarRutas: async (rutas, info) => apartar(rutas.map(idDe), info), quitarRech,
+    anotar: anotarRechazo, limpiarVacias: async ds => limpiarVacias(new Set(ds)), usarVerificar: f => { deVerificar = f } }; };

@@ -47,7 +47,8 @@ const cine = require('./cine')({ log, jsonWeb: ordenar.jsonWeb });
 const actualizar = require('./actualizar')({ log });
 // Revision automatica de lo bajado (falsos FLAC, canciones equivocadas): verificar.js, bajo /api/verificar/
 const verificar = require('./verificar')({ log, etiquetas: ordenar.etiquetas, jsonWeb: ordenar.jsonWeb, raices: escuchar.raices, idDe: escuchar.idDe,
-  permitido: escuchar.permitido, enDescargas: escuchar.enDescargas, apartarRutas: escuchar.apartarRutas, quitarRech: escuchar.quitarRech, papelera: ordenar.aPapelera });
+  permitido: escuchar.permitido, enDescargas: escuchar.enDescargas, apartarRutas: escuchar.apartarRutas, quitarRech: escuchar.quitarRech, papelera: ordenar.aPapelera,
+  anotar: escuchar.anotar, limpiarVacias: escuchar.limpiarVacias, listas: LISTAS });
 escuchar.usarVerificar(verificar.paraBuscar);
 // Ordenar revisa cada cancion con verificar.js antes de pasarla a la biblioteca (lo falso o dudoso no pasa)
 ordenar.usarVerificar(verificar.revisarUna, () => verificar.revisar('descargas'));

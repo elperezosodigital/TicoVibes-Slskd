@@ -850,7 +850,9 @@ async function limpiarHistorial(b){const t=b.dataset.limp;if(LIMPANDO)return;
   LIMP=null;LIMPANDO=true;b.textContent='Limpiando…';const v=XFERS.filter(x=>x.id&&limpSirve(t,x));let ok=0,mal=0;
   for(let i=0;i<v.length;i+=6)await Promise.all(v.slice(i,i+6).map(async x=>{
     try{await api(`/api/v0/transfers/downloads/${encodeURIComponent(x.username)}/${x.id}`,{method:'DELETE'});ok++;
-      const s=cancionDe(x);if(s){const kk=keyOf(s);if(/Succeeded/.test(x.state))MINE[kk]=Object.assign({},MINE[kk],{listo:true});else{delete MINE[kk];delete ACK[kk]}}}
+      /* Todas las listas, no solo la abierta: se busca en MINE por archivo y usuario */
+      for(const kk of Object.keys(MINE)){const m=MINE[kk];if(!m||m.filename!=x.filename||m.username!=x.username)continue;
+        if(/Succeeded/.test(x.state))MINE[kk]=Object.assign({},m,{listo:true});else{delete MINE[kk];delete ACK[kk]}}}
     catch(e){mal++}}));
   store('tv-mine',MINE);store('tv-ack',ACK);LIMPANDO=false;
   toast(`Se quitaron ${ok} de la lista`+(mal?` · ${mal} no se pudieron`:''));await cargarDescargas();if(LIST.length)pintarLista()}

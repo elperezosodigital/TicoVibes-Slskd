@@ -159,6 +159,7 @@ nav svg{width:28px;height:28px}
 .nota{display:block;font-size:13px;color:var(--warn);margin-top:4px}
 .ver{background:none;padding:6px 0 0;font-size:14px}
 .hero .planMover{width:100%;margin-top:14px;padding:14px;font-size:17px;border-radius:12px;background:color-mix(in srgb,var(--bg) 45%,transparent)}
+.limpiar{background:var(--card);border-radius:22px;padding:12px 16px;margin:0 0 12px}.limpiar .t{font-weight:700}.limpiar .m{font-size:12.5px;opacity:.85;margin-top:8px}.limpiar button{padding:9px 12px;font-size:15px}
 .hero .planMover.pri{background:var(--acc);color:#fff}
 .ports{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;align-items:center}
 .ports img{width:76px;height:76px;border-radius:10px;object-fit:cover;border:3px solid transparent;background:var(--card2)}
@@ -458,7 +459,7 @@ function estado(s){
   if(m){const x=XFERS.find(f=>f.filename==m.filename&&f.username==m.username);
     if(x){if(/Succeeded/.test(x.state))return['dl','Descargado'];if(/Errored|Rejected|Failed|Cancelled|TimedOut/.test(x.state))return['falta','Falló'];
       return['dl',/InProgress/.test(x.state)?Math.round(x.percentComplete||0)+'%':'En cola']}
-    return['dl','Pedida']}
+    return['dl',m.listo?'Descargado':'Pedida']}
   return['falta','Falta']}
 let LISTAS=[],LISTA='';
 async function cargarListas(){LISTAS=arr(await api('/listas'));const prev=store('tv-lista');
@@ -834,7 +835,25 @@ function pintarDescargas(xs,pd){
   const lib=[...libS.map(x=>({k:clave('s',x),n:x.filename.split(/[\\/]/).pop(),de:'Soulseek · de '+x.username,cod:'s'+XFERS.indexOf(x)})),
     ...libP.map(x=>({k:clave('p',x),n:x.n,de:NOMRED[x.red]||x.red,cod:'p'+PDL.indexOf(x)}))].map(bib).join('');
   const nada=!pd.length&&!slsk&&!lib;
-  $('#descargas').innerHTML=htmlP2PDL(pd)+((pd.length||lib)&&slsk?'<div class="sub">Soulseek</div>':'')+(slsk||'')+(lib?'<div class="sub">Agregadas a la biblioteca</div>'+lib:'')+(nada?'<div class="empty">No hay descargas.</div>':'')}
+  $('#descargas').innerHTML=htmlLimpiar()+htmlP2PDL(pd)+((pd.length||lib)&&slsk?'<div class="sub">Soulseek</div>':'')+(slsk||'')+(lib?'<div class="sub">Agregadas a la biblioteca</div>'+lib:'')+(nada?'<div class="empty">No hay descargas.</div>':'')}
+/* Limpiar el historial de Soulseek (Hernán, 12 dic): quitar de la lista las fallidas, las terminadas o las dos.
+   Solo borra el renglón en slskd (?remove=true): nunca borra archivos. Las fallidas vuelven a Faltan; las terminadas
+   siguen contando como Descargado en Listas (MINE.listo). Pide dos toques. */
+let LIMP=null,LIMPANDO=false;
+const limpSirve=(t,x)=>t=='fallidas'?FALLO.test(x.state):t=='terminadas'?/Succeeded/.test(x.state):FALLO.test(x.state)||/Succeeded/.test(x.state);
+function htmlLimpiar(){const nf=XFERS.filter(x=>limpSirve('fallidas',x)).length,nt=XFERS.filter(x=>limpSirve('terminadas',x)).length;if(!nf&&!nt)return'';
+  const b=(t,tx,n)=>n?`<button data-limp="${t}" class="${LIMP==t?'pri':''}" ${LIMPANDO?'disabled':''} style="flex:1 1 auto">${LIMP==t?`¿Seguro? ${tx} ${n}`:`${tx} (${n})`}</button>`:'';
+  return `<div class="limpiar"><div class="t">Limpiar historial</div><div class="row" style="flex-wrap:wrap;gap:8px;margin-top:8px">${b('fallidas','Quitar fallidas',nf)}${b('terminadas','Quitar terminadas',nt)}${nf&&nt?b('todo','Limpiar todo',nf+nt):''}</div>
+    <div class="m">Solo se quitan de esta lista; los archivos no se borran. Las fallidas vuelven a Faltan.${PDL.length?' Lo de las otras redes se limpia en su propio programa.':''}</div></div>`}
+async function limpiarHistorial(b){const t=b.dataset.limp;if(LIMPANDO)return;
+  if(LIMP!==t){LIMP=t;cargarDescargas();setTimeout(()=>{if(LIMP===t){LIMP=null;cargarDescargas()}},5000);return}
+  LIMP=null;LIMPANDO=true;b.textContent='Limpiando…';const v=XFERS.filter(x=>x.id&&limpSirve(t,x));let ok=0,mal=0;
+  for(let i=0;i<v.length;i+=6)await Promise.all(v.slice(i,i+6).map(async x=>{
+    try{await api(`/api/v0/transfers/downloads/${encodeURIComponent(x.username)}/${x.id}`,{method:'DELETE'});ok++;
+      const s=cancionDe(x);if(s){const kk=keyOf(s);if(/Succeeded/.test(x.state))MINE[kk]=Object.assign({},MINE[kk],{listo:true});else{delete MINE[kk];delete ACK[kk]}}}
+    catch(e){mal++}}));
+  store('tv-mine',MINE);store('tv-ack',ACK);LIMPANDO=false;
+  toast(`Se quitaron ${ok} de la lista`+(mal?` · ${mal} no se pudieron`:''));await cargarDescargas();if(LIST.length)pintarLista()}
 /* Cancelar una descarga que no ha terminado: hay que tocar dos veces. La cancion vuelve a Faltan. */
 let CANC=null;
 function botonCancelar(k,cod){const c=CANC===k;return `<div class="oirbtn"><button data-canc="${esc(cod)}" data-ck="${esc(k)}" class="${c?'noera':''}">${c?'¿Seguro? Toque otra vez para cancelar':'✕ Cancelar descarga'}</button></div>`}
@@ -869,6 +888,7 @@ function buscarAlbumDesde(q){MODO_ALB=true;store('tv-modo-album',true);$('#modoA
   fromSong=null;OIDO_RES=null;pintarOido();$('#q').value=q;go('buscar');elegirAlbum()}
 function cancionDe(x){for(const s of LIST){const m=MINE[keyOf(s)];if(m&&m.filename==x.filename&&m.username==x.username)return s}return null}
 $('#descargas').onclick=async e=>{
+  const bl=e.target.closest('button[data-limp]'); if(bl){limpiarHistorial(bl);return}
   const bc=e.target.closest('button[data-canc]'); if(bc){cancelarDescarga(bc);return}
   const bs=e.target.closest('button[data-sig]'); if(bs){probarSiguiente(bs);return}
   const ar=e.target.closest('button[data-albre]'); if(ar){reintentarAlbum(ar);return}

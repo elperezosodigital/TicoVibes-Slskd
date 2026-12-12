@@ -41,6 +41,8 @@ const escuchar = require('./escuchar')({ log, etiquetas: ordenar.etiquetas, orig
 const estadisticas = require('./estadisticas')({ log, biblioteca: () => biblioteca(), listasDir: LISTAS, registros: ordenar.registros, soulseek: ordenar.soulseek, carpetas: p2p.carpetas });
 // Identificar la cancion que suena con el microfono del celular (huella + Shazam): identificar.js, bajo /api/identificar
 const identificar = require('./identificar')({ log });
+// Pestaña Cine (películas y series): cine.js, bajo /api/cine/. Solo busca títulos en iTunes y mira lo que ya hay; los torrents van por /api/p2p
+const cine = require('./cine')({ log, jsonWeb: ordenar.jsonWeb });
 // Boton "Actualizar la pagina" del engranaje: actualizar.js, bajo /api/actualizar/
 const actualizar = require('./actualizar')({ log });
 // Revision automatica de lo bajado (falsos FLAC, canciones equivocadas): verificar.js, bajo /api/verificar/
@@ -198,6 +200,7 @@ async function atender(req, res) {
   let mm;
   if (p.startsWith('/api/p2p/')) return p2p.atender(req, res, u);
   if (p.startsWith('/api/ordenar/')) return ordenar.atender(req, res, u);
+  if (p.startsWith('/api/cine/')) return cine.atender(req, res, u);
   if (p.startsWith('/api/buscartodas/')) return buscartodas.atender(req, res, u);
   if (p === '/api/portada') return portadas.atender(req, res, u);
   if (p.startsWith('/api/escuchar/')) return escuchar.atender(req, res, u);

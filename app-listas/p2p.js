@@ -11,6 +11,8 @@ const ESPERA = 12000;              // tiempo maximo de cada llamada a un program
 const RECORDAR = 6 * 3600e3;       // misma busqueda en menos de 6 horas: se reusan los resultados
 const MAX_COLA = 100;              // busquedas esperando por red
 const MAX_RES = 150;               // resultados que se guardan por busqueda
+// Que se busca: musica (Listas y Buscar) o video (pestaña Cine). Solo qBittorrent y Prowlarr buscan video.
+const CATS = { musica: { qbt: 'music', prowlarr: '3000' }, peliculas: { qbt: 'movies', prowlarr: '2000' }, series: { qbt: 'tv', prowlarr: '5000' } };
 const AUD = ['flac', 'wav', 'aiff', 'aif', 'alac', 'ape', 'mp3', 'm4a', 'aac', 'ogg', 'opus', 'wma'];
 const LL = ['flac', 'wav', 'aiff', 'aif', 'alac', 'ape'];
 
@@ -135,7 +137,7 @@ const qbt = {
     const on = pl.filter(x => x.enabled).length;
     return on ? { ok: true, nota: `${on} buscador${on > 1 ? 'es' : ''}` } : { ok: false, nota: 'qBittorrent no tiene buscadores agregados' }; },
   async buscar(b) {
-    const ini = await this.api('POST', '/search/start', { body: form({ pattern: b.q, plugins: 'enabled', category: 'music' }), tipo: 'application/x-www-form-urlencoded' });
+    const ini = await this.api('POST', '/search/start', { body: form({ pattern: b.q, plugins: 'enabled', category: CATS[b.cat || 'musica'].qbt }), tipo: 'application/x-www-form-urlencoded' });
     const id = ini && ini.id; if (id == null) throw new ErrorRed('qBittorrent no acepto la busqueda');
     b.estado = 'buscando';
     const t0 = Date.now();
@@ -277,8 +279,8 @@ const prowlarr = {
     return on ? { ok: true, nota: `${on} indexador${on > 1 ? 'es' : ''}` } : { ok: false, nota: 'Prowlarr no tiene indexadores de torrents agregados' }; },
   async buscar(b) {
     b.estado = 'buscando';
-    // 3000 = Audio. Prowlarr contesta cuando terminan todos los indexadores (puede tardar).
-    const rs = await this.api('GET', '/search?' + form({ query: b.q, type: 'search', categories: 3000, limit: 200 }), { espera: 100e3 });
+    // 3000 = Audio, 2000 = Peliculas, 5000 = TV. Prowlarr contesta cuando terminan todos los indexadores (puede tardar).
+    const rs = await this.api('GET', '/search?' + form({ query: b.q, type: 'search', categories: CATS[b.cat || 'musica'].prowlarr, limit: 200 }), { espera: 100e3 });
     b.res = this.normalizar(rs); },
   normalizar(rs) {
     const out = [];
@@ -305,15 +307,16 @@ for (const r of Object.values(REDES)) { r.cola = []; r.corriendo = 0; r.ultimo =
 
 function limpiar() {
   const ahora = Date.now();
-  for (const [id, b] of busquedas) if (ahora - b.t > RECORDAR && b.estado !== 'cola') { busquedas.delete(id); if (porTexto.get(b.red + '|' + clave(b.q)) === id) porTexto.delete(b.red + '|' + clave(b.q)) } }
+  for (const [id, b] of busquedas) if (ahora - b.t > RECORDAR && b.estado !== 'cola') { busquedas.delete(id); if (porTexto.get(b.k) === id) porTexto.delete(b.k) } }
 setInterval(limpiar, 10 * 60e3).unref();
 
-function nueva(red, q) {
-  const k = red.id + '|' + clave(q), prev = porTexto.get(k), pb = prev && busquedas.get(prev);
+function nueva(red, q, cat = 'musica') {
+  const k = red.id + '|' + (cat === 'musica' ? '' : cat + '|') + clave(q), prev = porTexto.get(k), pb = prev && busquedas.get(prev);
   if (pb && pb.estado !== 'error' && Date.now() - pb.t < RECORDAR) return { code: 200, obj: { id: pb.id, reusada: true } };
   if (red.cola.length >= MAX_COLA) return { code: 429, obj: { error: 'hay demasiadas busquedas esperando en ' + red.nombre } };
-  const b = { id: crypto.randomUUID(), red: red.id, q, estado: 'cola', res: [], msg: '', t: Date.now() };
-  busquedas.set(b.id, b); porTexto.set(k, b.id); red.cola.push(b.id); bombear(red);
+  const b = { id: crypto.randomUUID(), red: red.id, q, cat, k, estado: 'cola', res: [], msg: '', t: Date.now() };
+  // Las de Cine las pide usted a mano: pasan delante de "Buscar las que faltan" (que puede tener la fila llena)
+  busquedas.set(b.id, b); porTexto.set(k, b.id); if (cat === 'musica') red.cola.push(b.id); else red.cola.unshift(b.id); bombear(red);
   return { code: 200, obj: { id: b.id } }; }
 
 function bombear(red) {
@@ -372,7 +375,8 @@ async function atender(req, res, u) {
     const red = REDES[mm[1]]; if (!red.configurado()) return enviar(res, 409, { error: `Falta instalar ${red.programa} o guardar su clave` });
     const o = json(await leer(req, 16 * 1024)) || {}; const q = String(o.q || '').replace(/\s+/g, ' ').trim().slice(0, 150);
     if (!q) return enviar(res, 400, { error: 'busqueda vacia' });
-    const r = nueva(red, q); return enviar(res, r.code, r.obj, r.code === 429 ? { 'Retry-After': '10' } : null); }
+    const cat = String(o.cat || 'musica'); if (!CATS[cat] || (cat !== 'musica' && !CATS[cat][red.id])) return enviar(res, 400, { error: `${red.nombre} no busca eso` });
+    const r = nueva(red, q, cat); return enviar(res, r.code, r.obj, r.code === 429 ? { 'Retry-After': '10' } : null); }
   if ((mm = p.match(/^\/api\/p2p\/busquedas\/([0-9a-f-]{36})$/)) && m === 'GET') {
     const b = busquedas.get(mm[1]); return b ? enviar(res, 200, vista(b)) : enviar(res, 404, { error: 'esa busqueda ya no existe' }); }
   if ((mm = p.match(/^\/api\/p2p\/busquedas\/([0-9a-f-]{36})\/descargar$/)) && m === 'POST') {

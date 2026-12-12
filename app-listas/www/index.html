@@ -735,10 +735,13 @@ const P2P_CUPO=3, P2PSEM={};
 function turnoRed(red,prio){const m=P2PSEM[red]||(P2PSEM[red]={n:0,q:[]});
   return new Promise(res=>{const go=()=>{m.n++;let suelto=false;res(()=>{if(suelto)return;suelto=true;m.n--;const nx=m.q.shift();if(nx)nx()})};
     if(m.n<P2P_CUPO)go();else if(prio)m.q.unshift(go);else m.q.push(go)})}
-async function lupaRed(red,q,o,vivo,juntar){const soltar=await turnoRed(red,!o.bt);try{if(vivo())await lupaRed1(red,q,o,vivo,juntar)}finally{soltar()}}
-async function lupaRed1(red,q,o,vivo,juntar){const b=o.p2p[red];
+async function lupaRed(red,q,o,vivo,juntar){const b=o.p2p[red];
   try{for(let k=0;;k++){try{b.id=(await api(`/api/p2p/${red}/busquedas`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q})})).id;break}
-      catch(e){if(e.status!=429||k>=20)throw e;await dormir(5000);if(!vivo())return}}
+      catch(e){if(e.status!=429||k>=20)throw e;await dormir(5000);if(!vivo())return}}}
+  catch(e){b.fin=true;juntar();return}
+  const soltar=await turnoRed(red,!o.bt);try{if(vivo())await lupaRed1(red,q,o,vivo,juntar)}finally{soltar()}}
+async function lupaRed1(red,q,o,vivo,juntar){const b=o.p2p[red];
+  try{
     for(const t0=Date.now();vivo()&&Date.now()-t0<20*60e3;){let v;
       try{v=await api('/api/p2p/busquedas/'+b.id)}catch(e){if(e.status==404)break;await dormir(3000);continue}
       if(!vivo())return;b.res=arr(v.res);juntar();if(v.estado=='lista'||v.estado=='error')break;await dormir(2500)}}
@@ -885,15 +888,15 @@ function htmlLimpiar(){const nf=XFERS.filter(x=>limpSirve('fallidas',x)).length,
     <div class="m">Solo se quitan de esta lista; los archivos no se borran. Las fallidas vuelven a Faltan.${PDL.length?' Lo de las otras redes se limpia en su propio programa.':''}</div></div>`}
 async function limpiarHistorial(b){const t=b.dataset.limp;if(LIMPANDO)return;
   if(LIMP!==t){LIMP=t;cargarDescargas();setTimeout(()=>{if(LIMP===t){LIMP=null;cargarDescargas()}},5000);return}
-  LIMP=null;LIMPANDO=true;b.textContent='Limpiando…';const v=XFERS.filter(x=>x.id&&limpSirve(t,x));let ok=0,mal=0;
-  for(let i=0;i<v.length;i+=6)await Promise.all(v.slice(i,i+6).map(async x=>{
-    try{await api(`/api/v0/transfers/downloads/${encodeURIComponent(x.username)}/${x.id}`,{method:'DELETE'});ok++;
-      /* Todas las listas, no solo la abierta: se busca en MINE por archivo y usuario */
-      for(const kk of Object.keys(MINE)){const m=MINE[kk];if(!m||m.filename!=x.filename||m.username!=x.username)continue;
-        if(/Succeeded/.test(x.state))MINE[kk]=Object.assign({},m,{listo:true});else{delete MINE[kk];delete ACK[kk]}}}
-    catch(e){mal++}}));
-  store('tv-mine',MINE);store('tv-ack',ACK);LIMPANDO=false;
-  toast(`Se quitaron ${ok} de la lista`+(mal?` · ${mal} no se pudieron`:''));await cargarDescargas();if(LIST.length)pintarLista()}
+  LIMP=null;LIMPANDO=true;b.textContent='Limpiando…';const v=XFERS.filter(x=>x.id&&limpSirve(t,x));
+  /* El server hace todo el trabajo (sigue aunque se cierre la app); aquí solo se actualizan las canciones de todas las listas */
+  for(const x of v)for(const kk of Object.keys(MINE)){const m=MINE[kk];if(!m||m.filename!=x.filename||m.username!=x.username)continue;
+    if(/Succeeded/.test(x.state))MINE[kk]=Object.assign({},m,{listo:true});else{delete MINE[kk];delete ACK[kk]}}
+  store('tv-mine',MINE);store('tv-ack',ACK);
+  try{const r=await api('/api/buscartodas/limpiar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tipo:t})});
+    toast(`El server está quitando ${r&&r.n!=null?r.n:v.length} de la lista. Sigue aunque cierre la app`)}
+  catch(err){toast(msgErr(err)||'No se pudo limpiar')}
+  LIMPANDO=false;await dormir(1500);await cargarDescargas();if(LIST.length)pintarLista()}
 /* Cancelar una descarga que no ha terminado: hay que tocar dos veces. La cancion vuelve a Faltan. */
 let CANC=null;
 function botonCancelar(k,cod){const c=CANC===k;return `<div class="oirbtn"><button data-canc="${esc(cod)}" data-ck="${esc(k)}" class="${c?'noera':''}">${c?'¿Seguro? Toque otra vez para cancelar':'✕ Cancelar descarga'}</button></div>`}
@@ -921,9 +924,9 @@ function htmlAlbFallo(g,v,xs){const x0=v[0],dir=x0.filename.split(/[\\/]/).slice
     <div class="row" style="margin-top:10px"><button data-albre="${esc(g)}" class="${c?'pri':''}" style="flex:1">${c?`¿Sí? Pedir las ${v.length} otra vez`:`Reintentar las ${v.length}`}</button><button data-albbus="${esc(q)}" style="flex:1">🔎 Buscar el álbum</button></div></div>`}
 async function reintentarAlbum(b){const g=b.dataset.albre;if(ALBRE!==g){ALBRE=g;cargarDescargas();setTimeout(()=>{if(ALBRE===g){ALBRE=null;cargarDescargas()}},4000);return}
   ALBRE=null;b.disabled=true;b.textContent='Pidiendo…';const v=XFERS.filter(x=>FALLO.test(x.state)&&carpetaDe(x)==g);let ok=0;
-  for(const x of v){try{if(x.id)await api(`/api/v0/transfers/downloads/${encodeURIComponent(x.username)}/${x.id}`,{method:'DELETE'})}catch(e){}}
-  try{await api('/api/v0/transfers/downloads/'+encodeURIComponent(v[0].username),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v.map(x=>({filename:x.filename,size:x.size})))});ok=v.length}catch(e){}
-  toast(ok?`Se pidieron de nuevo las ${ok}`:'No se pudo reintentar; pruebe Buscar el álbum');cargarDescargas()}
+  /* Un solo pedido: el server quita las fallidas y las vuelve a pedir, aunque se cierre la app */
+  try{if(v.length)await api('/api/buscartodas/reintentar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({u:v[0].username,files:v.map(x=>({id:x.id||'',filename:x.filename,size:x.size}))})});ok=v.length}catch(e){}
+  toast(ok?`El server está pidiendo otra vez las ${ok}`:'No se pudo reintentar; pruebe Buscar el álbum');await dormir(1500);cargarDescargas()}
 function buscarAlbumDesde(q){MODO_ALB=true;store('tv-modo-album',true);$('#modoAlbum').classList.add('on');$('#q').placeholder='Artista y álbum';
   fromSong=null;OIDO_RES=null;pintarOido();$('#q').value=q;go('buscar');elegirAlbum()}
 function cancionDe(x){for(const s of LIST){const m=MINE[keyOf(s)];if(m&&m.filename==x.filename&&m.username==x.username)return s}return null}
@@ -1147,12 +1150,17 @@ $('#vaCuerpo').onclick=async e=>{if(!VA||VA.ocupado)return;
   store('tv-mine',MINE);store('tv-ack',ACK);
   $('#varias').classList.remove('on');VA=null;pintarLista();
   toast(`El server está pidiendo ${items.length} ${items.length==1?'canción':'canciones'}. Sigue aunque cierre la app`);
-  if(lote&&lote.id)seguirLote(lote.id,usadas)};
+  if(lote&&lote.id){const L=(store('tv-lotes')||{});L[lote.id]=Date.now();store('tv-lotes',L);seguirLote(lote.id)}};
 /* Si la página sigue abierta, avisa al final cuáles no se pudieron pedir y las devuelve a "Falta" */
-async function seguirLote(id,usadas){for(let n=0;n<400;n++){await dormir(3000);let x;try{x=await api('/api/buscartodas/bajar/'+id)}catch(e){if(e.status==404)return;continue}
-  if(!x||!x.fin)continue;
-  if(x.fallas&&x.fallas.length){for(const k of x.fallas)delete MINE[k];store('tv-mine',MINE);pintarLista();toast(`Pedidas ${x.hechas} · no se pudieron ${x.fallas.length}: siguen en Falta`)}
-  return}}
+/* Se recuerda en tv-lotes: si la app se cerró, al volver se revisa igual (el server guarda el lote 3 días) */
+const SIGUIENDO=new Set();
+function olvidarLote(id){SIGUIENDO.delete(id);const L=(store('tv-lotes')||{});delete L[id];store('tv-lotes',L)}
+async function seguirLote(id){if(SIGUIENDO.has(id))return;SIGUIENDO.add(id);
+  for(;;){let x;try{x=await api('/api/buscartodas/bajar/'+id)}catch(e){if(e.status==404){olvidarLote(id);return}await dormir(5000);continue}
+    if(x&&x.fin){if(x.fallas&&x.fallas.length){for(const k of x.fallas)delete MINE[k];store('tv-mine',MINE);if(LIST.length)pintarLista();toast(`Pedidas ${x.hechas} · no se pudieron ${x.fallas.length}: siguen en Falta`)}
+      olvidarLote(id);return}
+    await dormir(document.hidden?15000:3000)}}
+for(const id of Object.keys((store('tv-lotes')||{})))seguirLote(id);
 $('#vaListo').onclick=()=>{$('#varias').classList.remove('on');VA=null;pintarLista()};
 $('#varias').onclick=e=>{if(e.target.id=='varias')$('#vaListo').click()};
 

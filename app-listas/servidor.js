@@ -161,7 +161,7 @@ const buscartodas = require('./buscartodas')({ log, root: ROOT, nuevaSlsk: (id, 
     const lista = files.map(f => ({ filename: String(f && f.filename || ''), size: +(f && f.size) || 0 })).filter(f => f.filename);
     const r = await slskd('POST', '/api/v0/transfers/downloads/' + encodeURIComponent(usuario), Buffer.from(JSON.stringify(lista)));
     if (r.code < 300) log(`Descarga pedida en Soulseek: ${lista[0].filename.split(/[\\/]/).pop()}${lista.length > 1 ? ` (+${lista.length - 1})` : ''}`); return r; },
-  p2pBajar: (sid, k) => p2p.descargarPorId(sid, k) });
+  p2pBajar: (sid, k) => p2p.descargarPorId(sid, k), slskd });
 const explorar = require('./explorar')({ log, slskd, enviarJson: (...a) => enviarJson(...a) });
 
 /* ---------- biblioteca y listas ---------- */

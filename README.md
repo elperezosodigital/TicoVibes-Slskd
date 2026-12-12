@@ -88,7 +88,7 @@ Para llevarlo al server: `app-listas/actualizar-pagina.ps1` (pega en Terminal Ad
 
 ## Buscar y bajar más rápido (pestaña Listas)
 
-Todo es solo en `www/index.html`. Nada baja solo: cada descarga la escoge Hernán y se confirma con un segundo toque. No hay "marcar todas".
+Todo es solo en `www/index.html`. Nada baja solo: cada descarga la escoge Hernán y se confirma con un segundo toque. En Bajar varias hay **Marcar todas** (lo pidió Hernán el 12 dic); igual hay que confirmar con el segundo toque.
 
 - **🔎 Buscar las N que faltan** (en la tarjeta de arriba): corre **en el server** (`app-listas/buscartodas.js`, `/api/buscartodas/empezar|estado|detener`), así sigue aunque el celular esté apagado o en otra pestaña. La página le manda las que faltan (ella sabe cuáles ya están) y el server las manda en tandas de 5 cada 11 segundos a la fila de Soulseek y a las de las otras redes (si la fila de una red ya tiene 90 esperando, esa canción no se busca ahí). Solo busca, nunca descarga. Se guarda en `soulseek-movil\buscartodas.json`: si el server se reinicia, sigue. Solo se detiene al terminar o con el mismo botón (**Detener**). La página va leyendo lo que el server encontró (4 lecturas a la vez, en cualquier pestaña) y las lupas se ponen verdes solas. Las búsquedas se olvidan a las 6 horas, como las demás.
 - **Repasar N**: una canción a la vez con la mejor que encontró. **Bajar la mejor** (dos toques), **Ver otras** (cada una con su ↓ de dos toques) o **Saltar**.

@@ -12,7 +12,7 @@
 <title>TicoVibes Listas</title>
 <style>
 /* Estilo copiado de la app TicoVibes (tema "La ola del Pacífico") */
-:root{--bg:#0e212b;--card:#17303c;--card2:#1f3a47;--campo:#27414d;--line:rgba(255,255,255,.09);--txt:#ffffff;--mut:#9db0b8;--acc:#f07470;--ok:#5fc4a0;--warn:#e8b45a;--r:20px}
+:root{--bg:#0e212b;--card:#17303c;--card2:#1f3a47;--campo:#27414d;--line:rgba(255,255,255,.09);--txt:#ffffff;--mut:#9db0b8;--acc:#f07470;--ok:#5fc4a0;--warn:#e8b45a;--ord:#7fb2e5;--r:20px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--txt);font:17px/1.3 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(env(safe-area-inset-top) + 28px) 20px 21px}
@@ -57,7 +57,7 @@ button:disabled{opacity:.5}
 .fila.lst{cursor:pointer}
 .fila.lst .edLista{width:auto;flex:none;padding:6px 4px;color:var(--acc);font-weight:700;font-size:15px}
 .hero .big{font-size:21px;font-weight:600;margin:4px 0 2px}
-.hero .tres{display:flex;gap:18px;margin-top:12px;font-size:15px;color:var(--mut)}
+.hero .tres{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:12px;font-size:15px;color:var(--mut)}.hero .tres span{white-space:nowrap}
 .hero .tres b{font-weight:700;margin-right:4px}
 .hero .prog{height:6px;border-radius:3px;background:rgba(0,0,0,.25);overflow:hidden;margin-top:12px;display:flex}
 .hero .prog i{display:block;height:100%}
@@ -71,7 +71,7 @@ button:disabled{opacity:.5}
 .t{font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .a{color:var(--mut);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 .badge{flex:none;font-size:13px;font-weight:600;padding:4px 10px;border-radius:999px;background:var(--card);color:var(--mut)}
-.badge.ok{color:var(--ok)}.badge.falta{color:var(--acc)}.badge.dl{color:var(--warn)}
+.badge.ok{color:var(--ok)}.badge.ord{color:var(--ord)}.badge.falta{color:var(--acc)}.badge.dl{color:var(--warn)}
 .res{background:var(--card);border-radius:var(--r);padding:16px 18px;margin:12px 0}
 .res .t{white-space:normal;word-break:break-word}
 .meta{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
@@ -234,7 +234,7 @@ nav button:not(.on){font-size:0;gap:0;padding:0 13px}
     <div class="stats" id="stats" style="margin-bottom:12px"></div>
     <div class="chips" id="chips">
       <span class="chip on" data-f="faltan">Faltan</span><span class="chip" data-f="todas">Todas</span>
-      <span class="chip" data-f="ok">Ya están</span><span class="chip" data-f="dl">Descargando</span>
+      <span class="chip" data-f="ok">Ya están</span><span class="chip" data-f="dl">Descargando</span><span class="chip" data-f="ord">Por ordenar</span>
     </div>
     <input id="filtro" placeholder="Buscar en la lista" type="search" style="margin-bottom:12px">
     <div id="lista"></div>
@@ -468,51 +468,69 @@ try{history.replaceState({s:'listas'},'')}catch(e){}
 
 
 /* ---------- biblioteca y listas ---------- */
-let LIBART=new Set(); // carpetas de artistas que hay en Music
-async function cargarLib(nuevo){const l=arr(await api('/lib'+(nuevo?'?nuevo=1':'')));LIB=new Map();LIBART=new Set();for(const x of l){const k=baseT(x.t);if(!LIB.has(k))LIB.set(k,[]);LIB.get(k).push(norm(x.a));if(norm(x.a))LIBART.add(norm(x.a))}}
-function estado(s){
-  const fs=LIB.get(baseT(s.t)); const as=arts(s.a);
-  if(fs&&fs.some(f=>as.some(a=>f.includes(a)||a.includes(f))))return['ok','Ya está'];
+let LIBART=new Set(), LIBS=new Map(); // carpetas de artistas que hay en Music; LIBS = títulos sin "(Remastered)", "- Radio Edit", "feat."…
+/* Título "suelto": sin lo que no cambia la canción (Remastered, Radio Edit, Single Version, Explicit, feat.…). Live, remix, acústica o instrumental sí cuentan como otra canción. */
+const OTRA=/live|vivo|remix|mix\b|acustic|acoustic|instrumental|karaoke|cover|demo|sped|slowed/i, IGUAL=/remaster|version|versión|edit|mono|stereo|explicit|clean|single|deluxe|bonus|feat|ft\.|with |con /i;
+const sueltoT=t=>{let x=String(t||'');
+  x=x.replace(/\s*[\(\[]([^\)\]]*)[\)\]]/g,(m,d)=>IGUAL.test(d)&&!OTRA.test(d)?'':m);
+  x=x.replace(/\s+[-–]\s+([^-–]*)$/,(m,d)=>IGUAL.test(d)&&!OTRA.test(d)?'':m);
+  x=x.replace(/\s+(feat\.?|ft\.?)\s.*$/i,'');return norm(x)};
+async function cargarLib(nuevo){const l=arr(await api('/lib'+(nuevo?'?nuevo=1':'')));LIB=new Map();LIBS=new Map();LIBART=new Set();
+  const pon=(M,k,a)=>{if(!k)return;if(!M.has(k))M.set(k,[]);M.get(k).push(a)};
+  for(const x of l){const a=norm(x.a);pon(LIB,baseT(x.t),a);pon(LIBS,sueltoT(x.t),a);if(a)LIBART.add(a)}}
+/* ¿Está en la biblioteca (Music)? Por título y artista */
+function enLib(s){const as=arts(s.a),hay=fs=>fs&&fs.some(f=>as.some(a=>f.includes(a)||a.includes(f)));
+  if(hay(LIB.get(baseT(s.t)))||hay(LIBS.get(sueltoT(s.t))))return true;
   /* Renglón sin «Artista - Canción» (solo un nombre, como "Shakira"): ya está si Music tiene una carpeta de ese artista o una canción con ese nombre */
-  if(!as.length&&norm(s.t)&&(LIBART.has(norm(s.t))||fs))return['ok','Ya está'];
+  return !as.length&&!!norm(s.t)&&(LIBART.has(norm(s.t))||!!LIB.get(baseT(s.t)))}
+/* Flujo de cada canción (Hernán, 12 dic): Falta → Descargando → Por ordenar → Ya está. Todo solo, sin la X:
+   - si ya está en la biblioteca, nunca queda para descargar;
+   - lo pedido pasa a Descargando; si falla vuelve a Faltan con la lupa;
+   - al terminar pasa a Por ordenar (sigue en Descargas);
+   - cuando Ordenar la pasa a la biblioteca (aunque le cambie el nombre) queda como Ya está. */
+const BAJ_P2P=(m,x)=>m.n&&(m.red==x.red||TORR(m.red)&&TORR(x.red))&&nn(m.n)==nn(x.n);
+function estado(s){
+  if(enLib(s))return['ok','Ya está'];
   const m=MINE[keyOf(s)];
-  if(m){const x=XFERS.find(f=>f.filename==m.filename&&f.username==m.username);
-    if(x){if(/Succeeded/.test(x.state))return['dl','Descargado'];if(/Errored|Rejected|Failed|Cancelled|TimedOut/.test(x.state))return['falta','Falló'];
-      return['dl',/InProgress/.test(x.state)?Math.round(x.percentComplete||0)+'%':'En cola']}
-    return['dl',m.listo?'Descargado':'Pedida']}
+  if(m){if(m.bib)return['ok','Ya está'];
+    if(m.red){const x=PDL.find(x=>BAJ_P2P(m,x));
+      if(x){if(x.estado=='fallo')return['falta','Falló'];if(x.estado!='listo')return['dl',x.estado=='bajando'?(x.pct|0)+'%':'En cola'];m.listo=true}}
+    else{const x=XFERS.find(f=>f.filename==m.filename&&f.username==m.username);
+      if(x){if(FALLO.test(x.state))return['falta','Falló'];if(!/Succeeded/.test(x.state))return['dl',/InProgress/.test(x.state)?Math.round(x.percentComplete||0)+'%':'En cola'];
+        m.listo=true;if(x.size)m.size=x.size}}
+    if(m.listo)return['ord','Por ordenar'];
+    return['dl','Pedida']}
   return['falta','Falta']}
 let LISTAS=[],LISTA='';
 async function cargarListas(){LISTAS=arr(await api('/listas'));const prev=store('tv-lista');
   LISTA=prev&&LISTAS.includes(prev)?prev:(LISTAS[0]||''); await abrirLista()}
 async function abrirLista(){BT=null;for(const k in OPEN)delete OPEN[k];const n=LISTA;store('tv-lista',n);LIST=n?arr(await api('/listas/'+encodeURIComponent(n))):[];pintarLista();retomarLupas();estadoBT()}
 function pintarLista(){
-  const q=norm($('#filtro').value); let c={ok:0,falta:0,dl:0}; const rows=[];
+  const q=norm($('#filtro').value); let c={ok:0,falta:0,dl:0,ord:0}; const rows=[];
   for(const s of LIST){const [cl0,tx]=estado(s);const k=keyOf(s);
-    const pend=cl0!='ok'&&tx!='Falló'&&MINE[k]&&!ACK[k]; const cola=pend&&(tx=='En cola'||tx=='Pedida'); const cl=pend?'falta':cl0; /* en cola o pedida tampoco lleva X: queda con la lupa */ /* una descarga fallida no se quita con la X: queda en Faltan con la lupa */ c[cl]++;
-    if(FILT=='faltan'&&cl!='falta')continue; if(FILT=='ok'&&cl!='ok')continue; if(FILT=='dl'&&cl!='dl')continue;
+    /* Ya no hay X: lo pedido sale solo de Faltan. En cola o pedida sigue con la lupa por si quiere probar otra; una fallida vuelve a Faltan */
+    const cola=cl0=='dl'&&(tx=='En cola'||tx=='Pedida'); const cl=cl0; c[cl]++;
+    if(FILT=='faltan'&&cl!='falta')continue; if(FILT=='ok'&&cl!='ok')continue; if(FILT=='dl'&&cl!='dl')continue; if(FILT=='ord'&&cl!='ord')continue;
     if(q&&!norm(s.t+s.a).includes(q))continue;
     const i=LIST.indexOf(s); const o=OPEN[i];
     const LUPA='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>';
-    const EQUIS='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
     let btn='';
-    if(pend&&!cola) btn=`<button class="mini equis" data-x="${i}" aria-label="Listo, sacar de Faltan">${EQUIS}</button>`;
-    else if(cl0=='falta'||cola){ if(!o&&enFilaBT(s)) btn=`<button class="mini enfila" data-b="${i}" aria-label="En la fila de Buscar todas; toque para buscarla ya">⋯</button>`;
+    if(cl0=='falta'||cola){ if(!o&&enFilaBT(s)) btn=`<button class="mini enfila" data-b="${i}" aria-label="En la fila de Buscar todas; toque para buscarla ya">⋯</button>`;
       else if(!o) btn=`<button class="mini" data-b="${i}" aria-label="Buscar">${LUPA}</button>`;
       else if(!o.done&&!o.res.length) btn=`<button class="mini" data-b="${i}" aria-label="Buscando"><span class="spin"></span></button>`;
       else if(o.res.some(r=>!soloLL||esFlac(r))) btn=`<button class="mini verde" data-b="${i}" aria-label="Ver resultados">${LUPA}</button>`;
       else if(o.res.length) btn=`<button class="mini amarilla" data-b="${i}" aria-label="Hay resultados, pero ninguno en FLAC o WAV">${LUPA}</button>`;
       else btn=`<button class="mini roja" data-b="${i}" aria-label="Sin resultados, buscar de nuevo">${LUPA}</button>`}
-    rows.push(`<div class="item" data-i="${i}">${cover(s.a,s.t,cl0=='ok')}<div class="tx"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div></div><span class="badge ${pend?'dl':cl}">${esc(pend?tx:tx)}</span>${btn}</div>${o&&o.open&&(!pend||cola)?panelHTML(i):''}`)}
+    rows.push(`<div class="item" data-i="${i}">${cover(s.a,s.t,cl0=='ok')}<div class="tx"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div></div><span class="badge ${cl}">${esc(tx)}</span>${btn}</div>${o&&o.open&&(cl0=='falta'||cola)?panelHTML(i):''}`)}
   {const T=LIST.length||1,p=x=>(x/T*100).toFixed(1)+'%';
   const NOM=`<button class="nomLista" id="btnListas" aria-label="Cambiar de lista"><span>${esc(LISTA||'Sin listas')}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>`;
   $('#stats').innerHTML=!LIST.length?`<div class="hero">${NOM}<div class="big">${LISTA?'Esta lista está vacía':'Toque arriba para crear su primera lista'}</div></div>`:`<div class="hero"><button class="comparar${COMPARANDO?' gira':''}" id="btnComparar" aria-label="Comparar con la biblioteca" title="Comparar con la biblioteca">↻</button>${NOM}<div class="big">${c.ok} de ${LIST.length} ya están en TicoVibes</div>
-    <div class="prog"><i style="width:${p(c.ok)};background:var(--ok)"></i><i style="width:${p(c.dl)};background:var(--warn)"></i></div>
-    <div class="tres"><span><b style="color:var(--ok)">${Math.round(c.ok/T*100)}%</b>listo</span><span><b style="color:var(--warn)">${c.dl}</b>bajando</span><span><b style="color:var(--acc)">${c.falta}</b>faltan</span></div>${accionesHTML()}</div>`}
+    <div class="prog"><i style="width:${p(c.ok)};background:var(--ok)"></i><i style="width:${p(c.ord)};background:var(--ord)"></i><i style="width:${p(c.dl)};background:var(--warn)"></i></div>
+    <div class="tres"><span><b style="color:var(--ok)">${Math.round(c.ok/T*100)}%</b>listo</span><span><b style="color:var(--warn)">${c.dl}</b>bajando</span>${c.ord?`<span><b style="color:var(--ord)">${c.ord}</b>a ordenar</span>`:''}<span><b style="color:var(--acc)">${c.falta}</b>faltan</span></div>${accionesHTML()}</div>`}
   $('#lista').innerHTML=rows.join('')||'<div class="empty">Nada que mostrar aquí.</div>';
   observarPortadas();
 }
 $('#lista').onclick=async e=>{
-  const bx=e.target.closest('button[data-x]'); if(bx){const i=+bx.dataset.x;const k=keyOf(LIST[i]);ACK[k]=1;store('tv-ack',ACK);delete OPEN[i];guardarLupa(LIST[i],null);pintarLista();toast('Pasó a Descargando');return}
   const bb=e.target.closest('button[data-b]'); if(bb){e.stopPropagation();const i=+bb.dataset.b;const o=OPEN[i];
     if(!o){buscarAqui(i);return}
     if(!o.done&&!o.res.length){toast('Todavía buscando…');return}
@@ -925,13 +943,31 @@ $('#descargas').onclick=async e=>{
     go('buscar');buscar()}};
 let REFRESCANDO=false;
 setInterval(async()=>{if(REFRESCANDO)return;REFRESCANDO=true;
-  try{if($('#s-desc').classList.contains('on'))await cargarDescargas();else if($('#s-listas').classList.contains('on')&&Object.keys(MINE).length){await traerXfers();pintarLista()}}
+  try{if($('#s-desc').classList.contains('on'))await cargarDescargas();else if($('#s-listas').classList.contains('on')&&Object.keys(MINE).length)await refrescarLista()}
   finally{REFRESCANDO=false}},4000);
-setInterval(async()=>{try{await cargarLib();if($('#s-listas').classList.contains('on'))pintarLista()}catch(e){}},120000);
+setInterval(async()=>{if(document.hidden)return;try{await cargarLib();if($('#s-listas').classList.contains('on'))pintarLista()}catch(e){}},30000);
+/* Listas en vivo (Hernán, 12 dic): cada 4 s mira Soulseek y las otras redes; lo apartado por la revisión vuelve a Faltan;
+   y cada 20 s pregunta dónde quedó cada canción terminada (en Descargas = Por ordenar; Ordenar la pasó = Ya está) */
+let UBIT=0;
+async function refrescarLista(){const p2p=LIST.some(s=>{const m=MINE[keyOf(s)];return m&&m.red});
+  const [,pd]=await Promise.all([traerXfers(),p2p?traerP2PDL():Promise.resolve(null),cargarRech()]);if(pd)PDL=pd.filter(x=>!NOERA[clave('p',x)]);
+  quitarApartadas(pd||[]);pintarLista();
+  if(Date.now()-UBIT>20000){UBIT=Date.now();await ubicarMine()}}
+async function ubicarMine(){const it=[];
+  for(const s of LIST){estado(s);const k=keyOf(s),m=MINE[k];if(!m||!m.listo)continue;
+    if(m.red)it.push({k,n:m.n,size:0,tipo:'nombre'});else if(m.filename)it.push({k,n:m.filename.split(/[\\/]/).pop(),size:m.size||0,tipo:'archivo'})}
+  if(!it.length)return;let cambio=false;
+  for(let i=0;i<it.length;i+=100){let r;try{r=await api('/api/escuchar/ubicar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:it.slice(i,i+100)})})}catch(e){return}
+    for(const u of arr(r)){const m=MINE[u.k];if(!m)continue;
+      const bib=u.lugar=='biblioteca'||u.lugar=='duplicados';
+      /* "ninguno" no le quita el Ya está (pudo cambiar de nombre otra vez); solo si vuelve a aparecer en Descargas (Deshacer de Ordenar) */
+      if(bib&&!m.bib){m.bib=1;cambio=true}else if(u.lugar=='descargas'&&m.bib){delete m.bib;cambio=true}
+      if(u.lugar!='ninguno'&&m.donde!=u.lugar){m.donde=u.lugar;cambio=true}}}
+  store('tv-mine',MINE);if(cambio)pintarLista()}
 /* Comparar la lista con la biblioteca ahora mismo (vuelve a leer la carpeta Music): marca las que ya están y deja en Faltan las que no */
 $('#stats').onclick=async e=>{if(!e.target.closest('#btnComparar')||COMPARANDO)return;COMPARANDO=true;pintarLista();
   try{await cargarLib(true);let ya=0,faltan=0,limpias=0;
-    for(const s of LIST){const k=keyOf(s);if(estado(s)[0]=='ok'){ya++;if(MINE[k]||ACK[k]){delete MINE[k];delete ACK[k];limpias++}}else faltan++}
+    for(const s of LIST){const k=keyOf(s);if(estado(s)[0]=='ok'){ya++;if(enLib(s)&&(MINE[k]||ACK[k])){delete MINE[k];delete ACK[k];limpias++}}else faltan++}
     if(limpias){store('tv-mine',MINE);store('tv-ack',ACK)}
     toast(`Ya están ${ya} · Faltan ${faltan}`)}
   catch(err){toast('No pude leer la biblioteca')}
@@ -1510,7 +1546,7 @@ $('#ordPlan').onclick=async e=>{
   ORDCONF=false;m.disabled=true;m.textContent='Trabajando… (puede tardar)';
   const items=ORD.items.filter(x=>ORDSEL.has(x.lote)).map(x=>x.i);
   try{const r=await api('/api/ordenar/aplicar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:ORD.id,items,portadas:ORDPORT})},600000);
-    ORD=null;$('#ordEstado').textContent='';pintarOrd();pintarUltimo(r);toast(`Listo: ${arr(r.movidos).length} movidos`+(arr(r.errores).length?`, ${arr(r.errores).length} con problema`:''));try{await cargarLib()}catch(x){}}
+    ORD=null;$('#ordEstado').textContent='';pintarOrd();pintarUltimo(r);toast(`Listo: ${arr(r.movidos).length} movidos`+(arr(r.errores).length?`, ${arr(r.errores).length} con problema`:''));try{await cargarLib()}catch(x){}UBIT=0;}
   catch(err){toast(msgErr(err)||'No se pudo mover');m.disabled=false;pintarOrd()}};
 let ULT=null, DESCONF=false;
 async function ordUltimo(){try{pintarUltimo(await api('/api/ordenar/ultimo'))}catch(e){}}
@@ -1528,7 +1564,7 @@ $('#ordUltimo').onclick=async e=>{const b=e.target.closest('#btnDeshacer');if(!b
   if(!DESCONF){DESCONF=true;pintarUltimo(ULT);setTimeout(()=>{if(DESCONF){DESCONF=false;pintarUltimo(ULT)}},5000);return}
   DESCONF=false;b.disabled=true;b.textContent='Devolviendo…';
   try{const r=await api('/api/ordenar/deshacer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({archivo:ULT.archivo})},600000);
-    toast(`Se devolvieron ${r.devueltos}`+(arr(r.errores).length?`; ${arr(r.errores).length} con problema`:''));await ordUltimo();try{await cargarLib()}catch(x){}}
+    toast(`Se devolvieron ${r.devueltos}`+(arr(r.errores).length?`; ${arr(r.errores).length} con problema`:''));await ordUltimo();try{await cargarLib()}catch(x){}UBIT=0;}
   catch(err){toast(msgErr(err)||'No se pudo deshacer');pintarUltimo(ULT)}};
 
 

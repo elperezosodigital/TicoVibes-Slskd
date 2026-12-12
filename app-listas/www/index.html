@@ -212,6 +212,18 @@ main .acciones button.pri{background:var(--acc)}
 .vchk.on{background:var(--acc);border-color:var(--acc)}
 .fila.var{cursor:pointer;gap:12px}.fila.var .a b{font-weight:700}.fila.var .a b.ll{color:var(--acc)}
 .varbar{position:sticky;bottom:0;padding:12px 0 4px;background:color-mix(in srgb,var(--bg) 80%,#000)}.varbar button{width:100%}
+/* Con cinco pestañas no caben todos los nombres: la pestaña abierta lleva ícono y nombre, las demás solo el ícono */
+nav button:not(.on){font-size:0;gap:0;padding:0 13px}
+/* Cine: películas y series */
+.ctit{display:flex;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);cursor:pointer}.ctit:last-child{border-bottom:0}
+.ctit img,.ctit .sinp,.cdet img,.cdet .sinp{flex:none;width:46px;height:69px;border-radius:7px;object-fit:cover;background:var(--card2);display:flex;align-items:center;justify-content:center;font-size:22px}
+.ctit img.sq,.ctit .sinp.sq{height:46px}
+.ctit .tx{flex:1;min-width:0}.ctit .t{font-weight:600;white-space:normal}.ctit .a{white-space:normal;font-size:13.5px}
+.ctit .ya,.cdet .ya{color:var(--ok);font-size:13px;font-weight:700;margin-top:3px}
+.cdet{display:flex;gap:14px;align-items:center}.cdet img,.cdet .sinp{width:70px;height:105px;border-radius:10px}.cdet img.sq{height:70px}
+.cdet .t{font-size:19px;font-weight:700;white-space:normal}.cdet .a{white-space:normal}
+#cTemps .chip.tiene:after{content:" ✓";color:var(--ok)}#cTemps .chip.on.tiene:after{color:#fff}
+.l1 .a b.esp{color:var(--ok)}
 </style>
 </head>
 <body>
@@ -237,6 +249,13 @@ main .acciones button.pri{background:var(--acc)}
     <div class="hint" id="estadoBusq"></div>
     <div id="resultados"></div>
   </section>
+  <!-- CINE: películas y series -->
+  <section id="s-cine" class="sec">
+    <div class="row"><input id="cq" placeholder="Película o serie" type="search" enterkeyhint="search"><button class="pri" id="cBuscar" style="height:34px;padding:0 14px;font-size:15px">Buscar</button></div>
+    <div id="cCab"></div>
+    <div class="hint" id="cEstado"></div>
+    <div id="cCuerpo"></div>
+  </section>
   <!-- ORDENAR -->
   <section id="s-ordenar" class="sec">
     <div class="hero"><div class="lbl">Ordenar descargas</div><div class="big">Pasa lo que ya bajó a Películas, Series y Música</div>
@@ -256,6 +275,7 @@ main .acciones button.pri{background:var(--acc)}
 <nav>
   <button data-s="listas" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>Listas</button>
   <button data-s="buscar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Buscar</button>
+  <button data-s="cine"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Cine</button>
   <button data-s="ordenar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 13h6M13 10.5l2.5 2.5-2.5 2.5"/></svg>Ordenar</button>
   <button data-s="desc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Descargas</button>
 </nav>
@@ -421,7 +441,7 @@ let BT=null, PROB=store('tv-probadas')||{}; // Buscar todas las que faltan y lo 
 let LIB=new Map(), LIST=[], FILT='faltan', MINE=store('tv-mine')||{}, ACK=store('tv-ack')||{}, XFERS=[], fromSong=null;
 
 /* ---------- navegación ---------- */
-const TIT={listas:'Listas',buscar:'Buscar',ordenar:'Ordenar',desc:'Descargas'};
+const TIT={listas:'Listas',buscar:'Buscar',cine:'Películas y series',ordenar:'Ordenar',desc:'Descargas'};
 let CUR='listas', PREV=null, LSCROLL=0;
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>go(b.dataset.s));
 $('#atras').onclick=()=>{if(history.state&&history.state.s)history.back();else go(PREV||'listas')};
@@ -1589,6 +1609,89 @@ async function retomarBusqueda(){const b=store('tv-busq');if(!b||!b.id||RED!='sl
       await seguirBusqueda(id,(res,done)=>{if(busq!=id)return;RES=res;pintarRes();$('#estadoBusq').textContent=`${res.length} archivos encontrados${done?'':' · sigue buscando…'}`},()=>busq==id)}
   catch(e){}}
 (async()=>{pintarRes();retomarBusqueda();cargarRedes();cargarRech();try{await cargarLib()}catch(e){toast('No pude leer la biblioteca')}await traerXfers();try{await cargarListas()}catch(e){toast('No pude leer las listas: '+e.message)}})();
+
+/* ---------- CINE: películas y series ----------
+   1) Busca el título en iTunes (por el server, /api/cine/titulos) y dice si ya lo tiene en Películas o Series.
+   2) Al escoger uno, busca torrents en qBittorrent y Prowlarr (categoría Películas o TV), con la misma fila de /api/p2p.
+   3) Nada se baja solo: hay que tocar ↓ dos veces. Lo bajado aparece en Descargas, y Ordenar lo pasa a Películas o Series. */
+let CINE={tok:0,titulos:null,sel:null,temp:0,busq:[],ok:{},conf:null,abierto:null};
+let CESP=!!store('tv-cine-esp');
+const cAnio=o=>o.anio?(o.tipo=='serie'?'desde '+o.anio:String(o.anio)):'';
+const cPoster=(o,cls)=>o.poster?`<img src="${esc(o.poster)}" alt="" loading="lazy" class="${o.tipo=='serie'?'sq':''}" onerror="this.outerHTML='<div class=&quot;sinp ${o.tipo=='serie'?'sq':''}&quot;>🎬</div>'">`:`<div class="sinp ${o.tipo=='serie'?'sq':''}">${o.tipo=='serie'?'📺':'🎬'}</div>`;
+const cYa=o=>o.tipo=='pelicula'?(o.ya?'✓ Ya la tiene en Películas':''):(o.yaTemps&&o.yaTemps.length?'✓ Ya tiene la temporada '+o.yaTemps.join(', '):o.ya?'✓ Ya tiene una carpeta de esta serie':'');
+/* Lo que dice el nombre del torrent */
+const cRes=n=>/2160p|\b4k\b|uhd/i.test(n)?'4K':/1080p/i.test(n)?'1080p':/720p/i.test(n)?'720p':/480p|dvdrip|xvid/i.test(n)?'480p':'';
+const cCam=n=>/\b(cam|camrip|hdcam|ts|telesync|hdts|tc|telecine)\b/i.test(n);
+const cEsp=n=>/latino|\blat\b|espa[nñ]ol|spanish|castellano|\besp\b|\bspa\b|dual|multi/i.test(n);
+const cCal=r=>({'4K':4,'1080p':3,'720p':2,'480p':1}[cRes(r.n)]||0);
+function cOrden(rs){const muerto=r=>!(r.fuentes>0);return rs.filter(r=>!CESP||cEsp(r.n)).sort((a,b)=>(muerto(a)-muerto(b))||(cCam(a.n)-cCam(b.n))||(b.fuentes-a.fuentes))}
+async function cBuscarTitulos(){const q=$('#cq').value.trim();if(!q)return;const tok=++CINE.tok;
+  Object.assign(CINE,{titulos:null,sel:null,busq:[],ok:{},conf:null,abierto:null});$('#cCab').innerHTML='';$('#cCuerpo').innerHTML='<div class="empty"><div class="spin" style="margin:auto"></div></div>';
+  $('#cEstado').textContent='Buscando «'+q+'»…';
+  try{const r=await api('/api/cine/titulos?q='+encodeURIComponent(q),null,30000);if(tok!=CINE.tok)return;CINE.titulos=arr(r&&r.res);CINE.q=q;cPintarTitulos()}
+  catch(e){if(tok==CINE.tok){$('#cCuerpo').innerHTML='';$('#cEstado').textContent=msgErr(e)||'No se pudo buscar; pruebe otra vez'}}}
+function cPintarTitulos(){const ts=CINE.titulos||[];$('#cCab').innerHTML='';
+  $('#cEstado').textContent=ts.length?'Toque la que quiere para buscarla en torrents':'No encontré ese título. Puede buscarlo tal cual en torrents:';
+  $('#cCuerpo').innerHTML=(ts.length?`<div class="grupo" style="padding:2px 16px">${ts.map((o,i)=>`<div class="ctit" data-ct="${i}">${cPoster(o)}<div class="tx"><div class="t">${esc(o.titulo)}</div>${o.es?`<div class="a">En español: ${esc(o.es)}</div>`:''}<div class="a">${o.tipo=='serie'?'Serie':'Película'}${cAnio(o)?' · '+esc(cAnio(o)):''}${o.tipo=='serie'&&o.temporadas.length?' · '+o.temporadas.length+' temporada'+(o.temporadas.length==1?'':'s'):''}${o.genero?' · '+esc(o.genero):''}</div>${cYa(o)?`<div class="ya">${esc(cYa(o))}</div>`:''}</div></div>`).join('')}</div>`:'')
+    +`<div class="row" style="margin-top:12px"><button data-ctal="peliculas" style="flex:1">Buscar «${esc(CINE.q)}» en películas</button></div><div class="row" style="margin-top:8px"><button data-ctal="series" style="flex:1">Buscar «${esc(CINE.q)}» en series</button></div>`}
+function cElegir(o){Object.assign(CINE,{sel:o,temp:o.tipo=='serie'?(o.temporadas.find(t=>!(o.yaTemps||[]).includes(t))||o.temporadas[0]||0):0,busq:[],ok:{},conf:null,abierto:null});
+  cPintarCab();window.scrollTo(0,0);cTorrents()}
+function cPintarCab(){const o=CINE.sel;if(!o){$('#cCab').innerHTML='';return}
+  const temps=o.tipo=='serie'?`<div class="chips" id="cTemps">${o.temporadas.map(t=>`<span class="chip ${CINE.temp==t?'on':''} ${(o.yaTemps||[]).includes(t)?'tiene':''}" data-tp="${t}">Temporada ${t}</span>`).join('')}<span class="chip ${CINE.temp==0?'on':''}" data-tp="0">${o.temporadas.length?'Completa':'Toda la serie'}</span></div>`:'';
+  $('#cCab').innerHTML=`<button class="link" id="cOtros" style="text-align:left;padding:8px 0;width:auto">‹ Otros títulos</button>`+(o.libre?'':`<div class="res cdet" style="margin-top:4px">${cPoster(o)}<div class="tx" style="flex:1;min-width:0"><div class="t">${esc(o.titulo)}</div>${o.es?`<div class="a">En español: ${esc(o.es)}</div>`:''}<div class="a">${o.tipo=='serie'?'Serie':'Película'}${cAnio(o)?' · '+esc(cAnio(o)):''}${o.dur?' · '+o.dur+' min':''}</div>${cYa(o)?`<div class="ya">${esc(cYa(o))}</div>`:''}</div></div>`)
+    +temps+`<div class="chips"><span class="chip ${CESP?'on':''}" id="cEsp">Solo en español</span></div>`}
+/* Qué se busca en torrents: "Titulo Año" para películas; "Titulo S03" para una temporada; si pide en español, también con "latino" */
+function cConsultas(){const o=CINE.sel;if(o.libre)return [o.titulo].concat(CESP?[o.titulo+' latino']:[]);
+  const base=o.titulo.replace(/[:'’!?.,]/g,' ').replace(/\s+/g,' ').trim(),es=(o.es||'').replace(/[:'’!?.,]/g,' ').replace(/\s+/g,' ').trim();
+  if(o.tipo=='pelicula'){const a=o.anio?' '+o.anio:'';return [base+a].concat(CESP?[base+a+' latino'].concat(es&&norm(es)!=norm(base)?[es+a]:[]):[])}
+  const s=CINE.temp?' S'+String(CINE.temp).padStart(2,'0'):'';return [base+s].concat(CINE.temp?[]:[base+' complete']).concat(CESP?[base+s+' latino'].concat(es&&norm(es)!=norm(base)?[es+(CINE.temp?' temporada '+CINE.temp:'')]:[]):[])}
+async function cTorrents(){const o=CINE.sel;if(!o)return;const tok=++CINE.tok;CINE.busq=[];CINE.ok={};CINE.conf=null;CINE.abierto=null;
+  if(!REDES.length)await cargarRedes();if(tok!=CINE.tok)return;
+  const redes=REDES.filter(r=>TORR(r.id)&&r.instalado);
+  if(!redes.length){$('#cEstado').textContent='qBittorrent y Prowlarr no están listos en el server (vea el engranaje)';$('#cCuerpo').innerHTML='';return}
+  const cat=o.tipo=='serie'?'series':'peliculas';
+  for(const q of cConsultas())for(const r of redes)CINE.busq.push({red:r.id,q,res:[],estado:'cola',pos:0});
+  cPintarRes();
+  await Promise.all(CINE.busq.map(async b=>{const vivo=()=>tok==CINE.tok;
+    try{for(let k=0;;k++){try{b.id=(await api(`/api/p2p/${b.red}/busquedas`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q:b.q,cat})})).id;break}
+      catch(e){if(e.status!=429||k>=20)throw e;await dormir(5000);if(!vivo())return}}}
+    catch(e){b.estado='error';b.msg=msgErr(e)||'No se pudo buscar';if(vivo())cPintarRes();return}
+    for(const t0=Date.now();vivo()&&Date.now()-t0<10*60e3;){let v;
+      try{v=await api('/api/p2p/busquedas/'+b.id)}catch(e){if(e.status==404){b.estado='error';break}await dormir(3000);continue}
+      if(!vivo())return;b.res=arr(v.res);b.estado=v.estado;b.pos=v.pos;b.msg=v.msg;cPintarRes();
+      if(v.estado=='lista'||v.estado=='error')break;await dormir(2500)}
+    if(vivo())cPintarRes()}))}
+function cTodos(){const m=new Map();for(const b of CINE.busq)for(const r of b.res){const k=b.red+'|'+r.k,x=Object.assign({},r,{red:b.red,sid:b.id,key:k});
+    const prev=[...m.values()].find(y=>y.n==x.n&&y.size==x.size);if(prev){if(x.fuentes>prev.fuentes)m.set(prev.key,Object.assign(x,{key:prev.key}));continue}m.set(k,x)}
+  return [...m.values()]}
+function cPintarRes(){if(!CINE.sel)return;const todos=cTodos(),rs=cOrden(todos).slice(0,80),bs=CINE.busq;
+  const sigue=bs.some(b=>b.estado=='cola'||b.estado=='buscando'),cola=bs.filter(b=>b.estado=='cola'&&b.pos).map(b=>b.pos),err=bs.filter(b=>b.estado=='error');
+  $('#cEstado').textContent=(todos.length?`${todos.length} torrent${todos.length==1?'':'s'}${CESP?` · ${rs.length} en español`:''}`:sigue?'':'No salió ningún torrent')
+    +(sigue?(cola.length&&!todos.length?`En espera (puesto ${Math.min(...cola)} en la fila)…`:' · sigue buscando…'):'')+(err.length&&!sigue&&!todos.length?' · '+(err[0].msg||'qBittorrent o Prowlarr no respondieron'):'')
+    +(CESP&&todos.length&&!rs.length&&!sigue?' (quite «Solo en español» para ver los demás)':'');
+  $('#cCuerpo').innerHTML=rs.length?`<div class="lista1">${rs.map(r=>{const ok=CINE.ok[r.key],conf=CINE.conf===r.key,cal=cRes(r.n),cam=cCam(r.n),esp=cEsp(r.n);
+    return `<div class="l1 ${CINE.abierto===r.key?'abierto':''}" data-cv="${esc(r.key)}"><div class="tx"><div class="t">${esc(r.n)}</div><div class="a">${esc(NOMRED[r.red]||r.red)}${cal?` · <b class="ll">${cal}</b>`:''}${cam?' · <b class="mal">grabada en el cine</b>':''}${esp?' · <b class="esp">Español</b>':''} · <b class="${r.fuentes>0?'':'mal'}">${r.fuentes} semilla${r.fuentes==1?'':'s'}</b>${r.size?' · '+gb(r.size):''}</div>${CINE.abierto===r.key?`<div class="dinfo">${r.dir?'Sitio: '+esc(r.dir)+' · ':''}${r.pares?r.pares+' bajándola ahora · ':''}${r.archivos?r.archivos+' archivos · ':''}${r.fecha?'subida '+esc(String(r.fecha).slice(0,10)):''}</div>`:''}</div>
+      <button class="dl1 ${conf?'pri':''}" data-cd="${esc(r.key)}" ${ok?'disabled':''}>${ok?'✓':conf?'¿Bajar?':'↓'}</button></div>`}).join('')}</div>`
+    :sigue?'<div class="empty"><div class="spin" style="margin:auto"></div></div>':''}
+async function cDescargar(k,b){if(CINE.ok[k])return;const r=cTodos().find(x=>x.key==k);if(!r)return;
+  if(CINE.conf!==k){CINE.conf=k;cPintarRes();setTimeout(()=>{if(CINE.conf===k){CINE.conf=null;cPintarRes()}},4000);return}
+  CINE.conf=null;b.disabled=true;b.textContent='…';
+  try{const d=await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});CINE.ok[k]=1;
+    toast(d&&d.ya?'Ya estaba en Descargas':'Agregada a Descargas. Al terminar, Ordenar la pasa a '+(CINE.sel&&CINE.sel.tipo=='serie'?'Series':'Películas'))}
+  catch(e){toast(msgErr(e)||'No se pudo pedir')}
+  cPintarRes()}
+$('#cBuscar').onclick=cBuscarTitulos;
+$('#cq').addEventListener('keydown',e=>{if(e.key=='Enter'){e.preventDefault();$('#cq').blur();cBuscarTitulos()}});
+$('#cCab').onclick=e=>{
+  if(e.target.closest('#cOtros')){CINE.tok++;CINE.sel=null;CINE.busq=[];if(CINE.titulos)cPintarTitulos();else{$('#cCab').innerHTML='';$('#cCuerpo').innerHTML='';$('#cEstado').textContent=''}return}
+  const tp=e.target.closest('[data-tp]');if(tp&&+tp.dataset.tp!==CINE.temp){CINE.temp=+tp.dataset.tp;cPintarCab();cTorrents();return}
+  if(e.target.closest('#cEsp')){CESP=!CESP;store('tv-cine-esp',CESP?1:0);cPintarCab();cTorrents()}};
+$('#cCuerpo').onclick=e=>{
+  const t=e.target.closest('[data-ct]');if(t){cElegir(CINE.titulos[+t.dataset.ct]);return}
+  const tal=e.target.closest('[data-ctal]');if(tal){cElegir({libre:true,tipo:tal.dataset.ctal=='series'?'serie':'pelicula',titulo:CINE.q,temporadas:[]});return}
+  const d=e.target.closest('[data-cd]');if(d){cDescargar(d.dataset.cd,d);return}
+  const f=e.target.closest('[data-cv]');if(f){CINE.abierto=CINE.abierto===f.dataset.cv?null:f.dataset.cv;cPintarRes()}};
+$('#cCuerpo').innerHTML='<div class="empty">Escriba el nombre de una película o una serie, en inglés o en español.</div>';
 </script>
 </body>
 </html>

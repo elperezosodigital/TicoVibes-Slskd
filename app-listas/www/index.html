@@ -47,6 +47,7 @@ button:disabled{opacity:.5}
 .chip.on{background:var(--acc);color:#fff}
 .chip.apagada{opacity:.5}
 #redes{gap:4px;padding:4px;margin:14px 0 4px;background:var(--card);border-radius:999px}
+#cal{gap:5px}#cal .chip{flex:1 1 auto;text-align:center;padding:8px 6px;font-size:14px;white-space:nowrap}
 #redes .chip{background:transparent}#redes .chip.on{background:var(--acc)}
 .stats{margin:14px 0 6px}
 .hero{position:relative;border-radius:var(--r);padding:16px 18px;background:linear-gradient(100deg,var(--card) 0%,color-mix(in srgb,var(--acc) 24%,var(--card)) 100%)}
@@ -244,7 +245,8 @@ nav button:not(.on){font-size:0;gap:0;padding:0 21px}  /* barra 30 % más ancha 
     <div class="row"><input id="q" placeholder="Artista y canción" type="search" enterkeyhint="search"><button id="btnOido" aria-label="Identificar la canción que suena"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button><button class="pri" id="btnBuscar">Buscar</button></div>
     <div id="oidoBox"></div>
     <div class="chips" id="redes" style="display:none"></div>
-    <div class="chips"><span class="chip on" id="soloLL">Solo FLAC y WAV</span><span class="chip" id="modoAlbum">💿 Álbum entero</span></div>
+    <div class="chips" id="cal"></div>
+    <div class="chips" style="margin-top:-6px"><span class="chip" id="modoAlbum">💿 Álbum entero</span></div>
     <div id="albumBox"></div>
     <div class="hint" id="estadoBusq"></div>
     <div id="resultados"></div>
@@ -518,7 +520,7 @@ function pintarLista(){
     if(cl0=='falta'||cola){ if(!o&&enFilaBT(s)) btn=`<button class="mini enfila" data-b="${i}" aria-label="En la fila de Buscar todas; toque para buscarla ya">⋯</button>`;
       else if(!o) btn=`<button class="mini" data-b="${i}" aria-label="Buscar">${LUPA}</button>`;
       else if(!o.done&&!o.res.length) btn=`<button class="mini" data-b="${i}" aria-label="Buscando"><span class="spin"></span></button>`;
-      else if(o.res.some(r=>!soloLL||esFlac(r))) btn=`<button class="mini verde" data-b="${i}" aria-label="Ver resultados">${LUPA}</button>`;
+      else if(o.res.some(r=>pasaCal(r))) btn=`<button class="mini verde" data-b="${i}" aria-label="Ver resultados">${LUPA}</button>`;
       else if(o.res.length) btn=`<button class="mini amarilla" data-b="${i}" aria-label="Hay resultados, pero ninguno en FLAC o WAV">${LUPA}</button>`;
       else btn=`<button class="mini roja" data-b="${i}" aria-label="Sin resultados, buscar de nuevo">${LUPA}</button>`}
     rows.push(`<div class="item" data-i="${i}">${cover(s.a,s.t,cl0=='ok')}<div class="tx"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div></div><span class="badge ${cl}">${esc(tx)}</span>${btn}</div>${o&&o.open&&(cl0=='falta'||cola)?panelHTML(i):''}`)}
@@ -656,16 +658,34 @@ async function quitarRech(r){const j=rechDe(r);if(!j)return;const x=j.x;
   try{await api('/api/escuchar/rechazados/quitar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({n:x.n,size:x.size||0})});
     await cargarRech(true);toast('Listo: ya no le aviso por ese archivo')}catch(e){toast(msgErr(e)||'No se pudo quitar el aviso')}}
 function puntosNombre(r){const t=((r.n||r.fn||'')+' '+(r.dir||'')).toLowerCase();
-  return {bd:r.bd||(/\b24[ -]?bits?\b|hi-?res/.test(t)?24:/\b16[ -]?bits?\b/.test(t)?16:0),
+  return {bd:r.bd||(/\b24[ -]?bits?\b|hi-?res|\b24 ?[-\/_] ?(44|48|88|96|176|192)\b/.test(t)?24:/\b16[ -]?bits?\b|\b16 ?[-\/_] ?(44|48)\b/.test(t)?16:0),
     sr:r.sr||((t.match(/\b(192|176[.,]4|96|88[.,]2|48|44[.,]1)\s?khz\b/)||[])[1]?parseFloat(t.match(/\b(192|176[.,]4|96|88[.,]2|48|44[.,]1)\s?khz\b/)[1].replace(',','.'))*1000:0),
     br:r.br||(+(t.match(/\b(320|256|192|160|128)\s?k(bps)?\b/)||[])[1]||0)}}
 function porCalidad(a,b){const pa=puntosNombre(a),pb=puntosNombre(b);
-  return (rechPeso(a)-rechPeso(b))||(esFlac(b)-esFlac(a))||((b.ll?1:0)-(a.ll?1:0))||(pb.bd-pa.bd)||(pb.sr-pa.sr)||(pb.br-pa.br)||(esFlacSolo(b)-esFlacSolo(a))
+  return (rechPeso(a)-rechPeso(b))||(esFlac(b)-esFlac(a))||((b.ll?1:0)-(a.ll?1:0))||((pb.bd||bitsDe(b))-(pa.bd||bitsDe(a)))||(pb.sr-pa.sr)||(pb.br-pa.br)||(esFlacSolo(b)-esFlacSolo(a))
     ||((b.free??b.libre?1:0)-(a.free??a.libre?1:0))||((b.fuentes||0)-(a.fuentes||0))||((b.spd||0)-(a.spd||0))||((a.ql||0)-(b.ql||0))}
 const esFlac=r=>r.ext=='flac'||r.ext=='wav'||(!r.ext&&/\b(flac|wav)\b/i.test((r.n||r.fn||'')+' '+(r.dir||'')));
 const esFlacSolo=r=>r.ext=='flac'||(!r.ext&&/\bflac\b/i.test((r.n||r.fn||'')+' '+(r.dir||'')));
-let soloLL=true, busq=null, RES=[];
-$('#soloLL').onclick=()=>{soloLL=!soloLL;$('#soloLL').classList.toggle('on',soloLL);pintarRes();if(RED=='todas')estadoTodas()};
+/* Calidad que se escoge en Buscar (Hernán, 13 dic: "filtrar por calidad, 16, 24 o 320"). Vale para Buscar, la lupa, Repasar y Bajar varias.
+   Bits y kbps salen del archivo (Soulseek), del nombre (24-bit, 24-96, hi-res, 320 kbps) o de tamaño ÷ duración cuando la red da la duración.
+   eMule casi nunca da la duración: se usa la que dan los otros resultados de la misma canción (la del medio), solo para archivos sueltos.
+   Con tamaño ÷ duración: WAV es exacto (16/44,1 = 1411 kbps); un FLAC de más de 1600 kbps no cabe en 16 bits, y uno de 1000 o menos es de 16.
+   Si no hay ningún dato, no se adivina: ese archivo sale en "FLAC/WAV" y en "Todo", no en 16 ni en 24 bits. */
+const CALS={ll:'FLAC/WAV',b16:'16 bits',b24:'24 bits',m320:'MP3 320',todo:'Todo'};
+let CAL=CALS[store('tv-cal')]?store('tv-cal'):'ll', soloLL=CAL!='todo', busq=null, RES=[];
+const kbpsDe=r=>{const l=r.len>0?r.len:r.lenRef||0;return r.size>0&&l>0?r.size*8/l/1000:0};
+function bitsDe(r){if(!esFlac(r))return 0;const p=puntosNombre(r);if(p.bd)return p.bd>=24?24:16;if(p.sr>48000)return 24;
+  const k=kbpsDe(r);if(k){if(r.ext=='wav')return k>1600?24:16;if(k>1600)return 24;if(k<=1000)return 16}
+  return p.sr>0?16:0}
+const es320=r=>{if(r.ext?r.ext!='mp3':!/\bmp3\b/i.test((r.n||'')+' '+(r.dir||'')))return false;const p=puntosNombre(r);return p.br?p.br>=320:kbpsDe(r)>=310};
+function pasaCal(r){return CAL=='todo'?true:CAL=='ll'?esFlac(r):CAL=='b16'?bitsDe(r)==16:CAL=='b24'?bitsDe(r)==24:es320(r)}
+const calTx=()=>CAL=='todo'?'':' en '+(CAL=='ll'?'FLAC/WAV':CAL=='m320'?'MP3 320':'FLAC/WAV de '+CALS[CAL]);
+/* Cuántos FLAC/WAV quedan fuera de 16 o 24 bits solo porque no traen el dato */
+const sinBits=rs=>rs.filter(r=>esFlac(r)&&!bitsDe(r)).length;
+function pintarCal(){$('#cal').innerHTML=Object.entries(CALS).map(([k,t])=>`<span class="chip ${CAL==k?'on':''}" data-cal="${k}">${t}</span>`).join('')}
+pintarCal();
+$('#cal').onclick=e=>{const c=e.target.closest('.chip');if(!c||c.dataset.cal==CAL)return;CAL=c.dataset.cal;soloLL=CAL!='todo';store('tv-cal',CAL);pintarCal();
+  pintarRes();if(RED=='todas')estadoTodas();if(typeof pintarLista=='function')pintarLista()};
 /* Botón Buscar / Enter: con "💿 Álbum entero" encendido primero se elige el álbum (iTunes/Deezer) y luego se buscan carpetas completas */
 function buscarBoton(){fromSong=null;OIDO_RES=null;pintarOido();if(MODO_ALB)elegirAlbum();else{ALB_LISTA=null;buscar()}}
 $('#btnBuscar').onclick=buscarBoton; $('#q').onkeydown=e=>{if(e.key=='Enter')buscarBoton()};
@@ -696,9 +716,9 @@ function panelHTML(i){const o=OPEN[i];const vis=ordenRes(o.res);const rs=vis.sli
 function lupasGuardadas(){return store('tv-lupas')||{}}
 function guardarLupa(s,id){const L=lupasGuardadas();if(id)L[keyOf(s)]={id,t:Date.now()};else delete L[keyOf(s)];
   for(const k in L)if(Date.now()-L[k].t>6*3600e3)delete L[k]; store('tv-lupas',L)}
-function msgDe(res,done,pos){const n=res.filter(r=>!soloLL||esFlac(r)).length;
+function msgDe(res,done,pos){const n=res.filter(r=>pasaCal(r)).length;
   if(!res.length&&!done&&pos)return pos>0?`En espera (puesto ${pos} en la fila)…`:'En espera…';
-  return res.length?`${n} ${soloLL?'en FLAC/WAV':'archivos'}${done?'':' · sigue buscando…'}`+(soloLL&&!n?` (hay ${res.length} en otros formatos: quite el filtro en Buscar)`:''):(done?'No se encontró nada':'Buscando…')}
+  return res.length?`${n} ${soloLL?calTx().trim():'archivos'}${done?'':' · sigue buscando…'}`+(soloLL&&!n?` (hay ${res.length} de otra calidad: cambie la calidad en Buscar)`:''):(done?'No se encontró nada':'Buscando…')}
 /* Recupera las lupas guardadas (por ejemplo, si el teléfono suspendió la página). Una sola vuelta a la vez,
    y solo pregunta por las que no han terminado ni están siendo seguidas ya. */
 let RETOMANDO=false;
@@ -762,7 +782,7 @@ function aplanar(rs){const out=[];for(const r of arr(rs))for(const f of r.files|
   out.push({u:r.username,free:r.hasFreeUploadSlot,spd:r.uploadSpeed||0,ql:r.queueLength||0,fn:f.filename,size:f.size,ext,bd:f.bitDepth||0,sr:f.sampleRate||0,br:f.bitRate||0,len:f.length||0,ll:LL.includes(ext)})}
   out.sort(porCalidad);return out}
 const mb=b=>(b/1048576).toFixed(1)+' MB', mm=s=>s?Math.floor(s/60)+':'+String(s%60).padStart(2,'0'):'';
-function pintarRes(){return pintarTodas();if(RED!='slsk')return pintarP2P();const rs=RES.filter(r=>!soloLL||esFlac(r)).slice(0,80);
+function pintarRes(){return pintarTodas();if(RED!='slsk')return pintarP2P();const rs=RES.filter(r=>pasaCal(r)).slice(0,80);
   $('#resultados').innerHTML=rs.map((r,i)=>{const leaf=r.fn.split(/[\\/]/).pop();const dir=r.fn.split(/[\\/]/).slice(-2,-1)[0]||'';
     const q=r.ll?`${r.ext.toUpperCase()}${r.bd?' '+r.bd+'-bit':''}${r.sr?' / '+(r.sr/1000)+' kHz':''}`:`${r.ext.toUpperCase()}${r.br?' '+r.br+' kbps':''}`;
     return `<div class="res"><div class="t">${esc(leaf)}</div><div class="a">${esc(dir)}</div>
@@ -1117,9 +1137,7 @@ let VA=null;
    24 bits: lo dice el archivo (Soulseek) o el nombre (24-bit, hi-res). 16 bits: lo dice el archivo o el nombre,
    o es FLAC/WAV de 44,1 o 48 kHz sin decir bits. Si una canción no tiene de esa clase, no se puede marcar (no se cambia sola por otra). */
 const VA_BITS={mejor:'La mejor',b24:'24 bits',b16:'16 bits'};
-function deBits(r,b){if(b=='mejor')return true;const p=puntosNombre(r);
-  if(b=='b24')return p.bd>=24;
-  return p.bd==16||(!p.bd&&esFlac(r)&&p.sr>0&&p.sr<=48000)}
+function deBits(r,b){if(b=='mejor')return true;return bitsDe(r)==(b=='b24'?24:16)}
 const opcionVA=i=>opciones(i).find(r=>deBits(r,VA.bits));
 function abrirVarias(){const orden=LIST.map((s,i)=>i).filter(lista4).map(i=>keyOf(LIST[i]));if(!orden.length){toast('Todavía no hay canciones con resultados');return}
   VA={orden,marc:new Set(),conf:false,ocupado:false,hechas:0,fallas:0,bits:VA_BITS[store('tv-va-bits')]?store('tv-va-bits'):'mejor'};$('#varias').classList.add('on');pintarVarias()}
@@ -1212,10 +1230,10 @@ async function buscarP2P(){const q=$('#q').value.trim();if(!q)return;const red=R
     try{v=await api('/api/p2p/busquedas/'+id)}catch(e){if(e.status==404){if(vivo())$('#estadoBusq').textContent='La búsqueda se perdió; busque de nuevo';break}await dormir(3000);continue}
     if(!vivo())break;Object.assign(P2P,v);pintarRes();const n=v.res.filter(esFlac).length;
     $('#estadoBusq').textContent=v.estado=='cola'?`En espera (puesto ${v.pos} en la fila de ${nom})…`:v.estado=='error'?(v.msg||`No se pudo buscar en ${nom}`):
-      `${v.res.length} resultado${v.res.length==1?'':'s'} en ${nom}${n?` · ${n} en FLAC/WAV`:''}${v.estado=='buscando'?' · sigue buscando…':''}`+(soloLL&&v.res.length&&!n&&v.estado=='lista'?' (quite el filtro para verlos)':'');
+      `${v.res.length} resultado${v.res.length==1?'':'s'} en ${nom}${n?` · ${n} en FLAC/WAV`:''}${v.estado=='buscando'?' · sigue buscando…':''}`+(soloLL&&v.res.length&&!n&&v.estado=='lista'?' (cambie la calidad para verlos)':'');
     if(v.estado=='lista'||v.estado=='error')break;await dormir(2500)}}
 function pintarP2P(){const o=P2P;if(!o){$('#resultados').innerHTML='<div class="empty">Busque una canción o tóquela en la lista.</div>';return}
-  const rs=o.res.filter(r=>!soloLL||esFlac(r)).sort(porCalidad).slice(0,80);
+  const rs=o.res.filter(r=>pasaCal(r)).sort(porCalidad).slice(0,80);
   $('#resultados').innerHTML=rs.map(r=>{const tipo=r.carpeta?(TORR(o.red)?'Torrent':'Carpeta'):r.ext.toUpperCase()+(r.br?' '+r.br+' kbps':'');const ok=o.ok[r.k],conf=o.conf===r.k;
     return `<div class="res"><div class="t">${esc(r.n)}</div>${r.dir?`<div class="a">${esc(r.dir)}</div>`:''}
     <div class="meta"><span class="q ${r.ll?'ll':''}">${esc(tipo)}${r.ll&&r.carpeta?' · sin pérdida':''}</span>${r.size?`<span class="q">${mb(r.size)}</span>`:''}<span class="q">${r.fuentes} ${TORR(o.red)?'semillas':'fuentes'}</span>${o.red=='airdc'&&r.libre?'<span class="q">Libre</span>':''}${r.ya?'<span class="q">Ya la pidió antes</span>':''}</div>
@@ -1290,14 +1308,17 @@ function listaTodas(){const o=TODAS,out=[];
   const L=ordenRes(out);return ALBUM?L.sort((a,b)=>(a._falta||0)-(b._falta||0)):L}
 const slskRes=r=>Object.assign({},r,{red:'slsk',key:'slsk|'+r.u+'|'+r.fn,n:r.fn.split(/[\\/]/).pop(),dir:r.fn.split(/[\\/]/).slice(-2,-1)[0]||'',fuentes:1,libre:r.free});
 /* Mismo filtro y orden en Buscar y en la lupa: torrent sin semillas al final (casi nunca baja), luego por calidad */
-function ordenRes(rs){const muerto=r=>TORR(r.red)&&!(r.fuentes>0);return rs.filter(r=>!soloLL||esFlac(r)).sort((a,b)=>(muerto(a)-muerto(b))||porCalidad(a,b))}
+function ordenRes(rs){const ls=rs.filter(r=>!r.carpeta&&r.len>0).map(r=>r.len).sort((a,b)=>a-b),lm=ls.length?ls[ls.length>>1]:0;
+  for(const r of rs)if(!r.carpeta)r.lenRef=r.len>0?0:lm;
+  const muerto=r=>TORR(r.red)&&!(r.fuentes>0);return rs.filter(r=>pasaCal(r)).sort((a,b)=>(muerto(a)-muerto(b))||porCalidad(a,b))}
 function fuentesDe(r){if(r.red=='slsk')return r.libre||r.free?'libre':'cola '+(r.ql||0);if(TORR(r.red))return r.fuentes>0?`🌱 ${r.fuentes} semilla${r.fuentes==1?'':'s'}`:'sin semillas';return `${r.fuentes||0} fuente${r.fuentes==1?'':'s'}`}
-function estadoTodas(){if(!TODAS)return;const L=listaTodas().length;
-  $('#estadoBusq').textContent=`${L} resultado${L==1?'':'s'}${soloLL?' en FLAC/WAV':''} · `+Object.entries(TODAS.est).map(([r,e])=>`${NOMRED[r]||r}: ${e.txt=='listo'||e.n?e.n:''}${e.txt=='listo'?'':(e.n?' ':'')+e.txt}`).join(' · ')}
+function estadoTodas(){if(!TODAS)return;const L=listaTodas().length;let sb=0;
+  if(CAL=='b16'||CAL=='b24'){const c=CAL;CAL='ll';try{sb=sinBits(listaTodas())}finally{CAL=c}}
+  $('#estadoBusq').textContent=`${L} resultado${L==1?'':'s'}${calTx()}${sb?` (y ${sb} FLAC/WAV que no dicen los bits: salen en «FLAC/WAV»)`:''} · `+Object.entries(TODAS.est).map(([r,e])=>`${NOMRED[r]||r}: ${e.txt=='listo'||e.n?e.n:''}${e.txt=='listo'?'':(e.n?' ':'')+e.txt}`).join(' · ')}
 function durDe(r){if(r.len>0)return mm(Math.round(r.len));
   if(!r.carpeta&&r.br>0&&r.size>0&&!r.ll)return '~'+mm(Math.round(r.size*8/(r.br*1000)));return '—'}
-function calCorta(r){if(r.carpeta)return (TORR(r.red)?'Torrent':'Carpeta')+(esFlac(r)?' FLAC/WAV':'');
-  const e=(r.ext||'').toUpperCase();return r.ll?e+(r.bd?' '+r.bd+'/'+(r.sr?r.sr/1000:'?'):''):e+(r.br?' '+r.br:'')}
+function calCorta(r){const b=bitsDe(r);if(r.carpeta)return (TORR(r.red)?'Torrent':'Carpeta')+(esFlac(r)?' FLAC/WAV'+(b?' '+b+' bits':''):es320(r)?' MP3 320':'');
+  const e=(r.ext||'').toUpperCase();return r.ll?e+(r.bd?' '+r.bd+'/'+(r.sr?r.sr/1000:'?'):b?' '+b+' bits':''):e+(r.br?' '+r.br:es320(r)?' 320':'')}
 /* Al tocar un resultado se abren TODOS sus detalles */
 function detalle(r){const S=r.red=='slsk',T=TORR(r.red),fil=[];const add=(k,v)=>{if(v!==undefined&&v!==null&&v!=='')fil.push([k,v])};
   add('Nombre',r.n);add('Ruta completa',S?r.fn:'');add('Carpeta',r.dir);add('Red',NOMRED[r.red]||r.red);

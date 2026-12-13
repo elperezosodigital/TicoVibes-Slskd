@@ -5,7 +5,8 @@
 // Reglas (las mismas de la skill y del HANDOFF):
 // - Revisa Descargas (menos Movies y Series) y Soulseek Downloads (NUNCA "incomplete"). Las carpetas de
 //   qBittorrent, aMule y AirDC++ estan dentro de Descargas; sus incompletas no se tocan.
-// - Peliculas: Descargas\Movies\Titulo (Ano).mkv, sueltas. Series: Descargas\Series\Serie (Ano)\Season 01\Serie S01E01.mkv.
+// - Peliculas: C:\TicoVibes\recursos\Movies\Titulo (Ano).mkv, sueltas (Hernan, 12 dic: antes iban a Descargas\Movies;
+//   lo que quedo ahi tambien se pasa a recursos\Movies). Series: Descargas\Series\Serie (Ano)\Season 01\Serie S01E01.mkv.
 // - Musica: SOLO FLAC y WAV (lo demas queda en "Para revisar"). Music\Artista\Album (Ano)\NN - Titulo.flac + cover.jpg; sencillos en Music\Artista\Sencillos\Titulo.flac.
 //   Si no trae etiquetas suficientes, va a Music\_Nuevos tal como viene, para revisarla despues.
 // - Todo queda en C: (D: esta casi lleno). Nunca sobrescribe. Nunca borra archivos: solo carpetas que quedaron VACIAS.
@@ -27,7 +28,8 @@ const E = process.env;
 const HOME = E.USERPROFILE || os.homedir();
 const DESCARGAS = E.TV_DESCARGAS || path.join(HOME, 'Downloads');
 const SOULSEEK = E.TV_SOULSEEK || path.join(HOME, 'Documents', 'Soulseek Downloads');
-const PELIS = E.TV_PELIS || path.join(DESCARGAS, 'Movies');
+const PELIS = E.TV_PELIS || 'C:\\TicoVibes\\recursos\\Movies';
+const PELIS_VIEJA = E.TV_PELIS_VIEJA || path.join(DESCARGAS, 'Movies'); // donde iban antes; Ordenar las pasa a PELIS
 const SERIES = E.TV_SERIES || path.join(DESCARGAS, 'Series');
 const PELIS_D = E.TV_PELIS_D || 'D:\\Movies';
 const SERIES_D = E.TV_SERIES_D || 'D:\\Series';
@@ -49,7 +51,7 @@ const ORIGENES = [DESCARGAS, SOULSEEK];
 const FUERA = [PELIS, SERIES, path.join(SOULSEEK, 'incomplete'), path.join(DESCARGAS, 'qBittorrent', 'incompleto'), MUSIC, DUPS,
   path.join(DESCARGAS, '_No era esta')]; // lo que se aparto con "No era esta" en Descargas
 // Nunca se borran (aunque queden vacias)
-const FIJAS = [DESCARGAS, SOULSEEK, path.join(SOULSEEK, 'complete'), path.join(SOULSEEK, 'incomplete'), PELIS, SERIES,
+const FIJAS = [DESCARGAS, SOULSEEK, path.join(SOULSEEK, 'complete'), path.join(SOULSEEK, 'incomplete'), PELIS, PELIS_VIEJA, SERIES,
   path.join(DESCARGAS, 'qBittorrent'), path.join(DESCARGAS, 'qBittorrent', 'incompleto'), path.join(DESCARGAS, 'aMule'), path.join(DESCARGAS, 'AirDC++')];
 const DESTINOS = [PELIS, SERIES, MUSIC, DUPS];
 
@@ -81,7 +83,7 @@ const SOLO_MUSICA = [DESCARGAS];
 const EN_DESCARGAS = new Set(['album', 'sencillo', 'nuevo', 'duplicado', 'reemplazo', 'etiquetas', 'portada', 'pelicula', 'serie', 'subtitulo']);
 const soloMusica = r => SOLO_MUSICA.some(d => dentro(r, d));
 const ORIGENES_BASE = [...ORIGENES], FUERA_BASE = [...FUERA], FIJAS_BASE = [...FIJAS];
-const PROHIBIDAS = () => [MUSIC, DUPS, PELIS, SERIES, PELIS_D, SERIES_D, RESPALDO, ROOT];
+const PROHIBIDAS = () => [MUSIC, DUPS, PELIS, PELIS_VIEJA, SERIES, PELIS_D, SERIES_D, RESPALDO, ROOT];
 async function actualizarOrigenes() {
   let c = { listas: [], temp: [] }; try { c = await carpetasRedes() } catch {}
   const extra = [], temp = [];
@@ -516,7 +518,7 @@ function aPapelera(ruta) {
     { env: Object.assign({}, process.env, { TV_BORRAR: ruta }), windowsHide: true, timeout: 60e3 },
     async err => { if (await existe(ruta)) mal(new Error('no se pudo mandar a la Papelera' + (err ? ': ' + String(err.message).slice(0, 120) : ''))); else ok() })) }
 function corto(p) {
-  const raices = [[PELIS, 'Descargas\\Movies'], [SERIES, 'Descargas\\Series'], [NUEVOS, 'Music\\_Nuevos'], [MUSIC, 'Music'], [DUPS, '_Duplicados'],
+  const raices = [[PELIS, 'recursos\\Movies'], [PELIS_VIEJA, 'Descargas\\Movies'], [SERIES, 'Descargas\\Series'], [NUEVOS, 'Music\\_Nuevos'], [MUSIC, 'Music'], [DUPS, '_Duplicados'],
     [path.join(SOULSEEK, 'complete'), 'Soulseek'], [SOULSEEK, 'Soulseek'], [DESCARGAS, 'Descargas']];
   for (const [r, n] of raices) if (dentro(p, r)) { const rel = path.relative(r, p); return rel ? n + '\\' + rel.split(path.sep).join('\\') : n }
   return p; }

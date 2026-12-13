@@ -2,7 +2,7 @@
 // - GET /api/cine/titulos?q=<texto>
 //     busca la película o la serie en iTunes (tienda de EE. UU. y de México, para que sirva en inglés o en español)
 //     y devuelve {res: [{tipo: 'pelicula'|'serie', titulo, es, anio, poster, temporadas, ya, yaTemps}]}.
-//     "ya" dice si ya está en Películas o Series (Descargas\Movies, Descargas\Series, D:\Movies, D:\Series).
+//     "ya" dice si ya está en Películas o Series (recursos\Movies, Descargas\Movies, Descargas\Series, D:\Movies, D:\Series).
 // Solo mira. No baja nada: los torrents se buscan y se piden con /api/p2p (qBittorrent y Prowlarr), igual que en Buscar,
 // y cuando terminan, Ordenar los pasa a Películas o Series.
 'use strict';
@@ -10,7 +10,7 @@ const fsp = require('fs').promises, path = require('path'), os = require('os');
 const E = process.env;
 const HOME = E.USERPROFILE || os.homedir();
 const DESCARGAS = E.TV_DESCARGAS || path.join(HOME, 'Downloads');
-const PELIS = [E.TV_PELIS || path.join(DESCARGAS, 'Movies'), E.TV_PELIS_D || 'D:\\Movies'];
+const PELIS = [E.TV_PELIS || 'C:\\TicoVibes\\recursos\\Movies', E.TV_PELIS_VIEJA || path.join(DESCARGAS, 'Movies'), E.TV_PELIS_D || 'D:\\Movies'];
 const SERIES = [E.TV_SERIES || path.join(DESCARGAS, 'Series'), E.TV_SERIES_D || 'D:\\Series'];
 const ITUNES = E.TV_ITUNES || 'https://itunes.apple.com';
 const VID = /\.(mkv|mp4|avi|m4v|mov|ts|wmv)$/i;

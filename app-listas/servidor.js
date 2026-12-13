@@ -12,6 +12,8 @@ const ROOT = E.TV_ROOT || 'C:\\TicoVibes\\recursos\\soulseek-movil';
 const WWW = path.join(ROOT, 'www');
 const LISTAS = E.TV_LISTAS || 'C:\\TicoVibes\\recursos\\listas';
 const MUSIC = E.TV_MUSIC || 'C:\\TicoVibes\\recursos\\Music';
+// Otras carpetas de musica que tambien cuentan como "Ya está" (separadas por ;). Solo se leen, nunca se mueve nada ahi.
+const MUSICAS = [MUSIC, ...String(E.TV_MUSIC_MAS != null ? E.TV_MUSIC_MAS : 'T:\\Music').split(';').map(s => s.trim()).filter(Boolean)];
 const SLSKD = new URL(E.TV_SLSKD || 'http://localhost:5030');
 const PORT = +(E.TV_PORT || 8765);
 const USER = E.TV_SLSKD_USER || '', PASS = E.TV_SLSKD_PASS || '';
@@ -175,13 +177,16 @@ async function recorrer(dir, out) {
 async function biblioteca(nuevo) {
   if (lib && Date.now() - libT < (nuevo ? 0 : 60e3)) return lib;
   if (!libEnCurso) libEnCurso = (async () => {
-    const fsl = []; await recorrer(MUSIC, fsl);
+    // La musica puede estar en mas de un disco (Hernán, 13 dic: la tiene en T:\Music). Se leen todas las carpetas que existan, una sola vez cada una.
+    const raices = [], vistas = new Set();
+    for (const r of MUSICAS) { let real; try { real = (await fsp.realpath(r)).toLowerCase() } catch { continue } if (vistas.has(real)) continue; vistas.add(real); raices.push(r) }
     const items = [];
-    for (const f of fsl) { const rel = path.relative(MUSIC, f); const base = path.basename(f, path.extname(f)), carp = rel.split(/[\\/]/)[0];
+    for (const raiz of raices) { const fsl = []; await recorrer(raiz, fsl);
+    for (const f of fsl) { const rel = path.relative(raiz, f); const base = path.basename(f, path.extname(f)), carp = rel.split(/[\\/]/)[0];
       items.push({ a: carp, t: base.replace(/^\d{1,2}(-\d{1,2})? - /, '') });
       // En carpetas como _Nuevos el archivo suele llamarse "Artista - Título": tambien cuenta para ese artista
       const m = /^_/.test(carp) && /^(?:\d{1,3}\s*[-.]\s*)?(.+?)\s+[-–]\s+(.+)$/.exec(base.replace(/\{[^}]*\}|\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim());
-      if (m) items.push({ a: m[1], t: m[2] }); }
+      if (m) items.push({ a: m[1], t: m[2] }); } }
     lib = Buffer.from(JSON.stringify(items)); libT = Date.now();
   })().finally(() => { libEnCurso = null });
   await libEnCurso; return lib; }
@@ -263,7 +268,9 @@ srv.on('error', e => {
   log('SERVIDOR DETENIDO: ' + e.message); process.exit(1); });
 // La copia de prueba del boton Actualizar (TV_PRUEBA=1) escucha solo en 127.0.0.1: asi Windows no pregunta por el firewall.
 const HOST = E.TV_HOST || (E.TV_PRUEBA === '1' ? '127.0.0.1' : undefined);
-srv.listen(PORT, HOST, () => log(`Servidor iniciado en el puerto ${PORT} (Node ${process.version})`));
+srv.listen(PORT, HOST, () => { log(`Servidor iniciado en el puerto ${PORT} (Node ${process.version})`);
+  // Se lee la biblioteca de una vez (T:\Music es grande): asi la pagina no espera al abrir
+  const t0 = Date.now(); biblioteca().then(b => log(`Biblioteca leida: ${JSON.parse(b.toString('utf8')).length} canciones en ${Math.round((Date.now() - t0) / 1000)} s`)).catch(e => log('No pude leer la biblioteca: ' + e.message)) });
 
 // Un error inesperado se anota y el servidor sigue; servidor.ps1 lo vuelve a abrir si de verdad se cae.
 process.on('uncaughtException', e => log('Error inesperado: ' + (e && e.stack || e)));

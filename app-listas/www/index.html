@@ -1524,7 +1524,7 @@ function ordCurva(r){const d=r.curva?r:ORDCV[r.clave];
   else if(d.bits)lin.push(`Bits: usa ${d.bitsReales||d.bits} de ${d.bits}. Está bien.`);
   lin.push(hi?`Frecuencias: la línea roja es hasta donde llega el sonido (${ck.toFixed(1)} kHz). Este archivo dice ser de ${d.khz} kHz, así que debería tener sonido más allá de 22 kHz (la línea punteada). Si se acaba antes, es de CD subido.`
     :`Frecuencias: la línea roja es hasta donde llega el sonido (${ck.toFixed(1)} kHz). Un FLAC de verdad (de CD) suele llegar hasta 20–22 kHz. Uno hecho de un MP3 se corta de golpe, como un acantilado, entre 16 y 20 kHz. Si la curva baja de a poco, puede ser una grabación vieja y estar bien.`);
-  if(d.huecos!=null)lin.push(d.huecos>=1.5?`Huecos: entre 10 y 16 kHz hay momentos en que el sonido desaparece (${d.huecos} %). Eso lo deja un MP3 o AAC de pocos kbps; un FLAC real casi no tiene (menos de 0.5 %).`:`Huecos: casi no tiene (${d.huecos} %). Está bien.`);
+  if(d.huecos!=null)lin.push(d.huecos>5?`Huecos: entre 10 y 16 kHz hay momentos en que el sonido desaparece (${d.huecos} %). Eso lo deja un MP3 o AAC de pocos kbps; un FLAC real casi no tiene (menos de 0.5 %). Con más de 5 % se rechaza.`:d.huecos>=1.5?`Huecos: tiene algunos entre 10 y 16 kHz (${d.huecos} %). Con 5 % o menos pasa a la biblioteca.`:`Huecos: casi no tiene (${d.huecos} %). Está bien.`);
   lin.push('De oído casi no se nota: fíjese en estas pruebas.');
   return `<div class="cv">${svg}<div class="lee">Pase el dedo por el gráfico para ver cada frecuencia</div>${lin.map(t=>`<div class="exp">${esc(t)}</div>`).join('')}</div>`}
 function ordCvLeer(e){const sv=e.target.closest&&e.target.closest('svg[data-cv]');if(!sv)return;const d=JSON.parse(sv.dataset.cv),b=sv.getBoundingClientRect(),

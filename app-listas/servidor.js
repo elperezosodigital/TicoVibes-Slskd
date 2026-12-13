@@ -12,8 +12,17 @@ const ROOT = E.TV_ROOT || 'C:\\TicoVibes\\recursos\\soulseek-movil';
 const WWW = path.join(ROOT, 'www');
 const LISTAS = E.TV_LISTAS || 'C:\\TicoVibes\\recursos\\listas';
 const MUSIC = E.TV_MUSIC || 'C:\\TicoVibes\\recursos\\Music';
-// Otras carpetas de musica que tambien cuentan como "Ya está" (separadas por ;). Solo se leen, nunca se mueve nada ahi.
-const MUSICAS = [MUSIC, ...String(E.TV_MUSIC_MAS != null ? E.TV_MUSIC_MAS : 'T:\\Music').split(';').map(s => s.trim()).filter(Boolean)];
+// Las carpetas de musica son las de las bibliotecas de TicoVibes (pantalla "Bibliotecas", tipo Música), mas Music de siempre.
+// Hernán (13 dic): "deberia de leer las carpetas que tiene ticovibes como biblioteca". Solo se leen, nunca se mueve nada ahi.
+const BIBLIOTECAS_TV = E.TV_BIBLIOTECAS || 'C:\\TicoVibes\\data\\libraries.json';
+const MUSIC_MAS = String(E.TV_MUSIC_MAS || '').split(';').map(s => s.trim()).filter(Boolean);
+async function carpetasMusica() {
+  let tv = [];
+  try { const j = JSON.parse((await fsp.readFile(BIBLIOTECAS_TV, 'utf8')).replace(/^\uFEFF/, ''));
+    for (const l of (Array.isArray(j && j.list) ? j.list : [])) if (l && l.type === 'music') for (const p of (Array.isArray(l.paths) ? l.paths : [])) if (typeof p === 'string' && p.trim()) tv.push(p.trim()) }
+  catch (e) { const m = `No pude leer las bibliotecas de TicoVibes (${BIBLIOTECAS_TV}): ${e.message}`; if (m !== carpetasMusica.error) log(m); carpetasMusica.error = m; return [MUSIC, ...MUSIC_MAS] }
+  carpetasMusica.error = null;
+  return [...tv, MUSIC, ...MUSIC_MAS]; }
 const SLSKD = new URL(E.TV_SLSKD || 'http://localhost:5030');
 const PORT = +(E.TV_PORT || 8765);
 const USER = E.TV_SLSKD_USER || '', PASS = E.TV_SLSKD_PASS || '';
@@ -169,7 +178,7 @@ const explorar = require('./explorar')({ log, slskd, enviarJson: (...a) => envia
 
 /* ---------- biblioteca y listas ---------- */
 const EXT = new Set(['.flac', '.mp3', '.m4a', '.wav', '.aac', '.ogg', '.opus', '.aiff']);
-let lib = null, libT = 0, libEnCurso = null;
+let lib = null, libT = 0, libEnCurso = null, libRaices = null;
 async function recorrer(dir, out) {
   let ents; try { ents = await fsp.readdir(dir, { withFileTypes: true }) } catch { return }
   for (const e of ents) { const p = path.join(dir, e.name);
@@ -177,9 +186,9 @@ async function recorrer(dir, out) {
 async function biblioteca(nuevo) {
   if (lib && Date.now() - libT < (nuevo ? 0 : 60e3)) return lib;
   if (!libEnCurso) libEnCurso = (async () => {
-    // La musica puede estar en mas de un disco (Hernán, 13 dic: la tiene en T:\Music). Se leen todas las carpetas que existan, una sola vez cada una.
+    // Se leen todas las carpetas que existan, una sola vez cada una (aunque una sea enlace de otra).
     const raices = [], vistas = new Set();
-    for (const r of MUSICAS) { let real; try { real = (await fsp.realpath(r)).toLowerCase() } catch { continue } if (vistas.has(real)) continue; vistas.add(real); raices.push(r) }
+    for (const r of await carpetasMusica()) { let real; try { real = (await fsp.realpath(r)).toLowerCase() } catch { continue } if (vistas.has(real)) continue; vistas.add(real); raices.push(r) }
     const items = [];
     for (const raiz of raices) { const fsl = []; await recorrer(raiz, fsl);
     for (const f of fsl) { const rel = path.relative(raiz, f); const base = path.basename(f, path.extname(f)), carp = rel.split(/[\\/]/)[0];
@@ -187,6 +196,7 @@ async function biblioteca(nuevo) {
       // En carpetas como _Nuevos el archivo suele llamarse "Artista - Título": tambien cuenta para ese artista
       const m = /^_/.test(carp) && /^(?:\d{1,3}\s*[-.]\s*)?(.+?)\s+[-–]\s+(.+)$/.exec(base.replace(/\{[^}]*\}|\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim());
       if (m) items.push({ a: m[1], t: m[2] }); } }
+    const antes = libRaices; libRaices = raices.join(' | '); if (libRaices !== antes) log(`Biblioteca: leo ${libRaices || '(ninguna carpeta)'}`);
     lib = Buffer.from(JSON.stringify(items)); libT = Date.now();
   })().finally(() => { libEnCurso = null });
   await libEnCurso; return lib; }

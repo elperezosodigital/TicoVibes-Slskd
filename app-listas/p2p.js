@@ -41,7 +41,8 @@ function multipart(campos) {
   const partes = Object.entries(campos).map(([k, v]) => `--${lim}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`);
   return { body: Buffer.from(partes.join('') + `--${lim}--\r\n`), tipo: 'multipart/form-data; boundary=' + lim }; }
 class ErrorRed extends Error { constructor(m, code) { super(m); this.code = code } }
-const caido = (nombre, r) => new ErrorRed(r.code === 503 || r.code === 504 ? `${nombre} no responde (¿esta abierto?)` : r.code === 401 || r.code === 403 ? `${nombre} rechazo el usuario o la clave` : `${nombre} respondio con error ${r.code}`, r.code);
+// 503 = no se pudo conectar (programa cerrado o arrancando); 504 = se conecto pero tardo mas que el limite
+const caido = (nombre, r) => new ErrorRed(r.code === 503 ? `${nombre} no responde (¿esta abierto?)` : r.code === 504 ? `${nombre} tardo demasiado en contestar` : r.code === 401 || r.code === 403 ? `${nombre} rechazo el usuario o la clave` : `${nombre} respondio con error ${r.code}`, r.code);
 
 // Hash (btih) de un magnet, en hexadecimal. Si es un enlace de Prowlarr en este server (redirige al magnet), se pregunta a donde va.
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -280,8 +281,11 @@ const prowlarr = {
   async buscar(b) {
     b.estado = 'buscando';
     // 3000 = Audio, 2000 = Peliculas, 5000 = TV. Prowlarr contesta cuando terminan todos los indexadores (puede tardar).
-    const rs = await this.api('GET', '/search?' + form({ query: b.q, type: 'search', categories: CATS[b.cat || 'musica'].prowlarr, limit: 200 }), { espera: 100e3 });
-    b.res = this.normalizar(rs); },
+    // Todos a la vez tardan ~50 s (13 dic 2026, 271 resultados); se espera hasta 4 min. Si no conecta (recien encendido), se reintenta 2 veces.
+    const ruta = '/search?' + form({ query: b.q, type: 'search', categories: CATS[b.cat || 'musica'].prowlarr, limit: 200 });
+    for (let k = 0; ; k++) {
+      try { b.res = this.normalizar(await this.api('GET', ruta, { espera: 240e3 })); return }
+      catch (e) { if (!(e instanceof ErrorRed) || e.code !== 503 || k >= 2) throw e; await espera(15e3) } } },
   normalizar(rs) {
     const out = [];
     for (const r of rs || []) {

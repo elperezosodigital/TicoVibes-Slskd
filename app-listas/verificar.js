@@ -236,8 +236,22 @@ function analizar(ruta) {
   else if (info.khz >= 88 && cliff > 40) Object.assign(r, { veredicto: 'probable', motivo: `Posible falso hi-res: casi no hay sonido más allá de 22 kHz` });
   else if (e.huecos != null && e.huecos >= 1.5) Object.assign(r, { veredicto: 'probable', motivo: `Posible falso FLAC: tiene huecos entre 10 y 16 kHz como los que deja un MP3/AAC (${e.huecos} %)` });
   else r.veredicto = 'ok';
-  return r;
+  return decidirHuecos(r);
 }
+/* Hernan (13 dic): "las que tengan 5% o menos pasan a la biblioteca, las otras se rechazan".
+   Los posibles falsos FLAC por huecos entre 10 y 16 kHz ya no quedan en duda: hasta 5 % pasan como buenos y con mas de 5 %
+   son falso FLAC (lista Falsos Flac + Papelera, como los demas). Un corte seco dudoso que ademas tiene mas de 5 % de huecos
+   tambien es falso (dos senales de MP3/AAC). Se aplica a lo nuevo y a lo que ya estaba revisado en la cache. */
+const HUECOS_MAX = 5;
+function decidirHuecos(r) {
+  if (!r || r.veredicto !== 'probable' || r.huecos == null || !/^Posible falso FLAC/.test(r.motivo || '')) return r;
+  const h = r.huecos;
+  if (/tiene huecos entre 10 y 16 kHz/.test(r.motivo)) {
+    if (h > HUECOS_MAX) Object.assign(r, { veredicto: 'falso', motivo: `Falso FLAC: tiene huecos entre 10 y 16 kHz como los que deja un MP3/AAC (${h} %, más de ${HUECOS_MAX} %)` });
+    else { r.veredicto = 'ok'; r.motivo = `Pasa: pocos huecos entre 10 y 16 kHz (${h} %, ${HUECOS_MAX} % o menos)`; r.porHuecos = true } }
+  else if (h > HUECOS_MAX) { const m = /corte seco en ([\d.]+) kHz/.exec(r.motivo);
+    Object.assign(r, { veredicto: 'falso', motivo: `Falso FLAC: ${m ? `corte seco en ${m[1]} kHz` : 'corte seco'} y huecos entre 10 y 16 kHz (${h} %), como un MP3/AAC` }) }
+  return r; }
 
 if (!isMainThread) {
   parentPort.on('message', m => { let r; try { r = analizar(m.ruta) } catch (e) { r = { v: VERSION, veredicto: 'error', motivo: 'No pude leer el audio: ' + e.message } } parentPort.postMessage({ id: m.id, r }) });
@@ -256,7 +270,7 @@ let enDescargas = () => false, apartarRutas = null, quitarRech = async () => {},
 const lc = s => String(s).toLowerCase();
 const sinTilde = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 let DB = null;
-function cargar() { if (DB) return DB; try { DB = JSON.parse(fs.readFileSync(CACHE, 'utf8')) } catch { DB = {} } if (!DB.arch) DB.arch = {}; if (!DB.bien) DB.bien = {}; if (!DB.apartados) DB.apartados = []; if (!DB.reemplazos) DB.reemplazos = []; if (!DB.cambiados) DB.cambiados = []; if (!DB.falsos) DB.falsos = []; return DB }
+function cargar() { if (DB) return DB; try { DB = JSON.parse(fs.readFileSync(CACHE, 'utf8')) } catch { DB = {} } if (!DB.arch) DB.arch = {}; if (!DB.bien) DB.bien = {}; if (!DB.apartados) DB.apartados = []; if (!DB.reemplazos) DB.reemplazos = []; if (!DB.cambiados) DB.cambiados = []; if (!DB.falsos) DB.falsos = []; for (const r of Object.values(DB.arch)) decidirHuecos(r); return DB }
 let guardarT = null;
 function guardar() { clearTimeout(guardarT); guardarT = setTimeout(async () => { try { const tmp = CACHE + '.tmp'; await fsp.writeFile(tmp, JSON.stringify(DB), 'utf8'); await fsp.rename(tmp, CACHE) } catch (e) { log('Revisar, no se pudo guardar: ' + e.message) } }, 2000) }
 const claveDe = (p, st) => `${lc(path.resolve(p))}|${st.size}|${Math.round(st.mtimeMs)}`;

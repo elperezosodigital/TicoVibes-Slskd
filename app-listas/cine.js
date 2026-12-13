@@ -2,7 +2,7 @@
 // - GET /api/cine/titulos?q=<texto>
 //     busca la película o la serie en iTunes (tienda de EE. UU. y de México, para que sirva en inglés o en español)
 //     y devuelve {res: [{tipo: 'pelicula'|'serie', titulo, es, anio, poster, temporadas, ya, yaTemps}]}.
-//     "ya" dice si ya está en Películas o Series (recursos\Movies, Descargas\Movies, Descargas\Series, D:\Movies, D:\Series).
+//     "ya" dice si ya está en Películas o Series: las bibliotecas de TicoVibes (data\libraries.json) y recursos\Movies, Descargas\Movies, Descargas\Series, D:\Movies, D:\Series.
 // Solo mira. No baja nada: los torrents se buscan y se piden con /api/p2p (qBittorrent y Prowlarr), igual que en Buscar,
 // y cuando terminan, Ordenar los pasa a Películas o Series.
 'use strict';
@@ -12,6 +12,17 @@ const HOME = E.USERPROFILE || os.homedir();
 const DESCARGAS = E.TV_DESCARGAS || path.join(HOME, 'Downloads');
 const PELIS = [E.TV_PELIS || 'C:\\TicoVibes\\recursos\\Movies', E.TV_PELIS_VIEJA || path.join(DESCARGAS, 'Movies'), E.TV_PELIS_D || 'D:\\Movies'];
 const SERIES = [E.TV_SERIES || path.join(DESCARGAS, 'Series'), E.TV_SERIES_D || 'D:\\Series'];
+// Ademas, las carpetas de las bibliotecas de TicoVibes (pantalla "Bibliotecas"): tipo Películas y tipo Series (Hernán, 13 dic).
+const BIBLIOTECAS_TV = E.TV_BIBLIOTECAS || 'C:\\TicoVibes\\data\\libraries.json';
+let bibError = null;
+async function carpetasTV() {
+  const r = { movies: [], shows: [] };
+  try { const j = JSON.parse((await fsp.readFile(BIBLIOTECAS_TV, 'utf8')).replace(/^\uFEFF/, ''));
+    for (const l of (Array.isArray(j && j.list) ? j.list : [])) if (l && r[l.type]) for (const p of (Array.isArray(l.paths) ? l.paths : [])) if (typeof p === 'string' && p.trim()) r[l.type].push(p.trim());
+    bibError = null }
+  catch (e) { const m = `Cine: no pude leer las bibliotecas de TicoVibes (${BIBLIOTECAS_TV}): ${e.message}`; if (m !== bibError) log(m); bibError = m }
+  return r; }
+const sinRepetir = l => { const v = new Set(); return l.filter(d => { const k = path.resolve(d).toLowerCase(); if (v.has(k)) return false; v.add(k); return true }) };
 const ITUNES = E.TV_ITUNES || 'https://itunes.apple.com';
 const VID = /\.(mkv|mp4|avi|m4v|mov|ts|wmv)$/i;
 
@@ -27,11 +38,12 @@ async function nombres(dir) { try { return await fsp.readdir(dir, { withFileType
 async function biblioteca() {
   if (bib && Date.now() - bibT < 60e3) return bib;
   const pelis = new Map(), series = new Map();   // norm(titulo) -> [años] ; norm(serie) -> Set(temporadas)
-  for (const d of PELIS) for (const e of await nombres(d)) {
+  const tv = await carpetasTV(), dPelis = sinRepetir([...tv.movies, ...PELIS]), dSeries = sinRepetir([...tv.shows, ...SERIES]);
+  for (const d of dPelis) for (const e of await nombres(d)) {
     if (!e.isDirectory() && !VID.test(e.name)) continue;
     const n = e.isDirectory() ? e.name : e.name.replace(/\.[^.]+$/, ''), k = norm(sinAnio(n));
     if (!k) continue; if (!pelis.has(k)) pelis.set(k, []); pelis.get(k).push(anioDe(n)); }
-  for (const d of SERIES) for (const e of await nombres(d)) {
+  for (const d of dSeries) for (const e of await nombres(d)) {
     if (!e.isDirectory()) continue;
     const k = norm(sinAnio(e.name)); if (!k) continue;
     const ts = series.get(k) || new Set(); series.set(k, ts);

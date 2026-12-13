@@ -167,7 +167,10 @@ async function ubicar(items) {
     out.push({ k: it.k, lugar, archivos: ps.length, nombre: ps.map(x => path.basename(x)).join(' · ').slice(0, 300), carpeta: dirs.map(corto).join(' · ').slice(0, 300) }); }
   return out; }
 
-/* ---------- "No era esta": apartar (nunca borrar) ---------- */
+/* ---------- "No era esta": a la Papelera de Windows ----------
+   Hernan (13 dic): "no quiero carpetas extras... lo que no sirve a la papelera". Ya no se crea Descargas\_No era esta: el archivo
+   va a la Papelera (de ahi se recupera) y queda anotado en rechazados.json para avisar en Buscar. Sin Papelera (pruebas), se aparta como antes. */
+let papelera = null;
 async function libre(dest) { if (!(await existe(dest))) return dest; const e = path.extname(dest), b = dest.slice(0, -e.length || undefined);
   for (let i = 2; i < 1000; i++) { const x = `${b} (${i})${e}`; if (!(await existe(x))) return x } throw new Error('demasiados con ese nombre') }
 async function apartar(ids, info) {
@@ -180,6 +183,10 @@ async function apartar(ids, info) {
       const tam = (await fsp.stat(p)).size;
       // se conserva la carpeta del album o torrent (si venia en una), para que no se mezclen
       const padre = path.dirname(p), fija = FIJAS.some(f => mismo(f, padre)) || RAICES.some(f => mismo(f, padre));
+      if (papelera) {
+        await papelera(p);
+        IDS.delete(id); padres.add(padre); r.movidos.push({ de: corto(p), a: 'Papelera de Windows' }); anotar.push({ n: path.basename(p), size: tam }); rutas.push({ de: p, a: null });
+        log(`No era esta: ${p} -> Papelera`); continue; }
       const dir = fija ? NOERA : path.join(NOERA, path.basename(padre));
       await fsp.mkdir(dir, { recursive: true });
       const dest = await libre(path.join(dir, path.basename(p)));
@@ -243,6 +250,24 @@ async function enNoEra() {
         out.push({ n: e.name.replace(/ \(\d{1,3}\)(\.[^.]+)$/, '$1'), size: st.size, fecha: st.mtime.toISOString(), carpeta: true }) } catch {} } } }
   await ir(NOERA, 0); EN_NOERA = out; EN_NOERA_T = Date.now(); return out; }
 let deVerificar = () => [];
+/* Lo que quedo de antes en Descargas\_No era esta: se anota (para que Buscar siga avisando) y va a la Papelera. Despues se borra la carpeta vacia. */
+async function vaciarNoEra() {
+  if (!papelera || !(await existe(NOERA))) return 0;
+  const j = await leerRech(), vistos = new Set(j.lista.map(x => clv(x.n) + '|' + (+x.size || 0))); let n = 0;
+  async function ir(d, prof) { if (prof > 6) return; let es; try { es = await fsp.readdir(d, { withFileTypes: true }) } catch { return }
+    for (const e of es) { const p = path.join(d, e.name);
+      if (e.isDirectory()) { await ir(p, prof + 1); continue }
+      if (!e.isFile()) continue;
+      try { const st = await fsp.stat(p), nom = e.name.replace(/ \(\d{1,3}\)(\.[^.]+)$/, '$1');
+        if (AUD.has(lc(path.extname(e.name))) && !vistos.has(clv(nom) + '|' + st.size)) await anotarRechazo([{ n: nom, size: st.size }], { motivo: 'cancion', auto: true, detalle: 'Estaba en Descargas\\_No era esta; se mandó a la Papelera' });
+        await papelera(p); n++ } catch (e) { log(`No era esta: no se pudo mandar a la Papelera ${p}: ${e.message}`) } } }
+  await ir(NOERA, 0);
+  // carpetas vacias, de adentro hacia afuera, y al final la misma _No era esta
+  async function vacias(d) { let es; try { es = await fsp.readdir(d, { withFileTypes: true }) } catch { return }
+    for (const e of es) if (e.isDirectory()) await vacias(path.join(d, e.name));
+    try { if (!(await fsp.readdir(d)).length) await fsp.rmdir(d) } catch {} }
+  await vacias(NOERA);
+  EN_NOERA = null; if (n) log(`No era esta: ${n} archivo(s) de antes a la Papelera`); return n; }
 async function rechazados() {
   const j = await leerRech(), q = new Set(j.quitados.map(x => clv(x.n) + '|' + (+x.size || 0)));
   const vistos = new Set(j.lista.map(x => clv(x.n) + '|' + (+x.size || 0)));
@@ -307,4 +332,5 @@ module.exports = function (o) { if (o && o.log) log = o.log; if (o && o.etiqueta
     // para verificar.js (revision automatica)
     raices: async () => { await actualizarRaices(); return [...RAICES] }, idDe, permitido: p => permitido(p), enDescargas: p => enDescargas(p),
     apartarRutas: async (rutas, info) => apartar(rutas.map(idDe), info), quitarRech,
-    anotar: anotarRechazo, limpiarVacias: async ds => limpiarVacias(new Set(ds)), usarVerificar: f => { deVerificar = f } }; };
+    anotar: anotarRechazo, limpiarVacias: async ds => limpiarVacias(new Set(ds)), usarVerificar: f => { deVerificar = f },
+    usarPapelera: f => { papelera = f }, vaciarNoEra }; };

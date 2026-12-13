@@ -8,8 +8,9 @@
 // - Las descargas nuevas se revisan solas cada 10 minutos; la biblioteca solo cuando se pide.
 // - Falso FLAC (viene de un MP3/AAC) en Descargas: la cancion se agrega SOLA a la lista "Falsos Flac" (para volver a bajarla)
 //   y el archivo se borra (a la Papelera de Windows). Queda anotado para avisar en Buscar si vuelve a salir. (Hernan, 12 dic)
-// - Lo demas que esta claro (falso hi-res de CD, falso 24 bits, o la duracion no es la de esa cancion) y esta en Descargas se
-//   aparta SOLO a Descargas\_No era esta (nunca se borra) y queda anotado para avisar en Buscar. Lo dudoso solo se avisa.
+// - Falso hi-res o falso 24 bits: igual que un falso FLAC (lista "Falsos Flac" y a la Papelera). La duracion no es la de esa
+//   cancion: a la Papelera y anotado para avisar en Buscar (la cancion vuelve a Faltan). Lo dudoso solo se avisa.
+//   Hernan (13 dic): "no quiero carpetas extras": ya no se usa Descargas\_No era esta; lo que habia ahi va a la Papelera.
 //   En la biblioteca nunca se mueve nada: solo se avisa.
 // - GET  /api/verificar/estado              avance, lo apartado solo y lo dudoso
 // - POST /api/verificar/revisar {donde}     donde = 'descargas' | 'biblioteca'
@@ -17,7 +18,7 @@
 // - POST /api/verificar/reemplazar {clave|i}   buscar otra version: cuando baje una buena, el falso va solo a la Papelera
 // - POST /api/verificar/reemplazar/cancelar {i}
 // - POST /api/verificar/varias {claves, accion}  pasar (marcar buenas) o rechazar varias dudosas (un posible falso FLAC
-//        rechazado va a la lista "Falsos Flac" y se borra; lo demas se aparta a _No era esta)
+//        rechazado va a la lista "Falsos Flac" y se borra; lo demas va a la Papelera)
 // - POST /api/verificar/devolver {i}        devuelve a su lugar algo que se aparto solo (y deja de marcarlo)
 // - Ordenar llama a revisarUna() con cada cancion antes de pasarla a la biblioteca: lo falso o dudoso no pasa.
 'use strict';
@@ -265,12 +266,13 @@ const ITUNES = E.TV_ITUNES || 'https://itunes.apple.com', DEEZER = E.TV_DEEZER |
 const CACHE = path.join(ROOT, 'verificar.json');
 const AUD = new Set(['.flac', '.wav']);
 let log = () => {}, etiquetas = async () => ({}), jsonWeb = async () => null, raices = async () => [], idDe = () => '', permitido = () => true;
+let vaciarNoEra = async () => 0;
 let enDescargas = () => false, apartarRutas = null, quitarRech = async () => {}, papelera = null, anotar = null, limpiarVacias = async () => {}, listasDir = '';
 
 const lc = s => String(s).toLowerCase();
 const sinTilde = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 let DB = null;
-function cargar() { if (DB) return DB; try { DB = JSON.parse(fs.readFileSync(CACHE, 'utf8')) } catch { DB = {} } if (!DB.arch) DB.arch = {}; if (!DB.bien) DB.bien = {}; if (!DB.apartados) DB.apartados = []; if (!DB.reemplazos) DB.reemplazos = []; if (!DB.cambiados) DB.cambiados = []; if (!DB.falsos) DB.falsos = []; for (const r of Object.values(DB.arch)) decidirHuecos(r); return DB }
+function cargar() { if (DB) return DB; try { DB = JSON.parse(fs.readFileSync(CACHE, 'utf8')) } catch { DB = {} } if (!DB.arch) DB.arch = {}; if (!DB.bien) DB.bien = {}; if (!DB.apartados) DB.apartados = []; if (!DB.reemplazos) DB.reemplazos = []; if (!DB.cambiados) DB.cambiados = []; if (!DB.falsos) DB.falsos = []; if (!DB.borrados) DB.borrados = []; for (const r of Object.values(DB.arch)) decidirHuecos(r); return DB }
 let guardarT = null;
 function guardar() { clearTimeout(guardarT); guardarT = setTimeout(async () => { try { const tmp = CACHE + '.tmp'; await fsp.writeFile(tmp, JSON.stringify(DB), 'utf8'); await fsp.rename(tmp, CACHE) } catch (e) { log('Revisar, no se pudo guardar: ' + e.message) } }, 2000) }
 const claveDe = (p, st) => `${lc(path.resolve(p))}|${st.size}|${Math.round(st.mtimeMs)}`;
@@ -324,7 +326,7 @@ async function revisar(donde) {
   if (estado.trabajando) { pedido = donde === 'biblioteca' ? 'biblioteca' : pedido || donde; return }
   estado.trabajando = true; estado.donde = donde; estado.hechos = 0; estado.total = 0;
   try {
-    if (donde !== 'biblioteca') await pasarApartados();
+    if (donde !== 'biblioteca') { await pasarApartados(); try { await vaciarNoEra() } catch (e) { log('Revisar, _No era esta: ' + e.message) } }
     const db = cargar(), dirs = donde === 'biblioteca' ? [MUSIC] : await raices();
     const ps = await listar(dirs); estado.total = ps.length; const vivos = new Set();
     for (const p of ps) {
@@ -376,6 +378,10 @@ async function apartarSolo(p, k, r, usted) {
     const x = await apartarRutas([p], { motivo: falso ? 'falso' : 'cancion', auto: !usted, detalle, n: path.basename(p), size: r.size,
       cancion: r.web ? `${r.web.artista} – ${r.web.titulo}` : '' });
     const m = x.rutas && x.rutas[0]; if (!m) { log(`Revisar: no se pudo apartar ${p}: ${(x.errores[0] || {}).error || '?'}`); return false }
+    if (!m.a) { // se fue a la Papelera (Hernan, 13 dic: nada de _No era esta)
+      const db = cargar(); for (const [kk, a] of Object.entries(db.arch)) if (lc(a.p) === lc(p)) delete db.arch[kk];
+      db.borrados.unshift({ nombre: path.basename(p), motivo: detalle, cancion: r.web ? `${r.web.artista} – ${r.web.titulo}` : '', fecha: new Date().toISOString() }); db.borrados = db.borrados.slice(0, 200);
+      guardar(); log(`Revisar: a la Papelera ${usted ? 'por usted' : 'solo'} ${p} (${detalle})`); return true }
     r.apartado = m.a; cargar().apartados.unshift({ de: m.de, a: m.a, clave: k, nombre: path.basename(p), size: r.size, motivo: detalle, fecha: new Date().toISOString() });
     DB.apartados = DB.apartados.slice(0, 500); guardar(); log(`Revisar: apartado ${usted ? 'por usted' : 'solo'} ${p} -> ${m.a} (${detalle})`); return true;
   } catch (e) { log(`Revisar: error al apartar ${p}: ${e.message}`); return false } }
@@ -386,7 +392,7 @@ async function apartarSolo(p, k, r, usted) {
    Papelera de Windows (de ahi se puede recuperar) y queda anotado en rechazados para que Buscar avise si vuelve a salir.
    Si no se sabe de que cancion es o no se puede borrar, se aparta a _No era esta como antes. */
 const LISTA_FALSOS = 'Falsos Flac';
-const esFalsoFlac = (r, usted) => !!r && !r.durMal && (r.veredicto === 'falso' || !!usted && r.veredicto === 'probable' && /^Posible falso FLAC/.test(r.motivo || ''));
+const esFalsoFlac = (r, usted) => !!r && !r.durMal && (r.veredicto === 'falso' || r.veredicto === 'hires' || !!usted && r.veredicto === 'probable' && /^Posible falso FLAC/.test(r.motivo || ''));
 let colaL = Promise.resolve();
 function enCola(f) { const x = colaL.then(f); colaL = x.catch(() => {}); return x }
 function agregarALista(c) { return enCola(async () => {
@@ -424,8 +430,14 @@ const MOTIVO_FALSO = /^(Usted la rechazó: )?(Falso FLAC|Falso hi-res: .*viene d
 async function pasarApartados() {
   const db = cargar();
   for (const x of db.apartados.slice()) {
-    if (!MOTIVO_FALSO.test(x.motivo || '') || /No parece la canción/.test(x.motivo || '')) continue;
-    try { await fsp.access(x.a) } catch { continue }
+    try { await fsp.access(x.a) } catch { const i = db.apartados.indexOf(x); if (i >= 0) db.apartados.splice(i, 1); guardar(); continue }
+    // Hernan (13 dic): lo que no sirve va a la Papelera. Lo que no es falso FLAC (no era la cancion) tambien sale de _No era esta.
+    if (!MOTIVO_FALSO.test(x.motivo || '') || /No parece la canción/.test(x.motivo || '')) {
+      if (!papelera) continue;
+      try { await papelera(x.a); const i = db.apartados.indexOf(x); if (i >= 0) db.apartados.splice(i, 1);
+        db.borrados.unshift({ nombre: x.nombre, motivo: x.motivo || '', fecha: new Date().toISOString() }); db.borrados = db.borrados.slice(0, 200); guardar();
+        log(`Revisar: de _No era esta a la Papelera ${x.a}`) } catch (e) { log(`Revisar: no se pudo mandar a la Papelera ${x.a}: ${e.message}`) }
+      continue }
     const r = { veredicto: 'falso', motivo: String(x.motivo).replace(/^Usted la rechazó: /, ''), web: (db.arch[x.clave] || {}).web };
     try { if (await aFalsosFlac(x.a, r, /^Usted/.test(x.motivo))) { const i = db.apartados.indexOf(x); if (i >= 0) db.apartados.splice(i, 1); guardar() } }
     catch (e) { log(`Revisar: no se pudo pasar a Falsos Flac ${x.a}: ${e.message}`) } } }
@@ -514,7 +526,7 @@ async function atender(req, res, u) {
       return enviarJson(res, 200, Object.assign({}, estado, { sospechosos: sospechosos(), revisados: Object.keys(db.arch).length,
         apartados: db.apartados.slice(0, 100).map((x, i) => ({ i, nombre: x.nombre, motivo: x.motivo, fecha: x.fecha, size: x.size, buscando: db.reemplazos.some(r => lc(r.falso) === lc(x.a)) })),
         reemplazos: db.reemplazos.map((x, i) => ({ i, nombre: x.nombre, artista: x.artista, titulo: x.titulo, fecha: new Date(x.fecha).toISOString() })),
-        cambiados: db.cambiados.slice(0, 20), lista: LISTA_FALSOS, falsos: db.falsos.slice(0, 30) })) }
+        cambiados: db.cambiados.slice(0, 20), lista: LISTA_FALSOS, falsos: db.falsos.slice(0, 30), borrados: db.borrados.slice(0, 30) })) }
     if (p === '/api/verificar/revisar' && m === 'POST') { const b = await cuerpo(req) || {}; revisar(b.donde === 'biblioteca' ? 'biblioteca' : 'descargas'); return enviarJson(res, 200, { ok: true }) }
     if (p === '/api/verificar/devolver' && m === 'POST') { if (req.headers['x-ticovibes'] !== '1') return enviarJson(res, 403, { error: 'falta confirmar' });
       const b = await cuerpo(req) || {}; const r = await devolver(+b.i); return enviarJson(res, r.code, r.obj) }
@@ -539,6 +551,7 @@ module.exports = function (o) {
   if (o && o.log) log = o.log; if (o && o.etiquetas) etiquetas = o.etiquetas; if (o && o.jsonWeb) jsonWeb = o.jsonWeb;
   if (o && o.raices) raices = o.raices; if (o && o.idDe) idDe = o.idDe; if (o && o.permitido) permitido = o.permitido;
   if (o && o.enDescargas) enDescargas = o.enDescargas; if (o && o.apartarRutas) apartarRutas = o.apartarRutas; if (o && o.quitarRech) quitarRech = o.quitarRech; if (o && o.papelera) papelera = o.papelera;
+  if (o && o.vaciarNoEra) vaciarNoEra = o.vaciarNoEra;
   if (o && o.anotar) anotar = o.anotar; if (o && o.limpiarVacias) limpiarVacias = o.limpiarVacias; if (o && o.listas) listasDir = o.listas;
   // las descargas nuevas se revisan solas: al minuto de arrancar y despues cada 10 minutos
   if (!E.TV_SIN_REVISAR) { setTimeout(() => revisar('descargas'), 60e3).unref(); setInterval(() => revisar('descargas'), 10 * 60e3).unref() }

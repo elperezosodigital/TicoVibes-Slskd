@@ -43,7 +43,8 @@ function log(m) { const d = new Date(), p = n => String(n).padStart(2, '0');
 // Otras redes (AirDC++, qBittorrent, aMule): todo vive en p2p.js, bajo /api/p2p/
 const p2p = require('./p2p')({ log });
 // Ordenar descargas (como la skill ordenar-descargas-ticovibes): todo vive en ordenar.js, bajo /api/ordenar/
-const ordenar = require('./ordenar')({ log, carpetas: p2p.carpetas });
+// La biblioteca de musica de Ordenar: la de TicoVibes (libraries.json), la misma que lee Listas
+const ordenar = require('./ordenar')({ log, carpetas: p2p.carpetas, bibliotecas: () => carpetasMusica() });
 // Escuchar lo bajado y apartar lo que no era: escuchar.js, bajo /api/escuchar/
 // Portadas de las canciones de las listas (Deezer / iTunes): portadas.js, bajo /api/portada
 const portadas = require('./portadas')({ log, jsonWeb: ordenar.jsonWeb });
@@ -59,10 +60,14 @@ const actualizar = require('./actualizar')({ log });
 // Revision automatica de lo bajado (falsos FLAC, canciones equivocadas): verificar.js, bajo /api/verificar/
 const verificar = require('./verificar')({ log, etiquetas: ordenar.etiquetas, jsonWeb: ordenar.jsonWeb, raices: escuchar.raices, idDe: escuchar.idDe,
   permitido: escuchar.permitido, enDescargas: escuchar.enDescargas, apartarRutas: escuchar.apartarRutas, quitarRech: escuchar.quitarRech, papelera: ordenar.aPapelera,
-  anotar: escuchar.anotar, limpiarVacias: escuchar.limpiarVacias, listas: LISTAS });
+  anotar: escuchar.anotar, limpiarVacias: escuchar.limpiarVacias, vaciarNoEra: escuchar.vaciarNoEra, listas: LISTAS });
 escuchar.usarVerificar(verificar.paraBuscar);
+// Lo que se rechaza va a la Papelera de Windows (Hernán, 13 dic: nada de Descargas\_No era esta)
+escuchar.usarPapelera(ordenar.aPapelera);
 // Ordenar revisa cada cancion con verificar.js antes de pasarla a la biblioteca (lo falso o dudoso no pasa)
 ordenar.usarVerificar(verificar.revisarUna, () => verificar.revisar('descargas'));
+// Ordenar reconoce por el audio (Shazam) lo que no trae etiquetas ni un nombre que se encuentre (Hernán, 13 dic)
+ordenar.usarReconocer(async p => identificar.reconocer(verificar.pcmParaReconocer(p)));
 
 /* ---------- hablar con slskd ---------- */
 let token = null, loginEnCurso = null;

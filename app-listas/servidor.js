@@ -66,6 +66,8 @@ escuchar.usarVerificar(verificar.paraBuscar);
 escuchar.usarPapelera(ordenar.aPapelera);
 // Ordenar revisa cada cancion con verificar.js antes de pasarla a la biblioteca (lo falso o dudoso no pasa)
 ordenar.usarVerificar(verificar.revisarUna, () => verificar.revisar('descargas'));
+// Ordenar reconoce por el audio (Shazam) lo que no trae etiquetas ni un nombre que se encuentre (Hernán, 13 dic)
+ordenar.usarReconocer(async p => identificar.reconocer(verificar.pcmParaReconocer(p)));
 
 /* ---------- hablar con slskd ---------- */
 let token = null, loginEnCurso = null;

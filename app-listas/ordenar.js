@@ -15,7 +15,8 @@
 // - No se crean carpetas aparte: nada de _Nuevos, _Duplicados ni _No era esta. Lo que no sirve va a la Papelera de Windows:
 //   duplicados (identicos o con peor calidad), MP3/AAC bajados por Soulseek o las redes, falsos FLAC (y a la lista Falsos Flac),
 //   la cancion equivocada, y los restos (.nfo, .txt, imagenes sueltas) de las carpetas de descarga que quedaron sin musica.
-//   Lo que no se sabe que es (sin etiquetas y sin nombre "Artista - Titulo" que se encuentre en iTunes/Deezer) se queda donde esta.
+//   Sin etiquetas: primero el nombre "Artista - Titulo" (iTunes/Deezer); si no, se reconoce el audio con Shazam (hasta 20 por vuelta)
+//   y se le escriben titulo, artista y ano. Solo lo que ni asi se sabe que es se queda donde esta (Hernan: nunca a la Papelera).
 // - En la biblioteca: carpetas del mismo artista con nombre parecido ("Ha Ash" / "Ha-Ash", "Rosalia" / "ROSALIA") se juntan en una,
 //   igual los albumes repetidos ("OASIS" / "OASIS (2019)") y "Singles" -> "Sencillos". Una carpeta "A, B, C" va al artista principal.
 //   Lo que quedo en "_Nuevos" o en "Various Artists" / "Unknown Artist" se vuelve a ubicar por sus etiquetas.
@@ -81,6 +82,8 @@ const VIGENCIA = 30 * 60e3;        // un plan sirve por 30 minutos; despues hay 
 let log = () => {};
 // Revision del audio de verificar.js (falsos FLAC, cancion equivocada): la conecta servidor.js con usarVerificar
 let verificarUna = null, verificarAhora = null;
+// Reconocer una cancion por el audio (Shazam): la conecta servidor.js con usarReconocer. Hasta 20 por vuelta.
+let reconocerArchivo = null; const MAX_RECONOCER = 20;
 const PRESUPUESTO_REVISION = 150e3; // en un plan se analizan canciones nuevas hasta 150 s; las demas esperan a la proxima vuelta
 const lc = s => String(s).toLowerCase();
 const mismo = (a, b) => lc(path.resolve(a)) === lc(path.resolve(b));
@@ -759,28 +762,39 @@ async function armarPlan() {
     if (dirsConVideo.has(lc(dir))) { revisar.push(`Audio junto a un video (no se tocó): ${corto(dir)}`); continue }
     // La biblioteca es solo FLAC y WAV. Un MP3/M4A... de Soulseek o de las redes no sirve: a la Papelera (la canción vuelve a Faltan)
     for (const f of aud) { if (f.ext !== '.flac' && f.ext !== '.wav') { lossy.push(f); continue }
-      canciones.push({ f, t: await etiquetas(f.ruta), suelto: esFija(dir) }) } }
+      const t = await etiquetas(f.ruta); canciones.push({ f, t, t0: t, suelto: esFija(dir) }) } }
   for (const f of lossy) {
     if (enRedes(f.ruta)) agrega('noflac', f, f.ruta + '#papelera', `es ${f.ext.slice(1).toUpperCase()}: la biblioteca es solo FLAC y WAV`, 'No son FLAC ni WAV');
     else revisar.push(`No es FLAC ni WAV (${f.ext.slice(1).toUpperCase()}); está fuera de las carpetas de descargas, no se tocó: ${corto(f.ruta)}`) }
   // ---- 3) LO QUE QUEDO MAL UBICADO EN LA BIBLIOTECA: _Nuevos (de antes), "Various Artists", "Unknown Artist"... se ubica por sus etiquetas ----
   for (const d of [NUEVOS, ...basura.map(n => path.join(MUSIC, n))]) {
     for (const f of await listarTodo(d)) { if (f.ext !== '.flac' && f.ext !== '.wav') continue;
-      canciones.push({ f, t: await etiquetas(f.ruta), suelto: mismo(f.dir, d) || mismo(f.dir, NUEVOS), deBib: true }) } }
+      const t = await etiquetas(f.ruta); canciones.push({ f, t, t0: t, suelto: mismo(f.dir, d) || mismo(f.dir, NUEVOS), deBib: true }) } }
   // ---- SIN ETIQUETAS (casi siempre WAV de aMule/qBittorrent): se lee "Artista - Título" del nombre del archivo
   // y se confirma en iTunes/Deezer. Si no se puede confirmar, va a la carpeta del artista solo si esa carpeta ya existe.
-  let consultasNombre = 0; const porCarpeta = new Map(); for (const c of canciones) porCarpeta.set(lc(c.f.dir), (porCarpeta.get(lc(c.f.dir)) || 0) + 1);
+  let consultasNombre = 0, reconocidos = 0; const porCarpeta = new Map(); for (const c of canciones) porCarpeta.set(lc(c.f.dir), (porCarpeta.get(lc(c.f.dir)) || 0) + 1);
   for (const c of canciones) {
     if (c.t.title && (c.t.artist || c.t.albumartist)) continue;
-    if (!c.suelto && porCarpeta.get(lc(c.f.dir)) > 2) continue; // un album entero sin etiquetas no se adivina
-    const g = delNombre(c.f.nombre); if (!g) continue;
+    const g = delNombre(c.f.nombre);
     let ok = null;
-    if (consultasNombre < MAX_BUSQ) { consultasNombre++; ok = await datosSencillo(g.artista, g.titulo).catch(() => null) }
+    if (g && consultasNombre < MAX_BUSQ) { consultasNombre++; ok = await datosSencillo(g.artista, g.titulo).catch(() => null) }
     if (ok) { c.t = Object.assign({}, c.t, { artist: ok.artista, title: ok.titulo, year: c.t.year || ok.anio || g.anio, album: c.t.album || '' });
-      c.adivinado = `sin etiquetas: por el nombre del archivo, confirmado en ${ok.fuente}` }
-    else if (artistas.has(claveArt(g.artista))) { c.t = Object.assign({}, c.t, { artist: g.artista, title: g.titulo, year: c.t.year || g.anio });
-      c.adivinado = 'sin etiquetas: por el nombre del archivo (no se pudo confirmar en internet)' }
-    else c.pareceSer = `${g.artista} – ${g.titulo}`; }
+      c.adivinado = `sin etiquetas: por el nombre del archivo, confirmado en ${ok.fuente}`; c.ponerEtiquetas = true; continue }
+    // Hernan (13 dic): "hay que buscar la informacion en algun lado". Se reconoce el audio con Shazam (como el boton 🎤 de Buscar)
+    // y se confirma el nombre oficial en iTunes/Deezer. Solo se manda la huella del audio, no el audio.
+    if (reconocerArchivo && reconocidos < MAX_RECONOCER) {
+      reconocidos++;
+      let r = null; try { r = await reconocerArchivo(c.f.ruta) } catch (e) { r = { ok: false, error: e.message } }
+      if (r && r.ok && r.artista && r.titulo) {
+        const of = await datosSencillo(principal(r.artista), r.titulo).catch(() => null);
+        c.t = Object.assign({}, c.t, { artist: of ? of.artista : r.artista, title: of ? of.titulo : r.titulo, year: c.t.year || (of && of.anio) || anioDe(r.anio), album: '', track: '', compilation: '' });
+        c.adivinado = `sin etiquetas: se reconoció el audio con Shazam («${r.artista} – ${r.titulo}»)${of ? ', confirmado en ' + of.fuente : ''}`; c.ponerEtiquetas = true; continue }
+      if (r && r.error) c.errorRecon = r.error;
+      if (reconocidos < MAX_RECONOCER) await new Promise(z => setTimeout(z, 1500)) }  // Shazam pide no apurarlo
+    else if (reconocerArchivo) c.esperaRecon = true;
+    if (g && artistas.has(claveArt(g.artista))) { c.t = Object.assign({}, c.t, { artist: g.artista, title: g.titulo, year: c.t.year || g.anio });
+      c.adivinado = 'sin etiquetas: por el nombre del archivo (no se pudo confirmar en internet)'; c.ponerEtiquetas = true }
+    else if (g) c.pareceSer = `${g.artista} – ${g.titulo}`; }
   // ---- REVISION DEL AUDIO (verificar.js) antes de pasar nada a la biblioteca ----
   // Lo claro (falso FLAC, falso hi-res, no es la cancion) NO pasa: la revision automatica lo manda sola a la Papelera
   // (los falsos FLAC tambien a la lista "Falsos Flac"). Las dudosas pasan, como dice la guia. Lo que ya esta en la biblioteca no se revisa aqui.
@@ -846,7 +860,12 @@ async function armarPlan() {
     // Recopilaciones (Bravo Hits, Now...) y canciones sin numero de pista: van a Sencillos del artista de la cancion (la guia)
     const esSencillo = recopilacion || !album || !numero(t.track) || /single/i.test(t.releasetype || '') || (norm(sinSingle) === norm(t.title) && !variasDelAlbum) || /[-(\[]\s*(single|sencillo)\s*[)\]]?\s*$/i.test(album);
     const carpArt = titulo ? carpetaArtista(t, !esSencillo) : null;
-    if (!titulo || !carpArt) { queda(c.pareceSer ? `Sin etiquetas; parece «${c.pareceSer}» pero no lo encontré en iTunes ni Deezer` : 'No se sabe de quién es (sin etiquetas de artista o título)'); continue }
+    if (!titulo || !carpArt) { queda((c.pareceSer ? `Sin etiquetas; parece «${c.pareceSer}» pero no lo encontré en iTunes ni Deezer` : 'No se sabe de quién es (sin etiquetas de artista o título)') +
+      (c.esperaRecon ? '; se reconoce el audio la próxima vez que toque Ordenar' : c.errorRecon ? `; no se pudo reconocer el audio (${c.errorRecon})` : reconocerArchivo ? '; Shazam tampoco la reconoció' : '')); continue }
+    // Lo que se supo sin etiquetas (por el nombre o por el audio) se le escribe adentro al FLAC: titulo, artista, ano
+    if (c.ponerEtiquetas && f.ext === '.flac') { const cam = Object.assign({}, c.cambios || {}), t0 = c.t0 || {};
+      for (const [K, k] of [['TITLE', 'title'], ['ARTIST', 'artist'], ['DATE', 'year']]) if (t[k] && t[k] !== (t0[k] || '')) cam[K] = [t0[k] || '', t[k]];
+      if (Object.keys(cam).length) c.cambios = cam }
     const nomArt = principal(t.artist) || t.albumartist || '';
     const juntar = carpArt !== nomArt && claveArt(carpArt) === claveArt(nomArt) ? `se junta con la carpeta «${carpArt}»` : '';
     const nota0 = [c.adivinado, juntar, recopilacion ? 'venía en una recopilación' : '', c.deBib ? 'estaba en ' + corto(f.dir) : ''].filter(Boolean).join(' · ');
@@ -1193,4 +1212,4 @@ async function atender(req, res, u) {
 
 module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; if (opciones && opciones.carpetas) carpetasRedes = opciones.carpetas;
   if (opciones && opciones.bibliotecas) bibliotecasTV = opciones.bibliotecas;
-  return { atender, etiquetas, jsonWeb, aPapelera, usarVerificar: (f, ahora) => { verificarUna = f; verificarAhora = ahora }, registros: REGISTROS, soulseek: SOULSEEK, origenesAhora: async () => { const extra = await actualizarOrigenes(); return { extra, fuera: [...FUERA] } } }; };
+  return { atender, etiquetas, jsonWeb, aPapelera, usarVerificar: (f, ahora) => { verificarUna = f; verificarAhora = ahora }, usarReconocer: f => { reconocerArchivo = f }, registros: REGISTROS, soulseek: SOULSEEK, origenesAhora: async () => { const extra = await actualizarOrigenes(); return { extra, fuera: [...FUERA] } } }; };

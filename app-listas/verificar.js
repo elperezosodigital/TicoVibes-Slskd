@@ -154,6 +154,21 @@ function muestrasWav(ruta, porPunto) {
   } finally { fs.closeSync(fd) }
 }
 
+/* Audio para reconocer la cancion (Shazam, identificar.js): ~12 s de la mitad del archivo, mono, 16 000 muestras por segundo, 16 bits.
+   Lo usa Ordenar con los archivos que no traen etiquetas ni un nombre "Artista - Titulo" que se encuentre. Solo lee. */
+function pcmParaReconocer(ruta, seg = 12) {
+  const ext = path.extname(ruta).toLowerCase();
+  let r; if (ext === '.flac') { const fd = fs.openSync(ruta, 'r'); let info; try { info = infoFlac(fd) } finally { fs.closeSync(fd) } r = muestrasFlac(ruta, Math.ceil(seg * info.khz * 1000)) }
+  else if (ext === '.wav') { const fd = fs.openSync(ruta, 'r'); let khz = 44.1; try { const f = leerSync(fd, 0, 64); const i = f.indexOf('fmt '); if (i > 0) khz = f.readUInt32LE(i + 12) / 1000 } finally { fs.closeSync(fd) }
+    r = muestrasWav(ruta, Math.ceil(seg * khz * 1000)) }
+  else throw new Error('solo FLAC o WAV');
+  const m = r.puntos[1] && r.puntos[1].length > r.info.khz * 4000 ? r.puntos[1] : r.puntos.reduce((a, b) => b.length > a.length ? b : a, new Float64Array(0));
+  const hz = r.info.khz * 1000, paso = hz / 16000, n = Math.floor(m.length / paso), out = new Int16Array(n);
+  // promedio de las muestras de cada paso (filtro sencillo para no meter ruido al bajar a 16 kHz)
+  for (let i = 0; i < n; i++) { const a = Math.floor(i * paso), b = Math.max(a + 1, Math.floor((i + 1) * paso)); let t = 0; for (let k = a; k < b; k++) t += m[k];
+    out[i] = Math.max(-32768, Math.min(32767, Math.round(t / (b - a) * 32767))) }
+  return out; }
+
 /* =================== Espectro y corte =================== */
 function fft(re, im) {
   const n = re.length;
@@ -555,6 +570,6 @@ module.exports = function (o) {
   if (o && o.anotar) anotar = o.anotar; if (o && o.limpiarVacias) limpiarVacias = o.limpiarVacias; if (o && o.listas) listasDir = o.listas;
   // las descargas nuevas se revisan solas: al minuto de arrancar y despues cada 10 minutos
   if (!E.TV_SIN_REVISAR) { setTimeout(() => revisar('descargas'), 60e3).unref(); setInterval(() => revisar('descargas'), 10 * 60e3).unref() }
-  return { atender, sospechosos, paraBuscar, revisar, revisarUna, analizar }; };
+  return { atender, sospechosos, paraBuscar, revisar, revisarUna, analizar, pcmParaReconocer }; };
 module.exports.analizar = analizar;
 }

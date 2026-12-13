@@ -161,7 +161,7 @@ async function direccionSegura() {
 module.exports = function (o) {
   log = o.log || log;
   return {
-    huella, codificar, leerRespuesta,
+    huella, codificar, leerRespuesta, reconocer,
     async atender(req, res, u, { enviarJson, leerCuerpo }) {
       if (u.pathname === '/api/identificar/https' && req.method === 'GET') return enviarJson(res, 200, { url: await direccionSegura() });
       if (u.pathname !== '/api/identificar') return enviarJson(res, 404, { error: 'no existe' });

@@ -108,14 +108,26 @@ const PROHIBIDAS = () => [MUSIC, ...TODAS_MUSICA, DUPS, PELIS, PELIS_VIEJA, SERI
 let bibliotecasTV = async () => [];
 let TODAS_MUSICA = [];
 async function cuantosArtistas(d) { try { return (await fsp.readdir(d, { withFileTypes: true })).filter(e => e.isDirectory() && !/^[_.]/.test(e.name)).length } catch { return -1 } }
+/* Hernan (14 dic): T:\Music quedo en solo lectura (el disco APFS, Hashido) y asi se queda. Una biblioteca donde no se puede
+   escribir no sirve de destino: se salta y la musica nueva va a la otra (o a C:\TicoVibes\recursos\Music). Lo que ya esta
+   ahi sigue contando como "Ya esta" (Listas lee todas las bibliotecas) y Ordenar nunca entra a revisarla como descarga. */
+async function sePuedeEscribir(d) {
+  const p = path.join(d, `.tv-prueba-${process.pid}-${Date.now()}`);
+  try { await fsp.writeFile(p, ''); } catch { return false }
+  try { await fsp.unlink(p) } catch {}
+  return true; }
+const sinEscritura = new Set();
 async function elegirBiblioteca() {
   let todas = []; try { todas = (await bibliotecasTV()) || [] } catch {}
   todas = [...new Set(todas.map(x => path.resolve(String(x))))];
   TODAS_MUSICA = todas;
   if (!E.TV_MUSIC) {
     let mejor = null, n = -1;
-    for (const d of todas) { const k = await cuantosArtistas(d); if (k > n) { n = k; mejor = d } }
-    MUSIC = mejor && n >= 0 ? mejor : MUSIC_VIEJA; }
+    for (const d of todas) {
+      const k = await cuantosArtistas(d); if (k < 0 || k <= n) continue;
+      if (!(await sePuedeEscribir(d))) { if (!sinEscritura.has(lc(d))) { sinEscritura.add(lc(d)); log(`Ordenar: ${d} está en solo lectura; la música nueva va a otra biblioteca`) } continue }
+      sinEscritura.delete(lc(d)); n = k; mejor = d }
+    MUSIC = mejor || MUSIC_VIEJA; }
   NUEVOS = path.join(MUSIC, '_Nuevos');
   DESTINOS[2] = MUSIC; FUERA_BASE[4] = MUSIC;
   return MUSIC; }

@@ -61,13 +61,13 @@ Hace lo mismo que la skill `ordenar-descargas-ticovibes`, pero desde el celular.
 3. El servidor vuelve a revisar cada archivo antes de moverlo (que siga ahí, del mismo tamaño y fecha, y que el destino no exista). Nunca sobrescribe.
 4. **Deshacer** devuelve todo lo de la última vez a donde estaba. Cada vez queda un registro en `soulseek-movil\ordenar\registro-<fecha>.json`.
 
-Qué revisa: `Downloads` (menos `Series`; lo que quedó en `Downloads\Movies` se pasa a `recursos\Movies`, y menos `qBittorrent\incompleto`) y `Documents\Soulseek Downloads` (nunca `incomplete`). No toca lo que cambió en los últimos 2 minutos, archivos a medias (`.!qB`, `.part`, `.dctmp`…) ni torrents que qBittorrent todavía está bajando.
+Qué revisa: `Downloads` (menos `qBittorrent\incompleto`; lo que quedó en `Downloads\Movies`, `Downloads\Series` y `recursos\Movies` también pasa a D:) y `Documents\Soulseek Downloads` (nunca `incomplete`). No toca lo que cambió en los últimos 2 minutos, archivos a medias (`.!qB`, `.part`, `.dctmp`…) ni torrents que qBittorrent todavía está bajando.
 
 Dónde pone cada cosa (todo en C:, porque D: está casi lleno). **Solo FLAC y WAV entran a la biblioteca** (los WAV van a `_Nuevos` porque no se les leen etiquetas): MP3, M4A y demás no se mueven y salen en "Para revisar". En Buscar, el filtro es "Solo FLAC y WAV" (en torrents y carpetas, los que lo dicen en el nombre) y los resultados van del de mejor calidad al peor.
 | Tipo | Destino |
 |---|---|
-| Película | `C:\TicoVibes\recursos\Movies\Título (Año).mkv`, suelta. Si ya está en `D:\Movies`, no se toca |
-| Serie | `Downloads\Series\Serie (Año)\Season 01\Serie S01E01.mkv`. Usa el mismo nombre de carpeta si la serie ya está en `D:\Series` o `Downloads\Series` |
+| Película | `D:\Movies\Título (Año).mkv`, suelta. Si esa película ya está en `D:\Movies`, el archivo va a la raíz de `Downloads` (para que TicoVibes no la tenga dos veces). Si no cabe en D: (deja 5 GB libres), no se toca |
+| Serie | `D:\Series\Serie (Año)\Season 01\Serie S01E01.mkv`. Usa el mismo nombre de carpeta si la serie ya existe. Si ese episodio ya está en `D:\Series`, va a la raíz de `Downloads` |
 | Subtítulos | Junto a su video, con el idioma (`.es.srt`) |
 | Álbum (FLAC/MP3 con etiquetas) | `Music\Artista\Álbum (Año)\NN - Título.flac` (`1-01 - …` si tiene varios discos) + `cover.jpg` (de la carpeta o sacada de la canción) |
 | Sencillo | `Music\Artista\Sencillos\Título.flac` (sin `cover.jpg`: la portada va adentro) |

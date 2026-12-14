@@ -6,9 +6,12 @@
 //    GET  /api/ordenar/plan      -> solo mira (lo mismo, sin hacer nada). POST /api/ordenar/aplicar sigue existiendo.
 // 2) POST /api/ordenar/deshacer  -> devuelve a su lugar lo que movio la ultima vez (lo de la Papelera se recupera desde ahi).
 // Reglas:
-// - Revisa Descargas (menos Movies y Series) y Soulseek Downloads (NUNCA "incomplete"). Las carpetas de
+// - Revisa Descargas y Soulseek Downloads (NUNCA "incomplete"). Las carpetas de
 //   qBittorrent, aMule y AirDC++ estan dentro de Descargas; sus incompletas no se tocan.
-// - Peliculas: C:\TicoVibes\recursos\Movies\Titulo (Ano).mkv, sueltas. Series: Descargas\Series\Serie (Ano)\Season 01\Serie S01E01.mkv.
+// - Peliculas: D:\Movies\Titulo (Ano).mkv, sueltas. Series: D:\Series\Serie (Ano)\Season 01\Serie S01E01.mkv.
+//   Hernan (14 dic): "las peliculas si van a D:, si en D: ya existe esa pelicula la deja en la raiz, para que ticovibes no tenga
+//   un duplicado" y "lo mismo con las series". Lo que ya esta en D: va a la raiz de Descargas (con su nombre de siempre).
+//   Lo que quedo en recursos\Movies, Descargas\Movies y Descargas\Series tambien pasa a D:. Si no cabe en D:, no se toca.
 // - La biblioteca de musica es la de TicoVibes (C:\TicoVibes\data\libraries.json, tipo Musica; ej. T:\Music).
 //   Solo FLAC y WAV. Artista\Album (Ano)\NN - Titulo.flac + cover.jpg; sencillos en Artista\Sencillos\Titulo.flac con la portada adentro.
 //   Recopilaciones (Various Artists) y canciones sueltas van a Sencillos del artista principal. Un duo con album propio: "A & B\Album (Ano)".
@@ -57,14 +60,17 @@ const DEEZER = E.TV_DEEZER || 'https://api.deezer.com';
 const HOSTS_IMG = [/(^|\.)mzstatic\.com$/i, /(^|\.)dzcdn\.net$/i].concat(E.TV_IMG_HOST ? [new RegExp('^' + E.TV_IMG_HOST.replace(/\./g, '\\.') + '$', 'i')] : []);
 const MAX_BUSQ = 40;               // portadas que se buscan en internet por cada revision
 
-const ORIGENES = [DESCARGAS, SOULSEEK];
+const ORIGENES = [DESCARGAS, SOULSEEK, PELIS]; // PELIS: lo que quedo en recursos\Movies pasa a D:
 // Nunca se entra a estas carpetas
-const FUERA = [PELIS, SERIES, path.join(SOULSEEK, 'incomplete'), path.join(DESCARGAS, 'qBittorrent', 'incompleto'), MUSIC, DUPS,
+const FUERA = [path.join(SOULSEEK, 'incomplete'), path.join(DESCARGAS, 'qBittorrent', 'incompleto'), MUSIC, DUPS,
   path.join(DESCARGAS, '_No era esta')]; // de antes: lo que se aparto en Descargas (ahora todo va a la Papelera)
 // Nunca se borran (aunque queden vacias)
 const FIJAS = [DESCARGAS, SOULSEEK, path.join(SOULSEEK, 'complete'), path.join(SOULSEEK, 'incomplete'), PELIS, PELIS_VIEJA, SERIES,
   path.join(DESCARGAS, 'qBittorrent'), path.join(DESCARGAS, 'qBittorrent', 'incompleto'), path.join(DESCARGAS, 'aMule'), path.join(DESCARGAS, 'AirDC++')];
-const DESTINOS = [PELIS, SERIES, MUSIC];
+const DESTINOS = [PELIS_D, SERIES_D, PELIS, SERIES, MUSIC]; // PELIS y SERIES: solo para deshacer lo de antes
+const MARGEN_D = 5 * 1073741824; // en D: siempre quedan libres al menos 5 GB
+// A la raiz de Descargas solo va el video (y su subtitulo) que ya esta en D:
+const aRaiz = it => (it.tipo === 'raiz' || it.tipo === 'subtitulo') && mismo(path.dirname(it.a), DESCARGAS);
 // Carpetas de las redes (ahi si se limpian restos y carpetas vacias, y un MP3 se manda a la Papelera)
 const REDES = [SOULSEEK, path.join(DESCARGAS, 'qBittorrent'), path.join(DESCARGAS, 'aMule'), path.join(DESCARGAS, 'AirDC++')];
 
@@ -94,8 +100,8 @@ const esFija = d => FIJAS.some(f => mismo(f, d));
 let carpetasRedes = async () => ({ listas: [], temp: [] });
 /* Hernan (8 dic): en Descargas (con sus carpetas de qBittorrent, aMule y AirDC++) Ordenar mueve y arregla canciones, y sigue
    ordenando peliculas y series (con sus subtitulos). Ahi no toca ningun otro archivo: ni imagenes ni restos, y no borra carpetas. */
-const SOLO_MUSICA = [DESCARGAS];
-const EN_DESCARGAS = new Set(['album', 'sencillo', 'nuevo', 'duplicado', 'reemplazo', 'etiquetas', 'portada', 'pelicula', 'serie', 'subtitulo', 'noflac', 'resto']);
+const SOLO_MUSICA = [DESCARGAS, PELIS];
+const EN_DESCARGAS = new Set(['album', 'sencillo', 'nuevo', 'duplicado', 'reemplazo', 'etiquetas', 'portada', 'pelicula', 'serie', 'subtitulo', 'noflac', 'resto', 'raiz']);
 const enRedes = r => REDES.some(d => dentro(r, d) && !mismo(r, d)) || EXTRA_REDES.some(d => dentro(r, d));
 // En Descargas solo se tocan canciones, peliculas y series; dentro de las carpetas de las redes tambien sus restos
 const soloMusica = r => SOLO_MUSICA.some(d => dentro(r, d)) && !enRedes(r);
@@ -563,7 +569,7 @@ function arreglosSencillo(t, s) {
   return c; }
 
 /* ---------- armar el plan (no mueve nada) ---------- */
-const ETIQ = { pelicula: 'Películas', serie: 'Series', subtitulo: 'Subtítulos', album: 'Álbumes', sencillo: 'Sencillos', nuevo: 'Música para revisar',
+const ETIQ = { pelicula: 'Películas (a D:\\Movies)', serie: 'Series (a D:\\Series)', raiz: 'Ya están en D: (se dejan en la raíz de Descargas)', subtitulo: 'Subtítulos', album: 'Álbumes', sencillo: 'Sencillos', nuevo: 'Música para revisar',
   fusion: 'Carpetas que se juntan en la biblioteca', noflac: 'No son FLAC ni WAV (a la Papelera)',
   etiquetas: 'Etiquetas', reemplazo: 'Versión con menos calidad (a la Papelera)', portada: 'Portadas', 'portada-web': 'Portadas de internet', 'portada-dentro': 'Portada adentro del sencillo', duplicado: 'Duplicados (a la Papelera)', resto: 'Restos que no son canciones (a la Papelera)' };
 /* Hernan (8 dic): duplicados, versiones con menos calidad que la de la biblioteca y restos que no son musica van a la
@@ -578,7 +584,7 @@ function aPapelera(ruta) {
     { env: Object.assign({}, process.env, { TV_BORRAR: ruta }), windowsHide: true, timeout: 60e3 },
     async err => { if (await existe(ruta)) mal(new Error('no se pudo mandar a la Papelera' + (err ? ': ' + String(err.message).slice(0, 120) : ''))); else ok() })) }
 function corto(p) {
-  const raices = [[PELIS, 'recursos\\Movies'], [PELIS_VIEJA, 'Descargas\\Movies'], [SERIES, 'Descargas\\Series'], [MUSIC, 'Music'], [DUPS, '_Duplicados'],
+  const raices = [[PELIS_D, 'D:\\Movies'], [SERIES_D, 'D:\\Series'], [PELIS, 'recursos\\Movies'], [PELIS_VIEJA, 'Descargas\\Movies'], [SERIES, 'Descargas\\Series'], [MUSIC, 'Music'], [DUPS, '_Duplicados'],
     [path.join(SOULSEEK, 'complete'), 'Soulseek'], [SOULSEEK, 'Soulseek'], [DESCARGAS, 'Descargas']];
   for (const [r, n] of raices) if (dentro(p, r)) { const rel = path.relative(r, p); return rel ? n + '\\' + rel.split(path.sep).join('\\') : n }
   return p; }
@@ -628,6 +634,20 @@ async function armarPlan() {
   const pelisD = new Set((await subcarpetas(PELIS_D)).concat(await archivosDe(PELIS_D)).map(x => norm(x.replace(/\.[a-z0-9]{2,4}$/i, ''))));
   const carpetaSerie = (t, a) => { const e = existentes.find(x => x.n === norm(t)); return e ? e.nombre : a ? `${t} (${a})` : t };
   const dirsConVideo = new Set();
+  // Lo que ya esta en D: no entra otra vez (TicoVibes lo veria dos veces): el video y su subtitulo van a la raiz de Descargas
+  async function aLaRaiz(f, porque) {
+    if (mismo(f.dir, DESCARGAS)) { revisar.push(`${porque[0].toUpperCase() + porque.slice(1)}; se queda en la raíz de Descargas: ${corto(f.ruta)}`); return }
+    const dest = path.join(DESCARGAS, f.nombre);
+    if (await existe(dest)) { revisar.push(`${porque[0].toUpperCase() + porque.slice(1)}, y en la raíz de Descargas ya hay uno con ese nombre (no se tocó): ${corto(f.ruta)}`); return }
+    if (agrega('raiz', f, dest, porque, 'Raíz de Descargas')) await subs(f, dest, 'Raíz de Descargas'); }
+  // Espacio en D: (el disco esta casi lleno): lo que no cabe no se mueve
+  let libreEnD = null; try { const sd = await fsp.statfs(PELIS_D.slice(0, 3)); libreEnD = sd.bavail * sd.bsize - MARGEN_D } catch {}
+  const mismoDisco = (a, b) => lc(path.parse(path.resolve(a)).root) === lc(path.parse(path.resolve(b)).root);
+  function cabeEnD(f, dest) {
+    if (mismoDisco(f.ruta, dest)) return true;
+    if (libreEnD == null) { revisar.push(`No pude ver el espacio libre de D: (no se tocó): ${corto(f.ruta)}`); return false }
+    if (f.tam > libreEnD) { revisar.push(`No cabe en D: (quedan ${Math.max(0, Math.round((libreEnD + MARGEN_D) / 1073741824))} GB; no se tocó): ${corto(f.ruta)}`); return false }
+    libreEnD -= f.tam; return true }
   const porDir = new Map(); for (const f of listos) { if (!porDir.has(f.dir)) porDir.set(f.dir, []); porDir.get(f.dir).push(f) }
   async function subs(f, dest, lote) {
     const base = path.basename(f.ruta, path.extname(f.ruta));
@@ -650,17 +670,19 @@ async function armarPlan() {
       const carp = nombreSeguro(carpetaSerie(t, anio));
       const nom = carp.replace(/\s*\[[^\]]*\]/g, '').replace(/\s*\((19|20)\d{2}\)/g, '').trim();
       const rel = path.join(carp, `Season ${s}`, `${nom} S${s}E${e}${f.ext}`);
-      if (await existe(path.join(SERIES_D, rel))) { revisar.push(`Ese episodio ya está en D: (no se tocó): ${corto(f.ruta)}`); continue }
+      if (await existe(path.join(SERIES_D, rel))) { await aLaRaiz(f, 'ese episodio ya está en ' + corto(path.join(SERIES_D, rel))); continue }
       const nueva = !anio && !existentes.some(x => x.n === norm(t));
-      const dest = path.join(SERIES, rel), lote = `Series\\${carp}\\Season ${s}`;
+      const dest = path.join(SERIES_D, rel), lote = `Series\\${carp}\\Season ${s}`;
+      if (!cabeEnD(f, dest)) continue;
       if (await destinoLibre('serie', f, dest, nueva ? 'serie nueva sin año: revisar en TMDB' : existentes.some(x => x.n === norm(t)) ? 'se junta con la serie que ya tiene' : '', lote)) await subs(f, dest, lote);
       continue; }
     const re = /^(.+)\s[\(\[]?((?:19|20)\d{2})[\)\]]?(?=\s|$)/;
     const ym = re.exec(base) || (padre ? re.exec(padre) : null);
     if (!ym) { revisar.push(`Película sin año (no se tocó): ${corto(f.ruta)}`); continue }
     const n = nombreSeguro(`${limpia(ym[1])} (${ym[2]})`);
-    if (pelisD.has(norm(n)) && norm(n)) { revisar.push(`Esa película ya está en D:\\Movies (no se tocó): ${corto(f.ruta)}`); continue }
-    const dest = path.join(PELIS, n + f.ext);   // suelta, sin carpeta propia
+    if (pelisD.has(norm(n)) && norm(n)) { await aLaRaiz(f, 'esa película ya está en D:\\Movies'); continue }
+    const dest = path.join(PELIS_D, n + f.ext);   // suelta, sin carpeta propia
+    if (!cabeEnD(f, dest)) continue;
     if (await destinoLibre('pelicula', f, dest, '', 'Películas\\' + n)) await subs(f, dest, 'Películas\\' + n); }
 
   // ---- MUSICA ----
@@ -1071,7 +1093,7 @@ async function moverUno(it) {
   if (!st || !st.isFile()) throw new Error('ya no está donde estaba');
   if (st.size !== it.tam || Math.abs(st.mtimeMs - it.mt) > 2) throw new Error('cambió desde que se revisó');
   if (it.papelera) { if (!A_PAPELERA.has(it.tipo)) throw new Error('no se manda a la Papelera'); await aPapelera(it.de); return 'papelera'; }
-  if (!DESTINOS.some(d => dentro(it.a, d))) throw new Error('el destino está fuera de las bibliotecas');
+  if (!DESTINOS.some(d => dentro(it.a, d)) && !aRaiz(it)) throw new Error('el destino está fuera de las bibliotecas');
   if (await existe(it.a)) throw new Error('el destino ya existe (no se sobrescribe)');
   await fsp.mkdir(path.dirname(it.a), { recursive: true });
   if (it.extraer) { // portada que viene adentro de la cancion: se copia, la cancion no se toca
@@ -1132,6 +1154,8 @@ async function aplicar(id, elegidos, escogidas) {
     catch (e) { if (it.de) fallaron.add(lc(it.a)); reg.errores.push({ de: it.de || it.a, a: it.a, error: e.message }) } }
 
   await borrarVacias([...reg.movidos, ...reg.papelera].map(m => path.dirname(m.de)).filter(d => !dentro(d, MUSIC) && !soloMusica(d)), ORIGENES, reg.quedan);
+  // Carpetas de series que quedaron vacias en Descargas\Series (las de Movies y Series nunca se borran)
+  await borrarVacias(reg.movidos.filter(m => m.tipo === 'serie' || m.tipo === 'subtitulo').map(m => path.dirname(m.de)).filter(d => dentro(d, SERIES)), [SERIES], []);
   // en la biblioteca: las carpetas que se juntaron o vaciaron (nunca la biblioteca misma)
   const enBibl = m => dentro(path.dirname(m.de), MUSIC) && !mismo(path.dirname(m.de), MUSIC);
   await borrarVacias(reg.movidos.filter(m => enBibl(m) && m.tipo === 'fusion').map(m => path.dirname(m.de)), [MUSIC], reg.quedan);
@@ -1164,7 +1188,7 @@ async function deshacer(archivo) {
   for (const m of [...reg.movidos].reverse()) {
     try {
       const bib = reg.biblioteca || MUSIC;
-      if (!([...ORIGENES, ...(reg.origenes || [])].some(o => dentro(m.de, o)) || (m.bib || m.tipo === 'reemplazo' || mismo(path.dirname(m.de), path.join(bib, '_Nuevos'))) && dentro(m.de, bib)) || ![...DESTINOS, bib].some(d => dentro(m.a, d))) throw new Error('ruta fuera de lugar');
+      if (!([...ORIGENES, ...(reg.origenes || [])].some(o => dentro(m.de, o)) || (m.bib || m.tipo === 'reemplazo' || mismo(path.dirname(m.de), path.join(bib, '_Nuevos'))) && dentro(m.de, bib)) || !([...DESTINOS, bib].some(d => dentro(m.a, d)) || aRaiz(m))) throw new Error('ruta fuera de lugar');
       if (!(await existe(m.a))) throw new Error('ya no está en ' + corto(m.a));
       if (await existe(m.de)) throw new Error('ya hay algo en ' + corto(m.de));
       await fsp.mkdir(path.dirname(m.de), { recursive: true }); await moverArchivo(m.a, m.de); r.devueltos++;

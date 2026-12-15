@@ -7,10 +7,10 @@
 // - Cancion equivocada: compara la duracion con la de iTunes y Deezer para ese artista y titulo (de las etiquetas o del nombre).
 // - Las descargas nuevas se revisan solas cada 10 minutos; la biblioteca solo cuando se pide.
 // - Falso FLAC (viene de un MP3/AAC) en Descargas: la cancion se agrega SOLA a la lista "Falsos Flac" (para volver a bajarla)
-//   y el archivo se borra (a la Papelera de Windows). Queda anotado para avisar en Buscar si vuelve a salir. (Hernan, 12 dic)
+//   y el archivo se borra (a la Papelera de Windows). Queda anotado para avisar en Buscar si vuelve a salir. (pedido, 12 dic)
 // - Falso hi-res o falso 24 bits: igual que un falso FLAC (lista "Falsos Flac" y a la Papelera). La duracion no es la de esa
 //   cancion: a la Papelera y anotado para avisar en Buscar (la cancion vuelve a Faltan). Lo dudoso solo se avisa.
-//   Hernan (13 dic): "no quiero carpetas extras": ya no se usa Descargas\_No era esta; lo que habia ahi va a la Papelera.
+//   Pedido (13 dic): "no quiero carpetas extras": ya no se usa Descargas\_No era esta; lo que habia ahi va a la Papelera.
 //   En la biblioteca nunca se mueve nada: solo se avisa.
 // - GET  /api/verificar/estado              avance, lo apartado solo y lo dudoso
 // - POST /api/verificar/revisar {donde}     donde = 'descargas' | 'biblioteca'
@@ -254,7 +254,7 @@ function analizar(ruta) {
   else r.veredicto = 'ok';
   return decidirHuecos(r);
 }
-/* Hernan (13 dic): "las que tengan 5% o menos pasan a la biblioteca, las otras se rechazan".
+/* Pedido (13 dic): "las que tengan 5% o menos pasan a la biblioteca, las otras se rechazan".
    Los posibles falsos FLAC por huecos entre 10 y 16 kHz ya no quedan en duda: hasta 5 % pasan como buenos y con mas de 5 %
    son falso FLAC (lista Falsos Flac + Papelera, como los demas). Un corte seco dudoso que ademas tiene mas de 5 % de huecos
    tambien es falso (dos senales de MP3/AAC). Se aplica a lo nuevo y a lo que ya estaba revisado en la cache. */
@@ -393,7 +393,7 @@ async function apartarSolo(p, k, r, usted) {
     const x = await apartarRutas([p], { motivo: falso ? 'falso' : 'cancion', auto: !usted, detalle, n: path.basename(p), size: r.size,
       cancion: r.web ? `${r.web.artista} – ${r.web.titulo}` : '' });
     const m = x.rutas && x.rutas[0]; if (!m) { log(`Revisar: no se pudo apartar ${p}: ${(x.errores[0] || {}).error || '?'}`); return false }
-    if (!m.a) { // se fue a la Papelera (Hernan, 13 dic: nada de _No era esta)
+    if (!m.a) { // se fue a la Papelera (pedido, 13 dic: nada de _No era esta)
       const db = cargar(); for (const [kk, a] of Object.entries(db.arch)) if (lc(a.p) === lc(p)) delete db.arch[kk];
       db.borrados.unshift({ nombre: path.basename(p), motivo: detalle, cancion: r.web ? `${r.web.artista} – ${r.web.titulo}` : '', fecha: new Date().toISOString() }); db.borrados = db.borrados.slice(0, 200);
       guardar(); log(`Revisar: a la Papelera ${usted ? 'por usted' : 'solo'} ${p} (${detalle})`); return true }
@@ -401,7 +401,7 @@ async function apartarSolo(p, k, r, usted) {
     DB.apartados = DB.apartados.slice(0, 500); guardar(); log(`Revisar: apartado ${usted ? 'por usted' : 'solo'} ${p} -> ${m.a} (${detalle})`); return true;
   } catch (e) { log(`Revisar: error al apartar ${p}: ${e.message}`); return false } }
 /* ---------- Falsos FLAC: a la lista "Falsos Flac" y el archivo se borra ----------
-   Hernan (12 dic): "Los falsos flacs se agregan a una lista Falsos Flac para volver a descargarlos. Los archivos se eliminan."
+   Pedido (12 dic): "Los falsos flacs se agregan a una lista Falsos Flac para volver a descargarlos. Los archivos se eliminan."
    Solo los que vienen de un MP3/AAC (veredicto falso, o un posible falso FLAC que usted rechazo) y que si son la cancion.
    La cancion (artista y titulo de las etiquetas o del nombre) se agrega a la lista si no estaba; despues el archivo va a la
    Papelera de Windows (de ahi se puede recuperar) y queda anotado en rechazados para que Buscar avise si vuelve a salir.
@@ -446,7 +446,7 @@ async function pasarApartados() {
   const db = cargar();
   for (const x of db.apartados.slice()) {
     try { await fsp.access(x.a) } catch { const i = db.apartados.indexOf(x); if (i >= 0) db.apartados.splice(i, 1); guardar(); continue }
-    // Hernan (13 dic): lo que no sirve va a la Papelera. Lo que no es falso FLAC (no era la cancion) tambien sale de _No era esta.
+    // Pedido (13 dic): lo que no sirve va a la Papelera. Lo que no es falso FLAC (no era la cancion) tambien sale de _No era esta.
     if (!MOTIVO_FALSO.test(x.motivo || '') || /No parece la canción/.test(x.motivo || '')) {
       if (!papelera) continue;
       try { await papelera(x.a); const i = db.apartados.indexOf(x); if (i >= 0) db.apartados.splice(i, 1);
@@ -456,7 +456,7 @@ async function pasarApartados() {
     const r = { veredicto: 'falso', motivo: String(x.motivo).replace(/^Usted la rechazó: /, ''), web: (db.arch[x.clave] || {}).web };
     try { if (await aFalsosFlac(x.a, r, /^Usted/.test(x.motivo))) { const i = db.apartados.indexOf(x); if (i >= 0) db.apartados.splice(i, 1); guardar() } }
     catch (e) { log(`Revisar: no se pudo pasar a Falsos Flac ${x.a}: ${e.message}`) } } }
-/* Varias dudosas de una vez (Hernan, 11 dic): pasar = quedan marcadas como buenas; rechazar = se apartan a Descargas\_No era esta
+/* Varias dudosas de una vez (pedido, 11 dic): pasar = quedan marcadas como buenas; rechazar = se apartan a Descargas\_No era esta
    (no se borran; "Devolver" las regresa a su lugar y la cancion vuelve a Faltan, como con lo que se aparta solo). */
 async function varias(claves, accion) {
   const db = cargar(), r = { hechas: 0, errores: [] };
@@ -469,7 +469,7 @@ async function varias(claves, accion) {
     else r.errores.push({ nombre: path.basename(x.p), error: 'no se pudo apartar' }) }
   guardar(); return r; }
 /* ---------- Cambiar un falso por uno bueno ----------
-   Hernan (11 dic): desde el aviso o desde Ordenar se busca otra version de la cancion. Cuando baja una que pasa la revision
+   Pedido (11 dic): desde el aviso o desde Ordenar se busca otra version de la cancion. Cuando baja una que pasa la revision
    (FLAC/WAV bueno, misma cancion y bajada despues de pedirlo), el falso se manda solo a la Papelera de Windows (se puede recuperar). */
 const parejaN = (x, y) => { const X = sinTilde(x), Y = sinTilde(y); return !!X && !!Y && (X === Y || X.startsWith(Y + ' ') || Y.startsWith(X + ' ')) };
 const artistaPrincipal = s => String(s || '').split(/\s*(?:;|\/|,|&|\s(?:feat\.?|ft\.?|featuring|con|y|x)\s)\s*/i)[0].trim();

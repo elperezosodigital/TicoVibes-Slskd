@@ -364,7 +364,7 @@ function leer(req, max) {
     req.on('end', () => ok(Buffer.concat(ch))); req.on('error', mal); }); }
 
 const descargadas = new Set();  // red|clave ya pedidas (para no pedir dos veces la misma por un doble toque)
-// Pedir la descarga de un resultado (la usa el boton de la pagina y "Bajar varias" del servidor). Solo lo que Hernan escogio.
+// Pedir la descarga de un resultado (la usa el boton de la pagina y "Bajar varias" del servidor). Solo lo que el usuario escogio.
 async function descargarRes(b, r) {
   const red = REDES[b.red], dk = red.id + '|' + r.k;
   if (descargadas.has(dk)) return { code: 200, obj: { ok: true, repetida: true } };

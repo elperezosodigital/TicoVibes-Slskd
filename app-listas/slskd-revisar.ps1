@@ -1,7 +1,7 @@
 ﻿& {
 # Solo revisa slskd; no cambia nada.
 $root = 'C:\TicoVibes\recursos\soulseek-movil'; $s = 'http://localhost:5030'
-try { $c = Import-Clixml "$root\slskd-cred.xml" } catch { Write-Host "No pude leer la clave guardada (corra esto como el usuario gguev)." -ForegroundColor Red; return }
+try { $c = Import-Clixml "$root\slskd-cred.xml" } catch { Write-Host "No pude leer la clave guardada (corra esto con el mismo usuario de Windows que la guardo)." -ForegroundColor Red; return }
 try { $tok = (Invoke-RestMethod "$s/api/v0/session" -Method Post -TimeoutSec 10 -ContentType 'application/json' -Body (@{ username = $c.UserName; password = $c.GetNetworkCredential().Password } | ConvertTo-Json)).token }
 catch { Write-Host "slskd rechazo el usuario/clave de la pagina web. Si cambio la clave, vuelva a correr instalar-movil.ps1." -ForegroundColor Red; return }
 $h = @{ Authorization = "Bearer $tok" }

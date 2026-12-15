@@ -113,7 +113,7 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
       T[l] = { cola, hechas: ya, total: cola.length, activa: true, t: Date.now() };
       log(`Buscar las que faltan: empieza la lista ${l} (${cola.length} canciones, 5 cada 11 s)`);
       guardar(); tanda(); return enviarJson(res, 200, vista(l)); }
-    // "Bajar varias": la pagina manda de una vez las que Hernan marco y confirmo con dos toques; el servidor las pide
+    // "Bajar varias": la pagina manda de una vez las que el usuario marco y confirmo con dos toques; el servidor las pide
     // una por una aunque el celular se apague o cierre la pagina. Solo pide lo que vino en esta lista.
     if (p === '/api/buscartodas/bajar') {
       const items = (Array.isArray(b.items) ? b.items : []).slice(0, MAX_CANCIONES);

@@ -168,7 +168,7 @@ async function ubicar(items) {
   return out; }
 
 /* ---------- "No era esta": a la Papelera de Windows ----------
-   Hernan (13 dic): "no quiero carpetas extras... lo que no sirve a la papelera". Ya no se crea Descargas\_No era esta: el archivo
+   Pedido (13 dic): "no quiero carpetas extras... lo que no sirve a la papelera". Ya no se crea Descargas\_No era esta: el archivo
    va a la Papelera (de ahi se recupera) y queda anotado en rechazados.json para avisar en Buscar. Sin Papelera (pruebas), se aparta como antes. */
 let papelera = null;
 async function libre(dest) { if (!(await existe(dest))) return dest; const e = path.extname(dest), b = dest.slice(0, -e.length || undefined);

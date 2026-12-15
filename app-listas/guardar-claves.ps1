@@ -9,7 +9,7 @@ $redes = [ordered]@{ 'slskd-cred.xml' = 'Soulseek (pagina web de slskd)'; 'airdc
 Write-Host "=== 1. Claves guardadas" -ForegroundColor Cyan
 $rotas = @()
 foreach ($f in $redes.Keys) { $e = Abre $f; "{0,-32} {1}" -f $redes[$f], $e; if ($e -eq 'ROTA') { $rotas += $f } }
-"Usuario de esta ventana: $env:USERDOMAIN\$env:USERNAME (tiene que ser gguev)"
+"Usuario de esta ventana: $env:USERDOMAIN\$env:USERNAME (tiene que ser el mismo usuario con el que corre la pagina)"
 
 Write-Host "=== 2. Cambios de clave del usuario en los ultimos 15 dias" -ForegroundColor Cyan
 try { $ev = Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4723, 4724; StartTime = (Get-Date).AddDays(-15) } -ErrorAction Stop

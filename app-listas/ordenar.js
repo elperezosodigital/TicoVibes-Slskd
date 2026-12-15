@@ -1,5 +1,5 @@
 // TicoVibes Listas - ORDENAR (lo mismo que la guia "Como organizo la musica de TicoVibes", pero solo, desde la pagina).
-// Hernan (13 dic): "El server debe hacer esto automaticamente al presionar el boton Ordenar ... no quiero carpetas extras.
+// Pedido (13 dic): "El server debe hacer esto automaticamente al presionar el boton Ordenar ... no quiero carpetas extras.
 //   Lo que sirve va a la biblioteca y lo que no a la papelera." y "No quiero carpetas desordenadas con nombres que no tienen
 //   sentido y/o carpetas con nombres similares".
 // 1) POST /api/ordenar/ahora     -> UN toque: revisa todo y lo hace (mueve, arregla etiquetas, pone portadas, manda a la Papelera).
@@ -9,7 +9,7 @@
 // - Revisa Descargas y Soulseek Downloads (NUNCA "incomplete"). Las carpetas de
 //   qBittorrent, aMule y AirDC++ estan dentro de Descargas; sus incompletas no se tocan.
 // - Peliculas: D:\Movies\Titulo (Ano).mkv, sueltas. Series: D:\Series\Serie (Ano)\Season 01\Serie S01E01.mkv.
-//   Hernan (14 dic): "las peliculas si van a D:, si en D: ya existe esa pelicula la deja en la raiz, para que ticovibes no tenga
+//   Pedido (14 dic): "las peliculas si van a D:, si en D: ya existe esa pelicula la deja en la raiz, para que ticovibes no tenga
 //   un duplicado" y "lo mismo con las series". Lo que ya esta en D: va a la raiz de Descargas (con su nombre de siempre).
 //   Lo que quedo en recursos\Movies, Descargas\Movies y Descargas\Series tambien pasa a D:. Si no cabe en D:, no se toca.
 // - La biblioteca de musica es la de TicoVibes (C:\TicoVibes\data\libraries.json, tipo Musica; ej. T:\Music).
@@ -19,7 +19,7 @@
 //   duplicados (identicos o con peor calidad), MP3/AAC bajados por Soulseek o las redes, falsos FLAC (y a la lista Falsos Flac),
 //   la cancion equivocada, y los restos (.nfo, .txt, imagenes sueltas) de las carpetas de descarga que quedaron sin musica.
 //   Sin etiquetas: primero el nombre "Artista - Titulo" (iTunes/Deezer); si no, se reconoce el audio con Shazam (hasta 20 por vuelta)
-//   y se le escriben titulo, artista y ano. Solo lo que ni asi se sabe que es se queda donde esta (Hernan: nunca a la Papelera).
+//   y se le escriben titulo, artista y ano. Solo lo que ni asi se sabe que es se queda donde esta (pedido: nunca a la Papelera).
 // - En la biblioteca: carpetas del mismo artista con nombre parecido ("Ha Ash" / "Ha-Ash", "Rosalia" / "ROSALIA") se juntan en una,
 //   igual los albumes repetidos ("OASIS" / "OASIS (2019)") y "Singles" -> "Sencillos". Una carpeta "A, B, C" va al artista principal.
 //   Lo que quedo en "_Nuevos" o en "Various Artists" / "Unknown Artist" se vuelve a ubicar por sus etiquetas.
@@ -98,7 +98,7 @@ const esFija = d => FIJAS.some(f => mismo(f, d));
 /* Carpetas de descarga que cada programa tenga configuradas (AirDC++, qBittorrent, aMule).
    Si alguna esta fuera de Descargas, tambien se revisa; sus carpetas "a medias" nunca se tocan. */
 let carpetasRedes = async () => ({ listas: [], temp: [] });
-/* Hernan (8 dic): en Descargas (con sus carpetas de qBittorrent, aMule y AirDC++) Ordenar mueve y arregla canciones, y sigue
+/* Pedido (8 dic): en Descargas (con sus carpetas de qBittorrent, aMule y AirDC++) Ordenar mueve y arregla canciones, y sigue
    ordenando peliculas y series (con sus subtitulos). Ahi no toca ningun otro archivo: ni imagenes ni restos, y no borra carpetas. */
 const SOLO_MUSICA = [DESCARGAS, PELIS];
 const EN_DESCARGAS = new Set(['album', 'sencillo', 'nuevo', 'duplicado', 'reemplazo', 'etiquetas', 'portada', 'pelicula', 'serie', 'subtitulo', 'noflac', 'resto', 'raiz']);
@@ -114,7 +114,7 @@ const PROHIBIDAS = () => [MUSIC, ...TODAS_MUSICA, DUPS, PELIS, PELIS_VIEJA, SERI
 let bibliotecasTV = async () => [];
 let TODAS_MUSICA = [];
 async function cuantosArtistas(d) { try { return (await fsp.readdir(d, { withFileTypes: true })).filter(e => e.isDirectory() && !/^[_.]/.test(e.name)).length } catch { return -1 } }
-/* Hernan (14 dic): T:\Music quedo en solo lectura (el disco APFS, Hashido) y asi se queda. Una biblioteca donde no se puede
+/* Pedido (14 dic): T:\Music quedo en solo lectura (el disco APFS, Hashido) y asi se queda. Una biblioteca donde no se puede
    escribir no sirve de destino: se salta y la musica nueva va a la otra (o a C:\TicoVibes\recursos\Music). Lo que ya esta
    ahi sigue contando como "Ya esta" (Listas lee todas las bibliotecas) y Ordenar nunca entra a revisarla como descarga. */
 async function sePuedeEscribir(d) {
@@ -572,7 +572,7 @@ function arreglosSencillo(t, s) {
 const ETIQ = { pelicula: 'Películas (a D:\\Movies)', serie: 'Series (a D:\\Series)', raiz: 'Ya están en D: (se dejan en la raíz de Descargas)', subtitulo: 'Subtítulos', album: 'Álbumes', sencillo: 'Sencillos', nuevo: 'Música para revisar',
   fusion: 'Carpetas que se juntan en la biblioteca', noflac: 'No son FLAC ni WAV (a la Papelera)',
   etiquetas: 'Etiquetas', reemplazo: 'Versión con menos calidad (a la Papelera)', portada: 'Portadas', 'portada-web': 'Portadas de internet', 'portada-dentro': 'Portada adentro del sencillo', duplicado: 'Duplicados (a la Papelera)', resto: 'Restos que no son canciones (a la Papelera)' };
-/* Hernan (8 dic): duplicados, versiones con menos calidad que la de la biblioteca y restos que no son musica van a la
+/* Pedido (8 dic): duplicados, versiones con menos calidad que la de la biblioteca y restos que no son musica van a la
    Papelera de Windows (se pueden recuperar desde ahi). Se manda de a un archivo y se verifica que ya no este. */
 const A_PAPELERA = new Set(['duplicado', 'reemplazo', 'resto', 'noflac']);
 function aPapelera(ruta) {
@@ -814,7 +814,7 @@ async function armarPlan() {
     if (g && consultasNombre < MAX_BUSQ) { consultasNombre++; ok = await datosSencillo(g.artista, g.titulo).catch(() => null) }
     if (ok) { c.t = Object.assign({}, c.t, { artist: ok.artista, title: ok.titulo, year: c.t.year || ok.anio || g.anio, album: c.t.album || '' });
       c.adivinado = `sin etiquetas: por el nombre del archivo, confirmado en ${ok.fuente}`; c.ponerEtiquetas = true; continue }
-    // Hernan (13 dic): "hay que buscar la informacion en algun lado". Se reconoce el audio con Shazam (como el boton 🎤 de Buscar)
+    // Pedido (13 dic): "hay que buscar la informacion en algun lado". Se reconoce el audio con Shazam (como el boton 🎤 de Buscar)
     // y se confirma el nombre oficial en iTunes/Deezer. Solo se manda la huella del audio, no el audio.
     if (reconocerArchivo && reconocidos < MAX_RECONOCER) {
       reconocidos++;
@@ -1212,7 +1212,7 @@ async function atender(req, res, u) {
       if (!armando) armando = armarPlan().then(x => { plan = x; return x }).finally(() => { armando = null });
       const x = await armando;
       return enviarJson(res, 200, Object.assign({}, x, { items: x.items.map(({ de, a, extraer, ...r }) => r) })); }
-    // Hernan (13 dic): un solo toque. Revisa todo y lo hace: lo que sirve a la biblioteca, lo que no a la Papelera.
+    // Pedido (13 dic): un solo toque. Revisa todo y lo hace: lo que sirve a la biblioteca, lo que no a la Papelera.
     if (p === '/api/ordenar/ahora' && m === 'POST') {
       if (trabajando || armando) return enviarJson(res, 409, { error: 'Ya se está ordenando; espere un momento.' });
       trabajando = true; try {

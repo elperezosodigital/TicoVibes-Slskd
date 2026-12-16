@@ -496,11 +496,16 @@ function estado(s){
   const m=MINE[keyOf(s)];
   if(m){if(m.bib)return['ok','Ya está'];
     if(m.red){const x=PDL.find(x=>BAJ_P2P(m,x));
-      if(x){if(x.estado=='fallo')return['falta','Falló'];if(x.estado!='listo')return['dl',x.estado=='bajando'?(x.pct|0)+'%':'En cola'];m.listo=true}}
+      if(x){delete m.sin;if(x.estado=='fallo')return['falta','Falló'];if(x.estado!='listo')return['dl',x.estado=='bajando'?(x.pct|0)+'%':'En cola'];m.listo=true}}
     else{const x=XFERS.find(f=>f.filename==m.filename&&f.username==m.username);
-      if(x){if(FALLO.test(x.state))return['falta','Falló'];if(!/Succeeded/.test(x.state))return['dl',/InProgress/.test(x.state)?Math.round(x.percentComplete||0)+'%':'En cola'];
+      if(x){delete m.sin;if(FALLO.test(x.state))return['falta','Falló'];if(!/Succeeded/.test(x.state))return['dl',/InProgress/.test(x.state)?Math.round(x.percentComplete||0)+'%':'En cola'];
         m.listo=true;if(x.size)m.size=x.size}}
     if(m.listo)return['ord','Por ordenar'];
+    /* Protocolo de Descargas (16 dic): si lo pedido ya no está en ninguna descarga (el server quitó la fallida o la trabada)
+       por más de 15 min, deja de estar "Pedida" y vuelve a Faltan, para buscarla otra vez. Solo cuenta con la lista recién leída. */
+    const leida=m.red?PT:XT;
+    if(leida&&Date.now()-leida<60e3){if(!m.sin){m.sin=Date.now();store('tv-mine',MINE)}
+      else if(Date.now()-m.sin>15*60e3){delete MINE[keyOf(s)];store('tv-mine',MINE);return['falta','Falta']}}
     return['dl','Pedida']}
   return['falta','Falta']}
 let LISTAS=[],LISTA='';
@@ -799,11 +804,11 @@ $('#resultados').onclick=async e=>{if(await clicTodas(e))return;if(await clicP2P
 
 /* ---------- descargas ---------- */
 /* Descargas que el server canceló por no avanzar en 2 horas (buscartodas.js): se muestran como fallidas con el motivo */
-let TRAB=new Set(),TRABH=2,TRABT=0;
+let TRAB=new Set(),TRABH=2,TRABT=0,XT=0,PT=0;
 async function traerTrab(){if(Date.now()-TRABT<60e3)return;TRABT=Date.now();try{const o=await api('/api/buscartodas/trabadas');TRAB=new Set(o.canceladas||[]);TRABH=o.horas||2}catch(e){}}
-async function traerXfers(){traerTrab();try{const us=await api('/api/v0/transfers/downloads');XFERS=[];for(const u of us||[])for(const d of u.directories||[])for(const f of d.files||[])XFERS.push({id:f.id,username:u.username,filename:f.filename,state:f.state||'',percentComplete:f.percentComplete||0,size:f.size,puesto:f.placeInQueue||0,vel:f.averageSpeed||0})}catch(e){}}
-function txEstado(s){if(/Succeeded/.test(s))return'Listo';if(/InProgress/.test(s))return'Bajando';if(/Queued/.test(s))return'En cola';if(/Initializing|Requested/.test(s))return'Iniciando';if(/Errored|Rejected|Failed|TimedOut/.test(s))return'Falló';if(/Cancelled/.test(s))return'Cancelada';return s}
-const FALLO=/Errored|Rejected|Failed|TimedOut|Cancelled/;
+async function traerXfers(){traerTrab();try{const us=await api('/api/v0/transfers/downloads');XFERS=[];XT=Date.now();for(const u of us||[])for(const d of u.directories||[])for(const f of d.files||[])XFERS.push({id:f.id,username:u.username,filename:f.filename,state:f.state||'',percentComplete:f.percentComplete||0,size:f.size,puesto:f.placeInQueue||0,vel:f.averageSpeed||0})}catch(e){}}
+function txEstado(s){if(/Succeeded/.test(s))return'Listo';if(/InProgress/.test(s))return'Bajando';if(/Queued/.test(s))return'En cola';if(/Initializing|Requested/.test(s))return'Iniciando';if(/Errored|Rejected|Failed|TimedOut|Aborted/.test(s))return'Falló';if(/Cancelled/.test(s))return'Cancelada';return s}
+const FALLO=/Errored|Rejected|Failed|TimedOut|Cancelled|Aborted/;
 async function cargarDescargas(){let pd=(await Promise.all([traerXfers(),traerP2PDL(),cargarRech()]))[1];quitarApartadas(pd);pintarRevision();const xs=[...XFERS].reverse().filter(x=>!NOERA[clave('s',x)]);PDL=pd.filter(x=>!NOERA[clave('p',x)]);pd=PDL;
   pintarDescargas(xs,pd);
   // Donde quedo cada descarga terminada: si Ordenar ya la paso a la biblioteca, sale con su nombre nuevo en "Agregadas a la biblioteca"
@@ -1365,7 +1370,7 @@ async function clicTodas(e){const bq=e.target.closest('button[data-quitarrech]')
     o.ok[k]=1;if(fromSong)marcarProbada(keyOf(fromSong),r);toast('Agregada a descargas')}
   catch(err){toast(msgErr(err)||'No se pudo pedir la descarga')}
   pintarRes();return true}
-async function traerP2PDL(){if(!REDES.some(r=>r.instalado))return[];try{return arr(await api('/api/p2p/descargas'))}catch(e){return[]}}
+async function traerP2PDL(){if(!REDES.some(r=>r.instalado))return[];try{const x=arr(await api('/api/p2p/descargas'));PT=Date.now();return x}catch(e){return[]}}
 const velTx=v=>v>=1048576?(v/1048576).toFixed(1)+' MB/s':Math.round(v/1024)+' KB/s', etaTx=s=>s>=3600?Math.floor(s/3600)+' h '+Math.round(s%3600/60)+' min':s>=60?Math.round(s/60)+' min':s+' s';
 function infoP2P(x){if(x.estado=='listo'||x.estado=='fallo')return'';const f=x.fuentes,p=[];let mal=false,av='';
   if(x.red=='qbt'){if(f)p.push(`🌱 ${f.conectadas} de ${f.total} semillas conectadas · ${f.pares} ${f.pares==1?"par":"pares"}`);

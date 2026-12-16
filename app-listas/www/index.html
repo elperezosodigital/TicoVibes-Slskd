@@ -798,7 +798,10 @@ $('#resultados').onclick=async e=>{if(await clicTodas(e))return;if(await clicP2P
   catch(err){b.disabled=false;delete b.dataset.ok;b.classList.remove('pri');b.textContent='Descargar';toast('No se pudo pedir la descarga')}};
 
 /* ---------- descargas ---------- */
-async function traerXfers(){try{const us=await api('/api/v0/transfers/downloads');XFERS=[];for(const u of us||[])for(const d of u.directories||[])for(const f of d.files||[])XFERS.push({id:f.id,username:u.username,filename:f.filename,state:f.state||'',percentComplete:f.percentComplete||0,size:f.size,puesto:f.placeInQueue||0,vel:f.averageSpeed||0})}catch(e){}}
+/* Descargas que el server canceló por no avanzar en 2 horas (buscartodas.js): se muestran como fallidas con el motivo */
+let TRAB=new Set(),TRABH=2,TRABT=0;
+async function traerTrab(){if(Date.now()-TRABT<60e3)return;TRABT=Date.now();try{const o=await api('/api/buscartodas/trabadas');TRAB=new Set(o.canceladas||[]);TRABH=o.horas||2}catch(e){}}
+async function traerXfers(){traerTrab();try{const us=await api('/api/v0/transfers/downloads');XFERS=[];for(const u of us||[])for(const d of u.directories||[])for(const f of d.files||[])XFERS.push({id:f.id,username:u.username,filename:f.filename,state:f.state||'',percentComplete:f.percentComplete||0,size:f.size,puesto:f.placeInQueue||0,vel:f.averageSpeed||0})}catch(e){}}
 function txEstado(s){if(/Succeeded/.test(s))return'Listo';if(/InProgress/.test(s))return'Bajando';if(/Queued/.test(s))return'En cola';if(/Initializing|Requested/.test(s))return'Iniciando';if(/Errored|Rejected|Failed|TimedOut/.test(s))return'Falló';if(/Cancelled/.test(s))return'Cancelada';return s}
 const FALLO=/Errored|Rejected|Failed|TimedOut|Cancelled/;
 async function cargarDescargas(){let pd=(await Promise.all([traerXfers(),traerP2PDL(),cargarRech()]))[1];quitarApartadas(pd);pintarRevision();const xs=[...XFERS].reverse().filter(x=>!NOERA[clave('s',x)]);PDL=pd.filter(x=>!NOERA[clave('p',x)]);pd=PDL;
@@ -897,7 +900,7 @@ function pintarDescargas(xs,pd){
   for(const [g,v] of grp)if(v.length<2)grp.delete(g);const hechos=new Set();
   const slsk=xs.map(x=>{const g=FALLO.test(x.state)&&carpetaDe(x);if(g&&grp.has(g)){if(hechos.has(g))return'';hechos.add(g);return htmlAlbFallo(g,grp.get(g),xs)}
     const k=XFERS.indexOf(x);const mal=FALLO.test(x.state);
-    return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}${infoSlsk(x)}
+    return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(mal&&TRAB.has(x.id)?`Falló: ${TRABH} h sin avanzar`:txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}${infoSlsk(x)}
     ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>${botonSiguiente(cancionDe(x),'s'+k)}`:''}
     ${/Succeeded/.test(x.state)?`<div class="oirbtn"><button data-oir="s${k}">▶ Escuchar</button></div>`:''}
     ${!/Succeeded/.test(x.state)&&!mal&&x.id?botonCancelar('s|'+x.username+'|'+x.id,'s'+k):''}</div>`}).join('');

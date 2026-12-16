@@ -11,7 +11,7 @@ const TANDA = 5, CADA = 11000;
 const GUARDAR_HORAS = 6;            // las búsquedas viven 6 h en el servidor; después se olvidan
 const MAX_CANCIONES = 3000;
 
-module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJson, leerCuerpo, slskBajar, p2pBajar, slskd }) {
+module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJson, leerCuerpo, slskBajar, p2pBajar, slskd, p2pDescargas, p2pCancelar }) {
   const ARCHIVO = path.join(root, 'buscartodas.json');
   let T = {};   // lista -> { cola:[{k,q}], hechas:{k:{s, p:{red:id}, t}}, total, activa, t }
   try { T = JSON.parse(fs.readFileSync(ARCHIVO, 'utf8')) || {} } catch { T = {} }
@@ -69,7 +69,7 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
     log(`Bajar varias: sigo con el lote que iba (${x.pos} de ${x.total})`); correrLote(x).catch(e => log('Bajar varias: ' + (e && e.message))) }
 
   // Trabajos de Descargas que antes hacía la página paso a paso (y se cortaban al cerrar la app): ahora los hace el servidor.
-  const FALLO = /Errored|Rejected|Failed|TimedOut|Cancelled/;
+  const FALLO = /Errored|Rejected|Failed|TimedOut|Cancelled|Aborted/;
   const GUID = /^[0-9a-fA-F-]{36}$/;
   const quitar = (u, id) => slskd('DELETE', `/api/v0/transfers/downloads/${encodeURIComponent(u)}/${id}?remove=true`);
   async function limpiarHistorial(tipo) {
@@ -82,48 +82,83 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
       for (let i = 0; i < v.length; i += 6) { const rs = await Promise.all(v.slice(i, i + 6).map(([u, id]) => quitar(u, id).catch(() => ({ code: 502 })))); ok += rs.filter(x => x.code < 300).length }
       log(`Limpiar historial (${tipo}): se quitaron ${ok} de ${v.length}`) })();
     return { code: 200, n: v.length }; }
-  // Descargas trabadas (Hernán, 16 dic): una descarga de Soulseek que no avanza en 2 horas se cancela sola y pasa a fallidas
-  // (en slskd queda "Completed, Cancelled": la página la cuenta como fallida y la canción vuelve a Faltan). Solo cancela: no borra archivos.
-  // "Avanzar" = bajó más bytes o cambió de estado (por ejemplo de "En cola" a "Bajando"). Lo que espera en la fila propia de slskd
-  // ("Queued, Locally") no cuenta como trabado: espera su turno en este server. Se guarda en soulseek-movil\trabadas.json,
-  // así un reinicio del servidor no vuelve a contar las 2 horas desde cero.
+  // Protocolo automático de Descargas (Hernán, 16 dic): que nada se quede en el limbo llenando la pantalla.
+  // 1) Trabada: una descarga que no avanza en 2 horas (no bajó más bytes ni cambió de estado) se cancela sola.
+  //    - Soulseek: queda "Completed, Cancelled" (fallida) con la etiqueta "Falló: 2 h sin avanzar".
+  //    - qBittorrent, AirDC++ y aMule: se quita del programa (sin borrar lo ya bajado) y la canción vuelve a Faltan.
+  //    No cuenta como trabado lo que espera turno en este mismo server: "Queued, Locally" de slskd, ni un torrent en la
+  //    fila de qBittorrent que sí tiene semillas. Un torrent en fila sin ninguna semilla sí cuenta (no va a bajar nunca).
+  // 2) Fallida: lo que falló (incluye "Aborted" de Soulseek y "Falló" de las otras redes) se quita de la lista a los 30 min.
+  //    La canción ya está otra vez en Faltan, donde se busca de nuevo (o la busca sola "Buscar las que faltan").
+  // Solo quita renglones y cancela: nunca borra archivos terminados. Se guarda en soulseek-movil\trabadas.json,
+  // así un reinicio del servidor no vuelve a contar desde cero; si el server o slskd estuvieron apagados, ese rato no cuenta.
   const TRABADA = Math.max(0.25, +(process.env.TV_TRABADA_HORAS || 2)) * 3600e3;
+  const QUITAR_FALLIDA = Math.max(5, +(process.env.TV_FALLIDA_MIN || 30)) * 60e3;
   const TRABADAS = path.join(root, 'trabadas.json');
-  let visto = {};   // id -> { b: bytes, e: estado, t: última vez que avanzó (ms) }
-  let canceladas = {};   // id -> cuándo se canceló por trabada (para mostrar el motivo en la página)
-  let ultimaRevision = 0;   // si el server o slskd estuvieron apagados, ese rato no cuenta como "sin avanzar"
-  try { const x = JSON.parse(fs.readFileSync(TRABADAS, 'utf8')) || {}; visto = x.visto || {}; canceladas = x.canceladas || {}; ultimaRevision = +x.ultima || 0 } catch {}
-  const guardarTrabadas = () => { const tmp = TRABADAS + '.tmp'; fs.writeFile(tmp, JSON.stringify({ visto, canceladas, ultima: ultimaRevision }), e => { if (!e) fs.rename(tmp, TRABADAS, () => {}) }) };
+  let visto = {};   // clave -> { b: bytes, e: estado, t: última vez que avanzó (ms) }   (Soulseek: id; otras redes: p:red:id)
+  let fallo = {};   // clave -> desde cuándo se ve fallida
+  let canceladas = {};   // id de Soulseek -> cuándo se canceló por trabada (para mostrar el motivo en la página)
+  let ultimaRevision = 0;
+  try { const x = JSON.parse(fs.readFileSync(TRABADAS, 'utf8')) || {}; visto = x.visto || {}; fallo = x.fallo || {}; canceladas = x.canceladas || {}; ultimaRevision = +x.ultima || 0 } catch {}
+  const guardarTrabadas = () => { const tmp = TRABADAS + '.tmp'; fs.writeFile(tmp, JSON.stringify({ visto, fallo, canceladas, ultima: ultimaRevision }), e => { if (!e) fs.rename(tmp, TRABADAS, () => {}) }) };
   // slskd manda las fechas en UTC; si no traen zona se toman como UTC
   const msDe = s => { if (!s) return 0; const t = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + 'Z'); return isFinite(t) ? t : 0 };
+  const horas = ms => Math.round(ms / 360e3) / 10;
   let revisandoTrabadas = false;
   async function revisarTrabadas() {
     if (revisandoTrabadas) return; revisandoTrabadas = true;
     try {
-      const r = await slskd('GET', '/api/v0/transfers/downloads'); if (r.code !== 200) return;
-      let us; try { us = JSON.parse(r.bytes.toString('utf8')) || [] } catch { return }
-      const ahora = Date.now(), vivos = {}, cancelar = [];
-      // Más de 15 min sin revisar (server o slskd apagados): el reloj de cada descarga se corre ese rato
+      const r = await slskd('GET', '/api/v0/transfers/downloads');
+      let us = null; if (r.code === 200) { try { us = JSON.parse(r.bytes.toString('utf8')) || [] } catch { us = null } }
+      const pd = p2pDescargas ? await p2pDescargas().catch(() => null) : [];
+      if (!us && !pd) return;
+      const ahora = Date.now(), vivos = {}, fallas = {}, cancelar = [], quitarF = [];
+      // Más de 15 min sin revisar: el reloj de cada descarga se corre ese rato
       const hueco = ultimaRevision && ahora - ultimaRevision > 15 * 60e3 ? ahora - ultimaRevision : 0;
-      if (hueco) { for (const v of Object.values(visto)) v.t += hueco; log(`Descargas trabadas: ${Math.round(hueco / 60e3)} min sin revisar; ese rato no cuenta`) }
+      if (hueco) { for (const v of Object.values(visto)) v.t += hueco; for (const k of Object.keys(fallo)) fallo[k] += hueco; log(`Descargas: ${Math.round(hueco / 60e3)} min sin revisar; ese rato no cuenta`) }
       ultimaRevision = ahora;
-      for (const u of us) for (const d of u.directories || []) for (const f of d.files || []) {
+      // Una descarga: avanza o no; desde cuándo está quieta
+      const seguir = (k, b, st, desde, espera) => {
+        const v = visto[k];
+        const t = espera ? ahora : !v ? (b || hueco || !desde ? ahora : Math.min(ahora, desde)) : (v.b !== b || v.e !== st) ? ahora : v.t;
+        vivos[k] = { b, e: st, t }; return ahora - t; };
+      const marcarFallo = k => { fallas[k] = fallo[k] || ahora; return ahora - fallas[k]; };
+      if (us) for (const u of us) for (const d of u.directories || []) for (const f of d.files || []) {
         if (!f.id || !GUID.test(f.id)) continue;
-        const st = String(f.state || ''), b = +f.bytesTransferred || 0;
-        if (/Completed/.test(st)) continue;   // ya terminó (bien o mal)
-        const v = visto[f.id];
-        // Primera vez que se ve: si no ha bajado nada, cuenta desde que se pidió; si ya bajó algo, desde ahora
-        const t = !v ? (b || hueco ? ahora : Math.min(ahora, msDe(f.enqueuedAt) || msDe(f.requestedAt) || ahora))
-          : (v.b !== b || v.e !== st) ? ahora : v.t;
-        vivos[f.id] = { b, e: st, t };
-        if (/Locally/.test(st)) { vivos[f.id].t = ahora; continue }
-        if (ahora - t >= TRABADA) cancelar.push({ u: u.username, id: f.id, n: String(f.filename || '').split(/[\\/]/).pop(), h: Math.round((ahora - t) / 360e3) / 10 }) }
-      visto = vivos;
+        const st = String(f.state || ''), b = +f.bytesTransferred || 0, n = String(f.filename || '').split(/[\\/]/).pop();
+        if (FALLO.test(st)) { if (marcarFallo(f.id) >= QUITAR_FALLIDA) quitarF.push({ red: 'slsk', u: u.username, id: f.id, n }); continue }
+        if (/Completed/.test(st)) continue;   // terminó bien
+        const q = seguir(f.id, b, st, msDe(f.enqueuedAt) || msDe(f.requestedAt), /Locally/.test(st));
+        if (q >= TRABADA) cancelar.push({ red: 'slsk', u: u.username, id: f.id, n, h: horas(q) }) }
+      else for (const k of Object.keys(visto)) if (!k.startsWith('p:')) { vivos[k] = visto[k]; if (fallo[k]) fallas[k] = fallo[k] }
+      if (pd) for (const x of pd) {
+        if (!x || !x.red || !x.id) continue;
+        const k = `p:${x.red}:${x.id}`, n = String(x.n || x.id);
+        if (x.estado === 'listo') continue;
+        if (x.estado === 'fallo') { if (marcarFallo(k) >= QUITAR_FALLIDA) quitarF.push({ red: x.red, id: x.id, n }); continue }
+        // En la fila de qBittorrent con semillas: espera su turno (no está trabado)
+        const espera = x.red === 'qbt' && /^queued/i.test(x.txt || '') && x.fuentes && x.fuentes.total > 0;
+        const q = seguir(k, +x.b || 0, String(x.txt || x.estado || ''), +x.desde || 0, espera);
+        if (q >= TRABADA) cancelar.push({ red: x.red, id: x.id, n, h: horas(q) }) }
+      else for (const k of Object.keys(visto)) if (k.startsWith('p:')) { vivos[k] = visto[k]; if (fallo[k]) fallas[k] = fallo[k] }
+      visto = vivos; fallo = fallas;
       for (const c of cancelar) {
-        // DELETE sin remove=true: slskd la cancela y la deja en la lista como cancelada (fallida)
-        const x = await slskd('DELETE', `/api/v0/transfers/downloads/${encodeURIComponent(c.u)}/${c.id}`).catch(() => ({ code: 502 }));
-        if (x.code < 300 || x.code === 404) { delete visto[c.id]; canceladas[c.id] = ahora; log(`Descarga trabada ${c.h} h sin avanzar: cancelada y pasa a fallidas (${c.n}, de ${c.u})`) }
-        else log(`Descarga trabada: no se pudo cancelar (${x.code}) ${c.n}`) }
+        let ok = false, code = '';
+        if (c.red === 'slsk') {
+          // DELETE sin remove=true: slskd la cancela y la deja en la lista como cancelada (fallida)
+          const x = await slskd('DELETE', `/api/v0/transfers/downloads/${encodeURIComponent(c.u)}/${c.id}`).catch(() => ({ code: 502 }));
+          ok = x.code < 300 || x.code === 404; code = x.code;
+          if (ok) { canceladas[c.id] = ahora; fallo[c.id] = ahora; log(`Descarga trabada ${c.h} h sin avanzar: cancelada y pasa a fallidas (${c.n}, de ${c.u})`) } }
+        else { try { await p2pCancelar(c.red, c.id); ok = true } catch (e) { code = e && e.message }
+          if (ok) log(`Descarga trabada ${c.h} h sin avanzar en ${c.red}: quitada; la canción vuelve a Faltan (${c.n})`) }
+        if (ok) delete visto[c.red === 'slsk' ? c.id : `p:${c.red}:${c.id}`]; else log(`Descarga trabada: no se pudo cancelar (${code}) ${c.n}`) }
+      let nq = 0;
+      for (const c of quitarF) {
+        let ok = false;
+        if (c.red === 'slsk') { const x = await quitar(c.u, c.id).catch(() => ({ code: 502 })); ok = x.code < 300 || x.code === 404 }
+        else { try { await p2pCancelar(c.red, c.id); ok = true } catch {} }
+        if (ok) { nq++; delete fallo[c.red === 'slsk' ? c.id : `p:${c.red}:${c.id}`] } }
+      if (nq) log(`Descargas: se quitaron ${nq} fallidas de la lista (vuelven a Faltan)`);
       for (const id of Object.keys(canceladas)) if (ahora - canceladas[id] > 3 * 24 * 3600e3) delete canceladas[id];
       guardarTrabadas();
     } finally { revisandoTrabadas = false } }
@@ -138,7 +173,7 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
   async function atender(req, res, u) {
     const p = u.pathname, m = req.method;
     let mm; if ((mm = p.match(/^\/api\/buscartodas\/bajar\/([0-9a-f-]{36})$/)) && m === 'GET') { const x = lotes.get(mm[1]); return x ? enviarJson(res, 200, vistaLote(x)) : enviarJson(res, 404, { error: 'no existe' }) }
-    if (p === '/api/buscartodas/trabadas' && m === 'GET') return enviarJson(res, 200, { horas: TRABADA / 3600e3, canceladas: Object.keys(canceladas) });
+    if (p === '/api/buscartodas/trabadas' && m === 'GET') return enviarJson(res, 200, { horas: TRABADA / 3600e3, minFallida: QUITAR_FALLIDA / 60e3, canceladas: Object.keys(canceladas) });
     if (p === '/api/buscartodas/estado' && m === 'GET') return enviarJson(res, 200, vista(String(u.searchParams.get('lista') || '')));
     if (m !== 'POST') return enviarJson(res, 405, { error: 'no permitido' });
     let b; try { b = JSON.parse((await leerCuerpo(req, 1024 * 1024)).toString('utf8')) || {} } catch { b = {} }

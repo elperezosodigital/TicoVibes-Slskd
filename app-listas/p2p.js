@@ -105,6 +105,7 @@ const airdc = {
   async descargas() {
     const bs = (await this.api('GET', '/queue/bundles/0/100')) || [];
     return bs.map(x => ({ red: this.id, id: String(x.id), n: x.name, size: x.size || 0, pct: x.size ? Math.round(100 * (x.downloaded_bytes || 0) / x.size) : 0,
+      b: x.downloaded_bytes || 0, desde: x.time_added > 0 ? x.time_added * 1000 : 0,
       estado: x.status && (x.status.completed || x.status.downloaded) ? 'listo' : x.status && x.status.failed ? 'fallo' : (x.speed > 0 ? 'bajando' : 'cola'),
       txt: x.status && x.status.str || '', vel: x.speed > 0 ? x.speed : 0,
       fuentes: x.sources && typeof x.sources === 'object' ? { conectadas: x.sources.online | 0, total: x.sources.total | 0 } : null })); },
@@ -182,7 +183,7 @@ const qbt = {
     throw new ErrorRed('qBittorrent no pudo agregar ese torrent', 409); },
   async descargas() {
     const ts = (await this.api('GET', `/torrents/info?${form({ category: this.cat })}`)) || [];
-    return ts.map(x => ({ red: this.id, id: x.hash, n: x.name, size: x.size || 0, pct: Math.round(100 * (x.progress || 0)),
+    return ts.map(x => ({ red: this.id, id: x.hash, n: x.name, size: x.size || 0, pct: Math.round(100 * (x.progress || 0)), b: x.completed || 0, desde: x.added_on > 0 ? x.added_on * 1000 : 0,
       estado: x.progress >= 1 ? 'listo' : /error|missingFiles/i.test(x.state) ? 'fallo' : /^(downloading|forcedDL)$/.test(x.state) ? 'bajando' : 'cola', txt: x.state || '',
       // semillas conectadas / semillas que hay en total; pares; velocidad; puesto en la cola de qBittorrent (priority, -1 si no hay cola)
       fuentes: { conectadas: x.num_seeds | 0, total: x.num_complete > 0 ? x.num_complete : 0, pares: x.num_leechs | 0 }, vel: x.dlspeed > 0 ? x.dlspeed : 0,
@@ -249,6 +250,7 @@ const amule = {
   async descargas() {
     const o = (await this.api('GET', '/downloads?status=all')) || {};
     return (o.downloads || []).map(x => ({ red: this.id, id: String(x.hash || '').toLowerCase(), n: x.name, size: x.size_bytes || 0, pct: x.size_bytes ? Math.min(100, Math.round(100 * (x.completed_bytes || 0) / x.size_bytes)) : Math.round((x.progress && x.progress.percent) || 0),
+      b: x.completed_bytes || 0,
       estado: x.status === 'completed' ? 'listo' : /erroneous|insufficient_disk/.test(x.status) ? 'fallo' : x.status === 'downloading' ? 'bajando' : 'cola', txt: x.status || '',
       fuentes: x.sources && typeof x.sources === 'object' ? { conectadas: (x.sources.transferring | 0) || (x.sources.connected | 0), total: x.sources.total | 0 } : null,
       vel: x.speed_bytes_per_second > 0 ? x.speed_bytes_per_second : 0 })); },
@@ -374,12 +376,17 @@ async function descargarPorId(sid, k) {
   const b = busquedas.get(String(sid || '')); if (!b) return { code: 404, obj: { error: 'esa busqueda ya no existe; busque de nuevo' } };
   const r = b.res.find(x => x.k === String(k || '')); if (!r) return { code: 404, obj: { error: 'ese resultado ya no esta' } };
   return descargarRes(b, r); }
+// Todas las descargas de las otras redes. Una red que no responde se salta (sus descargas no se tocan).
+async function descargasTodas() {
+  const listas = await Promise.all(Object.values(REDES).filter(r => r.configurado() && r.descargas).map(r => r.descargas().catch(() => [])));
+  return [].concat(...listas); }
+// Para el protocolo de Descargas (buscartodas.js): quita una descarga de su programa (sin borrar lo terminado)
+async function cancelar(id, did) { const red = REDES[id]; if (!red || !red.cancelar || !red.configurado()) throw new Error('esa red no deja cancelar'); await red.cancelar(String(did || '')) }
 async function atender(req, res, u) {
   const p = u.pathname, m = req.method; let mm;
   if (p === '/api/p2p/redes' && m === 'GET') return enviar(res, 200, await estadoRedes());
   if (p === '/api/p2p/descargas' && m === 'GET') {
-    const listas = await Promise.all(Object.values(REDES).filter(r => r.configurado()).map(r => r.descargas().catch(() => [])));
-    return enviar(res, 200, [].concat(...listas)); }
+    return enviar(res, 200, await descargasTodas()); }
   if (p === '/api/p2p/descargas/cancelar' && m === 'POST') {
     const o = json(await leer(req, 4096)) || {}; const red = REDES[String(o.red || '')];
     if (!red || !red.cancelar || !red.configurado()) return enviar(res, 400, { error: 'esa red no deja cancelar' });
@@ -412,7 +419,7 @@ async function carpetas() {
     catch (e) { /* si el programa esta apagado, se usan las carpetas de siempre */ } }
   carpetasCache = r; carpetasT = Date.now(); return r; }
 
-module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, REDES, carpetas, descargarPorId,
+module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, REDES, carpetas, descargarPorId, descargasTodas, cancelar,
   // Para "Buscar las que faltan" en el servidor (buscartodas.js): solo BUSCA, con la misma fila de cada red
   redesListas: () => Object.values(REDES).filter(r => r.configurado() && r.cola.length < MAX_COLA - 10).map(r => r.id),
   nueva: (id, q) => { const red = REDES[id]; return red && red.configurado() ? nueva(red, q) : null } }; };

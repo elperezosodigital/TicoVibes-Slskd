@@ -155,13 +155,24 @@ async function encontrar(n, size, tipo) {
   if (tipo === 'archivo') lista.sort((a, b) => b.st.mtimeMs - a.st.mtimeMs), lista = lista.slice(0, 1);
   else lista.sort((a, b) => a.p.localeCompare(b.p, 'es', { numeric: true }));
   return lista.slice(0, MAX_RES).map(x => x.p); }
+/* Ordenar mando ese archivo a la Papelera (falso FLAC, duplicado, MP3, no era la cancion): ya no esta en Descargas ni en la biblioteca.
+   Sin esto la cancion se quedaba para siempre como "a ordenar" en Listas, aunque Ordenar ya no tuviera nada (Hernan, 17 dic). */
+async function enPapelera(n, tipo) {
+  const nn = sinTilde(n); if (!nn) return false;
+  const nt = nn.replace(/\.[^.]+$/, ''), base = s => sinTilde(path.basename(s)), tronco = s => base(s).replace(/\.[^.]+$/, '');
+  const igual = p => base(p) === nn || (tronco(p).startsWith(nt + '_') && /^_\d{6,}$/.test(tronco(p).slice(nt.length))) || (tipo !== 'archivo' && tronco(p) === nt);
+  const { regs } = await traerRegistros();
+  for (const r of regs) for (const m of r.papelera || []) {
+    if (!m || !m.de || !AUD.has(lc(path.extname(m.de)))) continue;
+    if (igual(m.de) || (tipo !== 'archivo' && path.dirname(m.de).split(/[\\/]/).some(seg => sinTilde(seg) === nn))) return true; }
+  return false; }
 async function buscar(n, size, tipo) { return Promise.all((await encontrar(n, size, tipo)).map(datos)) }
 // Para la lista de Descargas: donde quedo cada descarga terminada (y con que nombre, si Ordenar la renombro)
 async function ubicar(items) {
   const out = [];
   for (const it of items.slice(0, 300)) {
     const ps = await encontrar(String(it.n || '').slice(0, 400), +it.size || 0, it.tipo === 'archivo' ? 'archivo' : 'nombre');
-    if (!ps.length) { out.push({ k: it.k, lugar: 'ninguno' }); continue }
+    if (!ps.length) { out.push({ k: it.k, lugar: await enPapelera(String(it.n || '').slice(0, 400), it.tipo === 'archivo' ? 'archivo' : 'nombre') ? 'papelera' : 'ninguno' }); continue }
     const p = ps[0], lugar = enDescargas(p) ? 'descargas' : dentro(p, DUPS) ? 'duplicados' : 'biblioteca';
     const dirs = [...new Set(ps.map(x => path.dirname(x)))];
     out.push({ k: it.k, lugar, archivos: ps.length, nombre: ps.map(x => path.basename(x)).join(' · ').slice(0, 300), carpeta: dirs.map(corto).join(' · ').slice(0, 300) }); }

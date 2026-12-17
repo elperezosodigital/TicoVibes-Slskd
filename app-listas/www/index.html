@@ -1004,6 +1004,12 @@ async function ubicarMine(){const it=[];
       const bib=u.lugar=='biblioteca'||u.lugar=='duplicados';
       /* "ninguno" no le quita el Ya está (pudo cambiar de nombre otra vez); solo si vuelve a aparecer en Descargas (Deshacer de Ordenar) */
       if(bib&&!m.bib){m.bib=1;cambio=true}else if(u.lugar=='descargas'&&m.bib){delete m.bib;cambio=true}
+      /* "a ordenar" es solo lo que sigue en Descargas (Hernán, 17 dic: Listas decía 12 a ordenar y Ordenar no tenía nada).
+         Si Ordenar lo mandó a la Papelera (falso FLAC, MP3, no era la canción), vuelve a Faltan para buscar otra.
+         Si una de Soulseek ya no aparece en ningún lado en 3 revisiones seguidas (~1 min), también vuelve a Faltan.
+         Lo que ya está en la biblioteca sigue como Ya está (enLib va primero). */
+      if(!m.bib){if(u.lugar=='papelera'||(u.lugar=='ninguno'&&!m.red&&(m.nada=(m.nada|0)+1)>=3)){delete MINE[u.k];cambio=true;continue}
+        if(u.lugar!='ninguno'&&m.nada){delete m.nada;cambio=true}}
       if(u.lugar!='ninguno'&&m.donde!=u.lugar){m.donde=u.lugar;cambio=true}}}
   store('tv-mine',MINE);if(cambio)pintarLista()}
 /* Comparar la lista con la biblioteca ahora mismo (vuelve a leer la carpeta Music): marca las que ya están y deja en Faltan las que no */

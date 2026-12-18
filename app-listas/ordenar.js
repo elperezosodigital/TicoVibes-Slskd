@@ -2,7 +2,8 @@
 // Pedido (13 dic): "El server debe hacer esto automaticamente al presionar el boton Ordenar ... no quiero carpetas extras.
 //   Lo que sirve va a la biblioteca y lo que no a la papelera." y "No quiero carpetas desordenadas con nombres que no tienen
 //   sentido y/o carpetas con nombres similares".
-// 1) POST /api/ordenar/ahora     -> UN toque: revisa todo y lo hace (mueve, arregla etiquetas, pone portadas, manda a la Papelera).
+// 1) POST /api/ordenar/ahora     -> UN toque: arranca en el server y responde enseguida (202); revisa todo y lo hace (mueve, arregla etiquetas, pone portadas, manda a la Papelera).
+//    GET  /api/ordenar/estado    -> cómo va (enCurso, paso) y el resultado de la última vuelta. Sigue aunque se cierre la página.
 //    GET  /api/ordenar/plan      -> solo mira (lo mismo, sin hacer nada). POST /api/ordenar/aplicar sigue existiendo.
 // 2) POST /api/ordenar/deshacer  -> devuelve a su lugar lo que movio la ultima vez (lo de la Papelera se recupera desde ahi).
 // Reglas:
@@ -1617,6 +1618,23 @@ async function deshacer(archivo) {
   log(`Ordenar: se deshizo ${reg.archivo} (${r.devueltos} devueltos, ${r.errores.length} errores)`);
   return { code: 200, obj: Object.assign(r, { creados: reg.creados.map(c => corto(c.a)) }) }; }
 
+/* ---------- Ordenar en segundo plano (no depende de la página) ---------- */
+let tarea = null; // { inicio, paso, fin, code, resultado }
+function estadoTarea() { return tarea ? { enCurso: !tarea.fin, inicio: tarea.inicio, paso: tarea.paso, fin: tarea.fin || null, code: tarea.code || null, resultado: tarea.resultado || null } : { enCurso: false } }
+function ordenarTodo() {
+  trabajando = true; const t = tarea = { inicio: new Date().toISOString(), paso: 'Revisando Descargas, Soulseek y la biblioteca' };
+  log('Ordenar: empezó (en el server, no depende de la página)');
+  (async () => {
+    const x = await armarPlan(); plan = x;
+    // portadas: la primera opcion solo si coincide de verdad (artista y album o cancion); si no, no se pone ninguna
+    const port = {}; for (const it of x.items) if (it.opciones) port[it.i] = it.opciones[0] && it.opciones[0].segura ? 0 : -1;
+    let r = { code: 200, obj: null };
+    if (x.items.length) { t.paso = `Ordenando ${x.items.length} ${x.items.length === 1 ? 'cosa' : 'cosas'}`; r = await aplicar(x.id, x.items.map(it => it.i), port); }
+    const sinPortada = x.items.filter(it => it.opciones && port[it.i] === -1).map(it => `No encontré una portada segura para ${it.aC.replace(/ \(adentro.*$/, '')}`);
+    t.code = r.code; t.resultado = Object.assign({ nada: !x.items.length, biblioteca: x.biblioteca, revisados: x.revisados, retenidas: x.retenidas, revisar: x.revisar.concat(sinPortada), seg: x.seg }, r.obj || {});
+  })().catch(e => { log('Ordenar, error: ' + (e && e.stack || e)); t.code = 500; t.resultado = { error: 'error interno: ' + (e && e.message) } })
+    .finally(() => { t.fin = new Date().toISOString(); t.paso = 'Terminado'; trabajando = false; log(`Ordenar: terminó (${t.code})`) }); }
+
 /* ---------- rutas ---------- */
 function enviarJson(res, code, obj) { if (res.headersSent || res.destroyed) return; const b = Buffer.from(JSON.stringify(obj));
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': b.length }); res.end(b) }
@@ -1631,17 +1649,15 @@ async function atender(req, res, u) {
       const x = await armando;
       return enviarJson(res, 200, Object.assign({}, x, { items: x.items.map(({ de, a, extraer, ...r }) => r) })); }
     // Pedido (13 dic): un solo toque. Revisa todo y lo hace: lo que sirve a la biblioteca, lo que no a la Papelera.
+    // Hernán (18 dic): "¿Por qué Ordenar depende de que la ventana esté abierta? Esto lo hace el server."
+    // El toque solo arranca el trabajo y responde enseguida; el server sigue solo aunque se cierre la página.
+    // La página pregunta /api/ordenar/estado para ver cómo va y el resultado.
     if (p === '/api/ordenar/ahora' && m === 'POST') {
-      if (trabajando || armando) return enviarJson(res, 409, { error: 'Ya se está ordenando; espere un momento.' });
-      trabajando = true; try {
-        const x = await armarPlan(); plan = x;
-        // portadas: la primera opcion solo si coincide de verdad (artista y album o cancion); si no, no se pone ninguna
-        const port = {}; for (const it of x.items) if (it.opciones) port[it.i] = it.opciones[0] && it.opciones[0].segura ? 0 : -1;
-        let r = { code: 200, obj: null };
-        if (x.items.length) r = await aplicar(x.id, x.items.map(it => it.i), port);
-        const sinPortada = x.items.filter(it => it.opciones && port[it.i] === -1).map(it => `No encontré una portada segura para ${it.aC.replace(/ \(adentro.*$/, '')}`);
-        return enviarJson(res, r.code, Object.assign({ nada: !x.items.length, biblioteca: x.biblioteca, revisados: x.revisados, retenidas: x.retenidas, revisar: x.revisar.concat(sinPortada), seg: x.seg }, r.obj || {}));
-      } finally { trabajando = false } }
+      if (tarea && !tarea.fin) return enviarJson(res, 202, estadoTarea()); // ya va: se sigue mirando la misma vuelta
+      if (trabajando || armando) return enviarJson(res, 409, { error: 'Ya hay algo en curso; espere un momento.' });
+      ordenarTodo();
+      return enviarJson(res, 202, estadoTarea()); }
+    if (p === '/api/ordenar/estado' && m === 'GET') return enviarJson(res, 200, estadoTarea());
     if (p === '/api/ordenar/aplicar' && m === 'POST') {
       const b = await cuerpo(req) || {};
       if (trabajando || armando) return enviarJson(res, 409, { error: 'Ya hay algo en curso; espere un momento.' });

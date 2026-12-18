@@ -977,8 +977,9 @@ $('#descargas').onclick=async e=>{
   const ab=e.target.closest('button[data-albbus]'); if(ab){buscarAlbumDesde(ab.dataset.albbus);return}
   const bo=e.target.closest('button[data-oir]'); if(bo){abrirOir(bo.dataset.oir,false);return}
   const re=e.target.closest('button[data-re]'); if(re){const x=XFERS[+re.dataset.re];if(!x)return;re.disabled=true;re.textContent='Pidiendo…';
-    try{if(x.id)await api(`/api/v0/transfers/downloads/${encodeURIComponent(x.username)}/${x.id}`,{method:'DELETE'})}catch(err){}
-    try{await pedirDescarga({u:x.username,fn:x.filename,size:x.size},cancionDe(x));toast('Se pidió de nuevo')}catch(err){toast('No se pudo reintentar; pruebe Buscar otra')}
+    /* Un solo pedido: el server quita la fallida y la vuelve a pedir, aunque se cierre la app (antes eran dos y podía quedar borrada sin pedir) */
+    try{await api('/api/buscartodas/reintentar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({u:x.username,files:[{id:x.id||'',filename:x.filename,size:x.size}]})});toast('El server la está pidiendo de nuevo')}catch(err){toast('No se pudo reintentar; pruebe Buscar otra')}
+    await dormir(1500);
     cargarDescargas();return}
   const ot=e.target.closest('button[data-otra]'); if(ot){const x=XFERS[+ot.dataset.otra];if(!x)return;const s=cancionDe(x);fromSong=s;
     $('#q').value=s?qDe(s):x.filename.split(/[\\/]/).pop().replace(/\.[^.]+$/,'').replace(/^\d{1,3}[\s.\-_]+/,'').replace(/[_]+/g,' ');
@@ -1506,12 +1507,12 @@ $('#oir').onclick=async e=>{if(e.target.id=='oir'){$('#oirListo').click();return
   if(e.target.id=='oirNo'){o.conf=false;pintarOir();return}
   if(e.target.id=='oirOtra'){const s=o.it.song;fromSong=s;$('#q').value=s?qDe(s):o.it.n.replace(/\.[^.]+$/,'').replace(/^\d{1,3}[\s.\-_]+/,'').replace(/[_]+/g,' ');$('#oirListo').click();go('buscar');buscarTodas();return}
   if(e.target.id=='oirSi'){e.target.disabled=true;e.target.textContent='Apartando…';document.querySelectorAll('#oir audio').forEach(a=>a.pause());
-    let r;try{r=await api('/api/escuchar/noera',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:o.arch.map(a=>a.id),motivo:o.motivo,n:o.it.n,size:o.it.size,red:o.it.t=='s'?'slsk':o.it.x.red,u:o.it.t=='s'?o.it.x.username:'',cancion:o.it.song?o.it.song.a+' – '+o.it.song.t:''})})}
+    let r;try{r=await api('/api/escuchar/noera',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:o.arch.map(a=>a.id),motivo:o.motivo,n:o.it.n,size:o.it.size,red:o.it.t=='s'?'slsk':o.it.x.red,u:o.it.t=='s'?o.it.x.username:'',xid:o.it.t=='s'?o.it.x.id||'':'',cancion:o.it.song?o.it.song.a+' – '+o.it.song.t:''})})}
     catch(err){toast(msgErr(err)||'No se pudo apartar');e.target.disabled=false;e.target.textContent='Probar otra vez';return}
     const it=o.it;
     if(r.movidos.length){if(it.song){const k=keyOf(it.song);delete MINE[k];delete ACK[k];store('tv-mine',MINE);store('tv-ack',ACK)}
       NOERA[clave(it.t,it.x)]=Date.now();store('tv-noera',NOERA);
-      if(it.t=='s'&&it.x.id){try{await api(`/api/v0/transfers/downloads/${encodeURIComponent(it.x.username)}/${it.x.id}`,{method:'DELETE'})}catch(err){}}
+      /* la descarga de Soulseek la quita el server en el mismo pedido */
       toast('Apartado'+(it.song?': la canción volvió a Faltan':'')+'. Si vuelve a salir en Buscar, le aviso');cargarRech(true)}
     o.hecho=r;o.conf=false;pintarOir();cargarDescargas();if(LIST.length)pintarLista();return}};
 
@@ -1528,19 +1529,36 @@ function pintarOrdRes(){const el=$('#ordPlan'),r=ORDRES;if(!r){el.innerHTML='';r
       <div class="a">${x.tipo=='falso'?'Se va sola a la Papelera (si es un falso FLAC, la canción pasa a la lista «Falsos Flac»).':x.tipo=='pendiente'?'Se revisa la próxima vez que toque Ordenar.':'Se queda donde está.'}</div></div></div>`).join('');
   if(rv.length)h+=`<div class="sub">Se quedaron donde estaban</div><div class="res revisar">${rv.map(x=>`<div>${esc(x)}</div>`).join('')}</div>`;
   el.innerHTML=h}
-async function ordenarAhora(){const b=$('#btnOrdenar');if(b.disabled)return;b.disabled=true;b.textContent='Ordenando…';
-  $('#ordEstado').innerHTML='<span class="spin" style="display:inline-block;vertical-align:middle"></span> Revisando Descargas, Soulseek y la biblioteca, y ordenando. Puede tardar unos minutos; no cierre la página.';
-  ORDRES=null;pintarOrdRes();
+/* Hernán (18 dic): "¿Por qué Ordenar depende de que la ventana esté abierta? Esto lo hace el server."
+   El toque solo lo arranca: el server sigue solo aunque se cierre la página. Al volver, la página pregunta cómo va
+   (/api/ordenar/estado) y muestra el resultado una vez. */
+let ORDSIG=false;
+function ordOcupado(si,paso){const b=$('#btnOrdenar');b.disabled=si;b.textContent=si?'Ordenando…':'Ordenar';
+  if(si)$('#ordEstado').innerHTML=`<span class="spin" style="display:inline-block;vertical-align:middle"></span> ${esc(paso||'Revisando Descargas, Soulseek y la biblioteca')}… El server lo hace solo: puede cerrar la página y volver luego.`}
+function mostrarOrden(r){ORDRES=r;$('#ordEstado').textContent=r.biblioteca?`Biblioteca: ${r.biblioteca}`:'';pintarOrdRes();
+  if(r.archivo)pintarUltimo(r);
+  toast(r.nada?'No había nada para ordenar':`Listo: ${arr(r.movidos).length} a la biblioteca, ${arr(r.papelera).length} a la Papelera`+(arr(r.errores).length?`, ${arr(r.errores).length} con problema`:''));
+  (async()=>{try{await cargarLib()}catch(x){}UBIT=0})()}
+function ordTermino(e){ordOcupado(false);if(e.fin)store('tv-ordvisto',e.fin);
+  if(e.code>=400||!e.resultado){$('#ordEstado').textContent=(e.resultado&&e.resultado.error)||'No se pudo ordenar.';return}
+  mostrarOrden(e.resultado)}
+async function seguirOrden(e){if(ORDSIG)return;ORDSIG=true;
+  try{let fallos=0;
+    while(e&&e.enCurso){ordOcupado(true,e.paso);await dormir(3000);
+      try{e=await api('/api/ordenar/estado');fallos=0}catch(x){if(++fallos>=5){$('#ordEstado').textContent='No pude preguntarle al server cómo va. Sigue ordenando solo; vuelva a abrir Ordenar en un rato.';ordOcupado(false);return}}}
+    if(e)ordTermino(e)}
+  finally{ORDSIG=false}}
+async function ordenarAhora(){const b=$('#btnOrdenar');if(b.disabled)return;ordOcupado(true);ORDRES=null;pintarOrdRes();
   try{const r=await api('/api/ordenar/ahora',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'},1800000);
-    ORDRES=r;$('#ordEstado').textContent=r.biblioteca?`Biblioteca: ${r.biblioteca}`:'';pintarOrdRes();
-    if(r.archivo)pintarUltimo(r);
-    toast(r.nada?'No había nada para ordenar':`Listo: ${arr(r.movidos).length} a la biblioteca, ${arr(r.papelera).length} a la Papelera`+(arr(r.errores).length?`, ${arr(r.errores).length} con problema`:''));
-    try{await cargarLib()}catch(x){}UBIT=0}
-  catch(e){$('#ordEstado').textContent=msgErr(e)||'No se pudo ordenar. ¿El servidor está al día?'}
-  b.disabled=false;b.textContent='Ordenar'}
+    if(r&&'enCurso' in r){if(r.enCurso)return seguirOrden(r);return ordTermino(r)}
+    ordOcupado(false);mostrarOrden(r)} // server viejo: contesta al final
+  catch(e){ordOcupado(false);$('#ordEstado').textContent=msgErr(e)||'No se pudo ordenar. ¿El servidor está al día?'}}
+async function ordRevisar(){let e;try{e=await api('/api/ordenar/estado')}catch(x){return}
+  if(!e)return;if(e.enCurso)return seguirOrden(e);
+  if(e.fin&&e.resultado&&store('tv-ordvisto')!==e.fin&&!ORDSIG)ordTermino(e)}
 $('#btnOrdenar').onclick=ordenarAhora;
 let ULT=null, DESCONF=false;
-async function ordUltimo(){try{pintarUltimo(await api('/api/ordenar/ultimo'))}catch(e){}}
+async function ordUltimo(){try{pintarUltimo(await api('/api/ordenar/ultimo'))}catch(e){}ordRevisar()}
 function pintarUltimo(r){ULT=r;const el=$('#ordUltimo');if(!r||!r.archivo){el.innerHTML='';return}
   const mv=arr(r.movidos),er=arr(r.errores),qd=arr(r.quedan),cr=arr(r.creados),pp=arr(r.papelera);const f=new Date(r.fecha);
   el.innerHTML=`<div class="sub">Última vez</div><div class="res"><div class="t">${f.toLocaleString('es-CR',{dateStyle:'medium',timeStyle:'short'})}${r.deshecho?' · deshecho':''}</div>

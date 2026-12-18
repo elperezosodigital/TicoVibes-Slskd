@@ -44,7 +44,7 @@ function log(m) { const d = new Date(), p = n => String(n).padStart(2, '0');
 const p2p = require('./p2p')({ log });
 // Ordenar descargas (como la skill ordenar-descargas-ticovibes): todo vive en ordenar.js, bajo /api/ordenar/
 // La biblioteca de musica de Ordenar: la de TicoVibes (libraries.json), la misma que lee Listas
-const ordenar = require('./ordenar')({ log, carpetas: p2p.carpetas, bibliotecas: () => carpetasMusica() });
+const ordenar = require('./ordenar')({ log, carpetas: p2p.carpetas, bibliotecas: () => carpetasMusica(), listas: LISTAS });
 // Escuchar lo bajado y apartar lo que no era: escuchar.js, bajo /api/escuchar/
 // Portadas de las canciones de las listas (Deezer / iTunes): portadas.js, bajo /api/portada
 const portadas = require('./portadas')({ log, jsonWeb: ordenar.jsonWeb });

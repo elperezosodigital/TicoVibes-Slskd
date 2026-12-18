@@ -33,7 +33,8 @@
 //   artista principal aunque no tenga carpeta; recopilaciones sin "Various Artists" (3+ artistas, nombre, pista > 50) a Sencillos;
 //   nombre oficial del artista en iTunes aunque haya una sola carpeta; etiquetas y portada de los WAV (bloque "id3 ", SHA256 de "data");
 //   basura de DJ pool en los titulos; menos de 30 s -> lista "Para revisar" y Papelera; portadas cortadas a la Papelera y se busca otra;
-//   cover.png enorme -> cover.jpg; WAV con el RIFF mal hecho no se toca (lista "Para revisar"); 10 de las 40 busquedas para la biblioteca.
+//   cover.png enorme -> cover.jpg; WAV con el RIFF mal hecho se rehace (fmt y data tal cual), el cortado no se toca
+//   (lista "Para revisar"); siempre ID3v2.4 sin las marcas de DJ pool (Serato, TBPM, TKEY, COMM...); 10 de las 40 busquedas para la biblioteca.
 'use strict';
 const fs = require('fs'), fsp = fs.promises, path = require('path'), os = require('os'), crypto = require('crypto'), http = require('http'), https = require('https');
 const { pipeline } = require('stream/promises');
@@ -313,7 +314,9 @@ function limpiarDJ(titulo, artista) {
   for (let i = 0; i < 3; i++) t = t.replace(/\s+-[A-Za-z]{2,5}\s+\d{2,3}\s*$/, '').replace(/\s+(?:\d{1,2}[AB]|[A-G][#b]?m?)\s+\d{2,3}\s*$/, '').replace(/\s+\d{2,3}\s*bpm\s*$/i, '');
   t = t.replace(/\s+/g, ' ').replace(/[\s\-–—]+$/, '').trim();
   const a = String(artista || '').trim();
-  if (a && !artistaBasura(a)) { const m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(t); if (m && norm(m[1]) === norm(a)) t = m[2].trim() }
+  // "Artista - Cancion" o "A X Artista - Cancion" con el artista de la cancion adentro: queda solo la cancion
+  if (a && !artistaBasura(a)) { const m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(t), na = norm(principal(a));
+    if (m && na && (norm(m[1]) === norm(a) || m[1].split(/\s+(?:x|&|y|and|feat\.?|ft\.?|vs\.?)\s+|\s*[,;]\s*/i).some(p => norm(p) === na))) t = m[2].trim() }
   return t; }
 
 /* ---------- hashes ---------- */
@@ -589,7 +592,8 @@ async function trozosWav(ruta) {
     const data = trozos.find(t => t.id === 'data'); if (!data) throw new Error('WAV sin audio (sin bloque data)');
     return { trozos, data, size: st.size };
   } finally { await fd.close() } }
-// Pedido (18 dic): un WAV cuyo RIFF esta mal hecho (el tamano no cuadra) no se toca; se anota en la lista "Para revisar"
+/* Pedido (18 dic): un WAV con la cabecera mal hecha (el tamano del RIFF no cuadra con el archivo, o trae basura despues de sus
+   bloques) se rehace: "fmt " y "data" tal cual en un RIFF nuevo con los tamanos correctos. Si el audio esta cortado no se puede. */
 const wavMalos = new Map();
 async function wavMalo(ruta) {
   let st; try { st = await fsp.stat(ruta) } catch { return '' }
@@ -597,94 +601,134 @@ async function wavMalo(ruta) {
   let m = '';
   try { const w = await trozosWav(ruta), fd = await fsp.open(ruta, 'r'); let h; try { h = await leer(fd, 4, 4) } finally { await fd.close() }
     const riff = h.readUInt32LE(0) + 8, fin = w.trozos.reduce((a, t) => Math.max(a, t.pos + 8 + t.len + (t.len & 1)), 12);
-    if (riff !== st.size && !(riff + 1 === st.size && fin === st.size)) m = `el RIFF del WAV está mal hecho (dice ${riff} bytes y el archivo pesa ${st.size})`;
+    if (!w.trozos.some(t => t.id === 'fmt ')) m = 'el WAV no trae el bloque "fmt "';
+    else if (riff !== st.size && !(riff + 1 === st.size && fin === st.size)) m = `el RIFF del WAV está mal hecho (dice ${riff} bytes y el archivo pesa ${st.size})`;
     else if (fin < st.size - 1) m = 'el WAV trae datos sueltos después de sus bloques'; }
-  catch (e) { m = e.message }
+  catch (e) { m = 'roto: ' + e.message }
   wavMalos.set(k, m); while (wavMalos.size > 5000) wavMalos.delete(wavMalos.keys().next().value);
   return m; }
+const wavRoto = m => /^roto: /.test(m || '');           // no se puede arreglar (audio cortado, no es RIFF): se anota en "Para revisar"
 const shaRango = (ruta, ini, len) => new Promise((ok, mal) => { const h = crypto.createHash('sha256'); if (!len) return ok(h.digest('hex'));
   fs.createReadStream(ruta, { start: ini, end: ini + len - 1 }).on('data', c => h.update(c)).on('end', () => ok(h.digest('hex'))).on('error', mal) });
-// cambiar(tag de antes o null) -> tag nuevo (Buffer que empieza con "ID3") o null (sin etiqueta)
+// Copia bytes [ini, fin) de un archivo a otro abierto (en la posicion o), de a 4 MB. Devuelve la posicion siguiente.
+async function copiarRango(ruta, ini, fin, out, o) {
+  if (fin <= ini) return o;
+  const fd = await fsp.open(ruta, 'r'), b = Buffer.alloc(4 * 1048576);
+  try { for (let p = ini; p < fin;) { const { bytesRead } = await fd.read(b, 0, Math.min(b.length, fin - p), p); if (!bytesRead) throw new Error('el archivo se acabó antes de tiempo');
+      await out.write(b, 0, bytesRead, o); o += bytesRead; p += bytesRead } } finally { await fd.close() }
+  return o; }
+/* Reescribe un WAV: los mismos bloques (o solo "fmt " y "data" si la cabecera estaba mal hecha) y el bloque "id3 " nuevo al final.
+   cambiar(tag de antes o null) -> tag nuevo (Buffer "ID3...") o null. Antes de reemplazar: SHA256 del contenido de "data" igual, y el
+   archivo nuevo se recorre bloque por bloque para confirmar que el tamano del RIFF cuadra con el largo del archivo.
+   Respaldo (Deshacer): todo lo que no es el audio ("TVWC" + inicio y largo del audio + bytes de antes + bytes de despues). */
 async function reescribirWav(ruta, cambiar, sinRespaldo) {
-  const malo = await wavMalo(ruta); if (malo) throw new Error(malo + '; no se tocó');
+  const malo = await wavMalo(ruta); if (wavRoto(malo)) throw new Error(malo.replace(/^roto: /, '') + '; no se tocó');
   const st0 = await fsp.stat(ruta), w = await trozosWav(ruta);
   const viejo = w.trozos.find(t => /^id3 $/i.test(t.id));
   let tag0 = null; if (viejo) { const fd = await fsp.open(ruta, 'r'); try { tag0 = await leer(fd, viejo.pos + 8, viejo.len) } finally { await fd.close() } }
   const tag = cambiar(tag0);
+  const quedan = malo ? w.trozos.filter(t => t.id === 'fmt ' || t.id === 'data') : w.trozos.filter(t => !/^id3 $/i.test(t.id));
   const tmp = ruta + '.tv-tmp';
   try {
     const out = await fsp.open(tmp, 'wx'); let n = 12;
     try {
       await out.write(Buffer.from('RIFF\0\0\0\0WAVE', 'latin1'), 0, 12, 0);
-      for (const t of w.trozos) { if (/^id3 $/i.test(t.id)) continue;
-        const largo = 8 + t.len + (t.len & 1), fin = Math.min(t.pos + largo, st0.size);
-        await new Promise((ok, mal) => { const rs = fs.createReadStream(ruta, { start: t.pos, end: fin - 1 }); let o = n;
-          rs.on('data', async c => { rs.pause(); try { await out.write(c, 0, c.length, o); o += c.length; rs.resume() } catch (e) { rs.destroy(); mal(e) } });
-          rs.on('end', () => ok()); rs.on('error', mal) });
-        n += fin - t.pos; if (fin - t.pos < largo) { await out.write(Buffer.alloc(largo - (fin - t.pos)), 0, largo - (fin - t.pos), n); n += largo - (fin - t.pos) } }
+      for (const t of quedan) { const largo = 8 + t.len + (t.len & 1), fin = Math.min(t.pos + largo, st0.size);
+        n = await copiarRango(ruta, t.pos, fin, out, n);
+        if (fin - t.pos < largo) { const z = Buffer.alloc(largo - (fin - t.pos)); await out.write(z, 0, z.length, n); n += z.length } }  // byte de relleno
       if (tag && tag.length) { const hh = Buffer.alloc(8); hh.write('id3 ', 0, 'latin1'); hh.writeUInt32LE(tag.length, 4);
-        const pad = tag.length & 1 ? Buffer.alloc(1) : Buffer.alloc(0), b = Buffer.concat([hh, tag, pad]); await out.write(b, 0, b.length, n); n += b.length }
+        const b = Buffer.concat([hh, tag, Buffer.alloc(tag.length & 1)]); await out.write(b, 0, b.length, n); n += b.length }
       const sz = Buffer.alloc(4); sz.writeUInt32LE(n - 8); await out.write(sz, 0, 4, 4);
     } finally { await out.close() }
-    const w2 = await trozosWav(tmp);
+    const w2 = await trozosWav(tmp), malo2 = await wavMalo(tmp);
+    if (malo2) throw new Error('la copia nueva no quedó bien (' + malo2.replace(/^roto: /, '') + '); no se cambió nada');
     if (w2.data.len !== w.data.len) throw new Error('el audio de la copia no mide lo mismo; no se cambió nada');
     const [a1, a2] = await Promise.all([shaRango(ruta, w.data.pos + 8, w.data.len), shaRango(tmp, w2.data.pos + 8, w2.data.len)]);
     if (a1 !== a2) throw new Error('el audio de la copia no es idéntico; no se cambió nada');
     const st1 = await fsp.stat(ruta); if (st1.size !== st0.size || st1.mtimeMs !== st0.mtimeMs) throw new Error('el archivo cambió mientras se trabajaba');
     let r = null;
-    if (!sinRespaldo) { const resp = path.join(RESPALDO, fecha(), ...corto(ruta).split('\\')) + '.id3';
+    if (!sinRespaldo) { const resp = path.join(RESPALDO, fecha(), ...corto(ruta).split('\\')) + '.cabecera';
       await fsp.mkdir(path.dirname(resp), { recursive: true });
-      r = resp; let k = 1; while (await existe(r)) r = resp.replace(/\.id3$/, `.${k++}.id3`);
-      await fsp.writeFile(r, tag0 || Buffer.alloc(0), { flag: 'wx' }); }
+      r = resp; let k = 1; while (await existe(r)) r = resp.replace(/\.cabecera$/, `.${k++}.cabecera`);
+      const ini = w.data.pos + 8, finD = ini + w.data.len, fd = await fsp.open(ruta, 'r'); let antes, despues;
+      try { antes = await leer(fd, 0, ini); despues = await leer(fd, finD, st0.size - finD) } finally { await fd.close() }
+      const h = Buffer.alloc(12); h.write('TVWC', 0, 'latin1'); h.writeUInt32LE(ini, 4); h.writeUInt32LE(w.data.len, 8);
+      await fsp.writeFile(r, Buffer.concat([h, antes, despues]), { flag: 'wx' }); }
     await fsp.rename(tmp, ruta);
-    return { respaldo: r, sha: a1 };
+    return { respaldo: r, sha: a1, rehecho: !!malo };
   } catch (e) { await fsp.unlink(tmp).catch(() => {}); throw e } }
+// Deshacer: la cabecera guardada + el audio de ahora (solo si sigue identico)
 async function restaurarWav(ruta, respaldo, sha) {
-  const tag = await fsp.readFile(respaldo);
-  if (tag.length && tag.toString('latin1', 0, 3) !== 'ID3') throw new Error('la copia guardada no sirve');
+  const b = await fsp.readFile(respaldo);
+  if (b.length < 12 || b.toString('latin1', 0, 4) !== 'TVWC') throw new Error('la copia guardada no sirve');
+  const ini = b.readUInt32LE(4), len = b.readUInt32LE(8), antes = b.subarray(12, 12 + ini), despues = b.subarray(12 + ini);
   const w = await trozosWav(ruta);
-  if (await shaRango(ruta, w.data.pos + 8, w.data.len) !== sha) throw new Error('el audio cambió desde entonces; no se tocó');
-  await reescribirWav(ruta, () => tag.length ? tag : null, true); }
-// ID3v2.3/2.4: lista de frames {id, flags, body}. Lo que no se puede reescribir con seguridad (v2.2, unsync, comprimido) se rechaza.
+  if (w.data.len !== len || await shaRango(ruta, w.data.pos + 8, w.data.len) !== sha) throw new Error('el audio cambió desde entonces; no se tocó');
+  const tmp = ruta + '.tv-tmp';
+  try { const out = await fsp.open(tmp, 'wx');
+    try { await out.write(antes, 0, antes.length, 0); const n = await copiarRango(ruta, w.data.pos + 8, w.data.pos + 8 + len, out, antes.length); if (despues.length) await out.write(despues, 0, despues.length, n) }
+    finally { await out.close() }
+    if (await shaRango(tmp, ini, len) !== sha) throw new Error('la copia no quedó bien; no se tocó');
+    await fsp.rename(tmp, ruta) } catch (e) { await fsp.unlink(tmp).catch(() => {}); throw e } }
+// ID3v2.3/2.4 -> lista de frames {id, body} (texto en el formato de cada version). null si no se puede leer con seguridad.
 function framesId3(b) {
-  if (!b || b.length < 10 || b.toString('latin1', 0, 3) !== 'ID3') return { ver: 3, frames: [] };
+  if (!b || b.length < 10 || b.toString('latin1', 0, 3) !== 'ID3') return { ver: 4, frames: [] };
   const ver = b[3], flags = b[4];
-  if (ver !== 3 && ver !== 4) throw new Error(`etiqueta ID3v2.${ver}: no se reescribe`);
-  if (flags & 0xc0) throw new Error('etiqueta ID3 con unsync o encabezado extendido: no se reescribe');
+  if ((ver !== 3 && ver !== 4) || (flags & 0xc0)) return null;
   const tam = syncsafe(b.subarray(6, 10)), d = b.subarray(10, 10 + tam), frames = []; let o = 0;
   while (o + 10 <= d.length) { const id = d.toString('latin1', o, o + 4); if (!/^[A-Z0-9]{4}$/.test(id)) break;
     const n = ver === 4 ? syncsafe(d.subarray(o + 4, o + 8)) : d.readUInt32BE(o + 4), fl = d.subarray(o + 8, o + 10);
-    if (ver === 4 && (fl[1] & 0x0e) || ver === 3 && (fl[1] & 0xc0)) throw new Error('etiqueta ID3 comprimida o cifrada: no se reescribe');
-    frames.push({ id, flags: Buffer.from(fl), body: Buffer.from(d.subarray(o + 10, o + 10 + n)) }); o += 10 + n; }
+    if (ver === 4 && (fl[1] & 0x0f) || ver === 3 && (fl[1] & 0xe0)) return null;   // comprimido, cifrado, agrupado o unsync por frame
+    frames.push({ id, body: Buffer.from(d.subarray(o + 10, o + 10 + n)) }); o += 10 + n; }
   return { ver, frames }; }
 const ss4 = n => Buffer.from([(n >> 21) & 0x7f, (n >> 14) & 0x7f, (n >> 7) & 0x7f, n & 0x7f]);
-function armarId3(ver, frames) {
+// Siempre ID3v2.4 (Hernán, 18 dic), texto en UTF-8
+function armarId3(frames) {
   const partes = [];
-  for (const f of frames) { const h = Buffer.alloc(10); h.write(f.id, 0, 'latin1'); if (ver === 4) ss4(f.body.length).copy(h, 4); else h.writeUInt32BE(f.body.length, 4); f.flags.copy(h, 8); partes.push(h, f.body) }
+  for (const f of frames) { const h = Buffer.alloc(10); h.write(f.id, 0, 'latin1'); ss4(f.body.length).copy(h, 4); partes.push(h, f.body) }
   partes.push(Buffer.alloc(1024)); // relleno
-  const cuerpo = Buffer.concat(partes), h = Buffer.from([0x49, 0x44, 0x33, ver, 0, 0, 0, 0, 0, 0]); ss4(cuerpo.length).copy(h, 6);
+  const cuerpo = Buffer.concat(partes), h = Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0]); ss4(cuerpo.length).copy(h, 6);
   return Buffer.concat([h, cuerpo]); }
-function cuerpoTexto(ver, s) {
-  s = String(s);
-  if (ver === 4) return Buffer.concat([Buffer.from([3]), Buffer.from(s, 'utf8')]);
-  if (/^[\x00-\xff]*$/.test(s)) return Buffer.concat([Buffer.from([0]), Buffer.from(s, 'latin1')]);
-  return Buffer.concat([Buffer.from([1, 0xff, 0xfe]), Buffer.from(s, 'utf16le')]); }
-const ID3_DE = { TITLE: ['TIT2'], ARTIST: ['TPE1'], ALBUMARTIST: ['TPE2'], ALBUM: ['TALB'], TRACKNUMBER: ['TRCK'], DISCNUMBER: ['TPOS'], DATE: ['TDRC', 'TYER', 'TDAT'], COMPILATION: ['TCMP'] };
+const cuerpoTexto = s => Buffer.concat([Buffer.from([3]), Buffer.from(String(s), 'utf8')]);
+const ID3_DE = { TITLE: 'TIT2', ARTIST: 'TPE1', ALBUMARTIST: 'TPE2', ALBUM: 'TALB', TRACKNUMBER: 'TRCK', DISCNUMBER: 'TPOS', DATE: 'TDRC', COMPILATION: 'TCMP' };
 const TXXX_DE = { ALBUMARTIST: ['ALBUMARTIST', 'ALBUM ARTIST', 'ALBUM_ARTIST'], COMPILATION: ['COMPILATION'], DATE: ['DATE', 'YEAR'] };
-function cambiarId3(tag0, cambios, foto) {
-  const { ver, frames } = framesId3(tag0); let fr = frames;
+// Lo que traen los WAV de DJ pool y no sirve (Hernán, 18 dic): GEOB de Serato, TXXX:SERATO_*, TBPM, TKEY, COMM, WXXX de pools y
+// TCOP "For Promotional Dj Use Only". Marcos de la v2.3 que no existen en la v2.4 tambien se quitan (TYER pasa a TDRC).
+const URL_POOL = /pool|promo|\bdj|djcity|bpmsupreme|clubkillers|crateconnect|zipdj|xtendamix|heavyhits|remixplanet|hyperz|ultimix|serato/i;
+const textoDe = b => texto(b);
+function basuraDJ(f) {
+  if (f.id === 'GEOB' || f.id === 'TBPM' || f.id === 'TKEY' || f.id === 'COMM') return true;
+  if (f.id === 'TXXX') return /^serato/i.test(textoDe(f.body).split('; ')[0] || '');
+  if (f.id === 'WXXX') return URL_POOL.test(f.body.toString('latin1'));
+  if (f.id === 'TCOP') return /promotional|dj use only|promo only/i.test(textoDe(f.body));
+  return false; }
+// base: etiquetas leidas por etiquetas() (por si la etiqueta vieja no se puede reescribir: se arma una nueva con esos datos)
+function cambiarId3(tag0, cambios, foto, base) {
+  const x = framesId3(tag0); let fr;
+  if (x) { fr = x.frames.filter(f => !basuraDJ(f));
+    if (x.ver === 3) { const tyer = fr.find(f => f.id === 'TYER');
+      if (tyer && !fr.some(f => f.id === 'TDRC')) fr.push({ id: 'TDRC', body: cuerpoTexto(anioDe(textoDe(tyer.body)) || textoDe(tyer.body)) });
+      const tory = fr.find(f => f.id === 'TORY'); if (tory && !fr.some(f => f.id === 'TDOR')) fr.push({ id: 'TDOR', body: cuerpoTexto(textoDe(tory.body)) });
+      fr = fr.filter(f => !['TYER', 'TDAT', 'TIME', 'TRDA', 'TSIZ', 'TORY', 'RVAD', 'EQUA', 'IPLS'].includes(f.id)) } }
+  else { fr = []; const b = base || {};
+    for (const [K, k] of [['TITLE', 'title'], ['ARTIST', 'artist'], ['ALBUMARTIST', 'albumartist'], ['ALBUM', 'album'], ['TRACKNUMBER', 'track'], ['DISCNUMBER', 'disc'], ['DATE', 'year']])
+      if (b[k]) fr.push({ id: ID3_DE[K], body: cuerpoTexto(b[k]) }) }
   for (const [k, v] of Object.entries(cambios || {})) {
-    const K = k.toUpperCase(), ids = ID3_DE[K]; if (!ids) throw new Error('etiqueta desconocida: ' + K);
+    const K = k.toUpperCase(), id = ID3_DE[K]; if (!id) throw new Error('etiqueta desconocida: ' + K);
     const tx = TXXX_DE[K] || [K];
-    fr = fr.filter(f => !ids.includes(f.id) && !(f.id === 'TXXX' && tx.includes(String(texto(f.body).split('; ')[0] || '').toUpperCase())));
-    if (v != null && v !== '') { const id = K === 'DATE' ? (ver === 4 ? 'TDRC' : 'TYER') : ids[0];
-      const val = K === 'DATE' && ver === 3 ? (anioDe(v) || String(v).slice(0, 4)) : v;
-      fr.push({ id, flags: Buffer.alloc(2), body: cuerpoTexto(ver, val) }) } }
+    fr = fr.filter(f => f.id !== id && !(f.id === 'TXXX' && tx.includes(String(textoDe(f.body).split('; ')[0] || '').toUpperCase())));
+    if (v != null && v !== '') fr.push({ id, body: cuerpoTexto(v) }) }
   if (foto) { if (fr.some(f => f.id === 'APIC')) throw new Error('ya tiene una imagen adentro');
-    fr.push({ id: 'APIC', flags: Buffer.alloc(2), body: Buffer.concat([Buffer.from([0]), Buffer.from(foto.mime + '\0', 'latin1'), Buffer.from([3, 0]), foto.bytes]) }) }
-  return armarId3(ver, fr); }
-const etiquetasNuevasWav = (ruta, cambios) => reescribirWav(ruta, t => cambiarId3(t, cambios));
-const portadaAdentroWav = (ruta, img) => reescribirWav(ruta, t => cambiarId3(t, {}, img));
+    fr.push({ id: 'APIC', body: Buffer.concat([Buffer.from([0]), Buffer.from(foto.mime + '\0', 'latin1'), Buffer.from([3, 0]), foto.bytes]) }) }
+  return armarId3(fr); }
+// ¿Trae basura de DJ pool o una etiqueta vieja (v2.3) que conviene pasar a la v2.4? (para arreglarlo aunque no cambie nada mas)
+async function id3PorLimpiar(ruta) {
+  try { const w = await trozosWav(ruta), c = w.trozos.find(t => /^id3 $/i.test(t.id)); if (!c) return '';
+    const fd = await fsp.open(ruta, 'r'); let b; try { b = await leer(fd, c.pos + 8, Math.min(c.len, 16 * 1048576)) } finally { await fd.close() }
+    const x = framesId3(b); if (!x) return '';
+    const n = x.frames.filter(basuraDJ).length; return n ? `se le quitan ${n} marcas de DJ pool (Serato, BPM, tonalidad, comentarios)` : '' } catch { return '' } }
+const etiquetasNuevasWav = async (ruta, cambios) => { const base = await etiquetas(ruta); return reescribirWav(ruta, t => cambiarId3(t, cambios, null, base)) };
+const portadaAdentroWav = async (ruta, img) => { const base = await etiquetas(ruta); return reescribirWav(ruta, t => cambiarId3(t, {}, img, base)) };
 const esWav = r => lc(path.extname(r)) === '.wav';
 const etiquetasNuevas = (ruta, cambios) => esWav(ruta) ? etiquetasNuevasWav(ruta, cambios) : etiquetasNuevasFlac(ruta, cambios);
 const portadaAdentro = (ruta, img) => esWav(ruta) ? portadaAdentroWav(ruta, img) : portadaAdentroFlac(ruta, img);
@@ -1209,8 +1253,9 @@ async function armarPlan() {
     if (!titulo || !carpArt) { queda((c.pareceSer ? `Sin etiquetas; parece «${c.pareceSer}» pero no lo encontré en iTunes ni Deezer` : (c.stock ? 'Parece música de stock o para videos (no se sabe de qué artista es)' : 'No se sabe de quién es (sin etiquetas de artista o título)')) +
       (c.esperaRecon ? '; se reconoce el audio la próxima vez que toque Ordenar' : c.errorRecon ? `; no se pudo reconocer el audio (${c.errorRecon})` : reconocerArchivo ? '; Shazam tampoco la reconoció' : '')); continue }
     // WAV con el RIFF mal hecho: no se toca (ni se mueve ni se le escribe nada) y se anota en la lista "Para revisar"
-    if (f.ext === '.wav') { const malo = await wavMalo(f.ruta);
-      if (malo) { queda(malo); items.push({ i: items.length, tipo: 'para-revisar', grupo: ETIQ['para-revisar'], de: null, a: f.ruta + '#revisar', deC: corto(f.ruta), aC: 'Lista Para revisar', tam: 0, mt: 0, nota: malo, lote: 'Para revisar', cancion: { t: sinFeat(t.title), a: principal(t.artist) || carpArt } }); continue } }
+    if (f.ext === '.wav') { let malo = await wavMalo(f.ruta);
+      if (malo && !wavRoto(malo)) c.wavNota = malo + ': se rehace la cabecera (fmt y data tal cual)';
+      else if (malo) { malo = malo.replace(/^roto: /, ''); queda(malo); items.push({ i: items.length, tipo: 'para-revisar', grupo: ETIQ['para-revisar'], de: null, a: f.ruta + '#revisar', deC: corto(f.ruta), aC: 'Lista Para revisar', tam: 0, mt: 0, nota: malo, lote: 'Para revisar', cancion: { t: sinFeat(t.title), a: principal(t.artist) || carpArt } }); continue } }
     // Cortada (menos de 30 s): no va a la biblioteca; a la lista "Para revisar" (para bajarla otra vez) y el archivo a la Papelera.
     // Una intro o un interludio de un album si pasa.
     { const seg = (await calidad(f.ruta)).seg;
@@ -1303,9 +1348,11 @@ async function armarPlan() {
         else if (!(await destinoLibre(x.tipo, f, x.dest, x.nota, x.lote, { cambia: true }))) continue; }
       else if (!(await destinoLibre(x.tipo, f, x.dest, x.nota, x.lote))) continue; }
     else if (!(await destinoLibre(x.tipo, f, x.dest, x.nota, x.lote))) continue;
-    if (x.c.cambios && Object.keys(x.c.cambios).length && ETIQUETABLE.has(f.ext))
+    // WAV: tambien se reescribe si la cabecera estaba mal hecha o trae marcas de DJ pool, aunque no cambie ninguna etiqueta
+    const notaWav = f.ext === '.wav' ? [x.c.wavNota, await id3PorLimpiar(f.ruta)].filter(Boolean).join(' · ') : '';
+    if ((x.c.cambios && Object.keys(x.c.cambios).length || notaWav) && ETIQUETABLE.has(f.ext))
       items.push({ i: items.length, tipo: 'etiquetas', grupo: ETIQ.etiquetas, de: null, a: x.dest, deC: 'Etiquetas' + (x.c.fuente ? ' según ' + x.c.fuente : ''), aC: corto(x.dest),
-        tam: 0, mt: 0, nota: '', lote: x.lote, cambios: x.c.cambios });
+        tam: 0, mt: 0, nota: notaWav, lote: x.lote, cambios: x.c.cambios || {} });
     if (x.tipo === 'sencillo' && !t.foto) {
       if (ETIQUETABLE.has(f.ext)) porDentro.push({ archivo: x.dest, artista: principal(t.artist) || x.art, titulo: t.title, lote: x.lote });
       else revisar.push(`Sencillo ${f.ext.slice(1).toUpperCase()} sin portada adentro (por ahora solo se pone en FLAC): ${corto(f.ruta)}`) }
@@ -1334,7 +1381,7 @@ async function armarPlan() {
       noFlac += ns.filter(n => AUD.has(lc(path.extname(n))) && !['.flac', '.wav'].includes(lc(path.extname(n)))).length;
       // Canciones cortadas que ya estan en la biblioteca (Hernán, 18 dic: "Busy Signal A Tek, Not Normal.wav" dura 3 s)
       for (const n of ns) { const r = path.join(d, n); if (lc(path.extname(n)) !== '.wav' || apartadas.has(lc(r))) continue;
-        const malo = await wavMalo(r); if (!malo) continue;
+        let malo = await wavMalo(r); if (!wavRoto(malo)) continue; malo = malo.replace(/^roto: /, '');
         const t = await etiquetas(r); apartadas.add(lc(r)); revisar.push(`${malo}; no se tocó: ${corto(r)}`);
         items.push({ i: items.length, tipo: 'para-revisar', grupo: ETIQ['para-revisar'], de: null, a: r + '#revisar', deC: corto(r), aC: 'Lista Para revisar', tam: 0, mt: 0, nota: malo, lote: 'Para revisar', bib: true,
           cancion: { t: sinFeat(t.title || tituloDe(n)), a: principal(t.artist) || art } }) }
@@ -1348,8 +1395,13 @@ async function armarPlan() {
       // Etiquetas de la biblioteca: arreglos seguros sin internet (ver arreglosLocales)
       for (const n of ns) if (ETIQUETABLE.has(lc(path.extname(n))) && !apartadas.has(lc(path.join(d, n))) && !items.some(x => x.tipo === 'etiquetas' && mismo(x.a, path.join(d, n)))) {
         const t = await etiquetas(path.join(d, n)), cam = arreglosLocales(t, art, /^sencillos$/i.test(alb));
-        if (Object.keys(cam).length) items.push({ i: items.length, tipo: 'etiquetas', grupo: ETIQ.etiquetas, de: null, a: path.join(d, n), deC: 'Etiquetas', aC: corto(path.join(d, n)),
-          tam: 0, mt: 0, nota: '', lote: `Music\\${art}\\${alb}`, bib: true, cambios: cam }); }
+        let notaWav = '';
+        if (esWav(n)) { const r = path.join(d, n), m = await wavMalo(r);
+          notaWav = [m ? m + ': se rehace la cabecera (fmt y data tal cual)' : '', await id3PorLimpiar(r)].filter(Boolean).join(' · ');
+          // titulo con basura de DJ pool que ya esta en la biblioteca
+          const lt = limpiarDJ(t.title, t.artist); if (t.title && lt && lt !== t.title) cam.TITLE = [t.title, lt] }
+        if (Object.keys(cam).length || notaWav) items.push({ i: items.length, tipo: 'etiquetas', grupo: ETIQ.etiquetas, de: null, a: path.join(d, n), deC: 'Etiquetas', aC: corto(path.join(d, n)),
+          tam: 0, mt: 0, nota: notaWav, lote: `Music\\${art}\\${alb}`, bib: true, cambios: cam }); }
       if (/^sencillos$/i.test(alb)) {
         for (const n of ns) if (ETIQUETABLE.has(lc(path.extname(n))) && !yaDentro.has(lc(path.join(d, n))) && !apartadas.has(lc(path.join(d, n)))) {
           const t = await etiquetas(path.join(d, n)); if (t.foto) continue;
@@ -1459,6 +1511,7 @@ async function pngAJpg(it) {
   try { await aJpg(it.de, tmp); const v = await revisarImagen(tmp); if (!v.ok || v.tipo !== 'image/jpeg' || v.tam < 10 * 1024) throw new Error('el JPG nuevo no quedó bien');
     if (await existe(it.a)) throw new Error('ya tiene cover.jpg'); await fsp.rename(tmp, it.a) } catch (e) { await fsp.unlink(tmp).catch(() => {}); throw e }
   await aPapelera(it.de); }
+const tituloArchivo = r => path.basename(r, path.extname(r)).replace(/^\d{1,2}(-\d{1,3})?\s*[-.]?\s*/, '').trim();
 async function borrarVacias(dirs, limites, quedan) {
   for (const d of [...new Set(dirs)].sort((a, b) => b.length - a.length)) {
     let x = d;
@@ -1512,7 +1565,11 @@ async function aplicar(id, elegidos, escogidas) {
       if (it.tipo === 'corta' && it.cancion && it.cancion.t && it.cancion.a) await aListaRevisar(it.cancion); // primero a la lista; si eso falla, el archivo no se toca
       const r = await moverUno(it); if (r === 'papelera') { reg.papelera.push({ tipo: it.tipo, de: it.de }); continue }
       (r === 'creado' ? reg.creados : reg.movidos).push(Object.assign({ tipo: it.tipo, de: it.de, a: it.a }, it.bibOrigen ? { bib: true } : {})) }
-    catch (e) { if (it.de) fallaron.add(lc(it.a)); reg.errores.push({ de: it.de || it.a, a: it.a, error: e.message }) } }
+    catch (e) { if (it.de) fallaron.add(lc(it.a)); reg.errores.push({ de: it.de || it.a, a: it.a, error: e.message });
+      // Un WAV al que no se le pudo escribir (etiquetas o portada): a la lista "Para revisar" (Hernán, 18 dic)
+      if ((it.tipo === 'etiquetas' || it.tipo === 'portada-dentro') && esWav(it.a) && await existe(it.a)) {
+        const t = await etiquetas(it.a).catch(() => ({})), a = principal(t.artist) || path.basename(path.dirname(path.dirname(it.a))), ti = sinFeat(t.title || tituloArchivo(it.a));
+        if (a && ti) await aListaRevisar({ t: ti, a }).catch(() => {}) } } }
 
   await borrarVacias([...reg.movidos, ...reg.papelera].map(m => path.dirname(m.de)).filter(d => !dentro(d, MUSIC) && !soloMusica(d)), ORIGENES, reg.quedan);
   // Carpetas de series que quedaron vacias en Descargas\Series (las de Movies y Series nunca se borran)

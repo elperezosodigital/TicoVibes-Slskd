@@ -212,5 +212,5 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
       return enviarJson(res, 200, vista(l)); }
     return enviarJson(res, 404, { error: 'no existe' }); }
 
-  return { atender };
+  return { atender, quitarSlsk: quitar };
 };

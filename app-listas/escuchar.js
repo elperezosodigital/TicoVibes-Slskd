@@ -33,6 +33,7 @@ const TIPOS = { '.flac': 'audio/flac', '.wav': 'audio/wav', '.mp3': 'audio/mpeg'
 const MAX_ARCHIVOS = 30000, MAX_RES = 60;
 
 let log = () => {}, etiquetas = async () => ({}), origenesAhora = async () => ({ extra: [], fuera: [] });
+let quitarSlsk = null; // lo da buscartodas.js (DELETE ?remove=true en slskd)
 const RAICES_BASE = [...RAICES], FUERA_BASE = [...FUERA];
 // Carpetas de descarga que AirDC++/qBittorrent/aMule tengan fuera de Descargas (las mismas que revisa Ordenar)
 async function actualizarRaices() { try { const o = await origenesAhora(); RAICES.length = 0; RAICES.push(...RAICES_BASE, ...o.extra); FUERA.length = 0; FUERA.push(...FUERA_BASE, ...o.fuera.filter(f => !RAICES_BASE.some(r => mismo(r, f)))) } catch {} }
@@ -331,7 +332,12 @@ async function atender(req, res, u) {
     if (p === '/api/escuchar/noera' && m === 'POST') {
       const b = await cuerpo(req) || {}; const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
       if (!ids.length) return enviarJson(res, 400, { error: 'no escogió ningún archivo' });
-      return enviarJson(res, 200, await apartar(ids, b)); }
+      const r = await apartar(ids, b);
+      // Hernán (18 dic): todo lo hace el server aunque se cierre la app. Antes la página quitaba la descarga de Soulseek
+      // en un segundo pedido; ahora la quita el server en el mismo toque.
+      if (r && r.movidos && r.movidos.length && b.red === 'slsk' && b.u && /^[0-9a-f-]{36}$/i.test(String(b.xid || '')) && quitarSlsk)
+        quitarSlsk(String(b.u).slice(0, 100), String(b.xid)).catch(e => log('Apartar: no se pudo quitar la descarga de Soulseek: ' + (e && e.message)));
+      return enviarJson(res, 200, r); }
     if (p === '/api/escuchar/rechazados' && m === 'GET') return enviarJson(res, 200, { lista: await rechazados() });
     if (p === '/api/escuchar/rechazados/quitar' && m === 'POST') {
       const b = await cuerpo(req) || {}; if (!b.n) return enviarJson(res, 400, { error: 'falta el nombre' });
@@ -344,4 +350,4 @@ module.exports = function (o) { if (o && o.log) log = o.log; if (o && o.etiqueta
     raices: async () => { await actualizarRaices(); return [...RAICES] }, idDe, permitido: p => permitido(p), enDescargas: p => enDescargas(p),
     apartarRutas: async (rutas, info) => apartar(rutas.map(idDe), info), quitarRech,
     anotar: anotarRechazo, limpiarVacias: async ds => limpiarVacias(new Set(ds)), usarVerificar: f => { deVerificar = f },
-    usarPapelera: f => { papelera = f }, vaciarNoEra }; };
+    usarPapelera: f => { papelera = f }, usarQuitarSlsk: f => { quitarSlsk = f }, vaciarNoEra }; };

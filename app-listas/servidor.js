@@ -183,26 +183,60 @@ const explorar = require('./explorar')({ log, slskd, enviarJson: (...a) => envia
 
 /* ---------- biblioteca y listas ---------- */
 const EXT = new Set(['.flac', '.mp3', '.m4a', '.wav', '.aac', '.ogg', '.opus', '.aiff']);
-let lib = null, libT = 0, libEnCurso = null, libRaices = null;
+let lib = null, libT = 0, libEnCurso = null, libRaices = null, libArchivos = 0;
 async function recorrer(dir, out) {
   let ents; try { ents = await fsp.readdir(dir, { withFileTypes: true }) } catch { return }
   for (const e of ents) { const p = path.join(dir, e.name);
     if (e.isDirectory()) await recorrer(p, out); else if (e.isFile() && EXT.has(path.extname(e.name).toLowerCase())) out.push(p) } }
+/* Etiquetas de cada cancion de la biblioteca (Hernán, 18 dic: "ordené algunas canciones y les cambié el nombre, y ahora aparecen en las listas
+   de nuevo para descargar"). Antes Listas solo miraba el nombre del archivo; ahora tambien el titulo y el artista de las etiquetas, que no
+   cambian al renombrar. Se leen en segundo plano (la pagina no espera) y se guardan en etiquetas-biblioteca.json: solo se vuelve a leer
+   un archivo nuevo, renombrado o que cambio de tamaño o fecha. Solo lee, nunca escribe en la biblioteca. */
+const ETQ_ARCH = path.join(ROOT, 'etiquetas-biblioteca.json');
+let etq = null, etqLeyendo = false, etqVuelta = 0;
+function etqCargar() { if (etq) return; etq = new Map();
+  try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(ETQ_ARCH, 'utf8')))) etq.set(k, v) } catch {} }
+async function etqLeer(archivos) {
+  if (etqLeyendo) return; etqLeyendo = true; let cambios = 0;
+  try {
+    const todo = Date.now() - etqVuelta > 10 * 60e3, vivos = new Set(archivos);
+    for (const f of archivos) {
+      const v = etq.get(f); if (v && !todo) continue;
+      let st; try { st = await fsp.stat(f) } catch { continue }
+      const firma = `${st.size}|${Math.round(st.mtimeMs)}`; if (v && v.f === firma) continue;
+      let e = {}; try { e = await ordenar.etiquetas(f) } catch {}
+      etq.set(f, { f: firma, t: e.title || '', a: e.artist || '', aa: e.albumartist || '' }); cambios++;
+      if (cambios % 200 === 0) await new Promise(r => setImmediate(r)); }
+    for (const k of etq.keys()) if (!vivos.has(k)) { etq.delete(k); cambios++ }
+    if (todo) etqVuelta = Date.now();
+    if (cambios) { const o = {}; for (const [k, v] of etq) o[k] = v;
+      await fsp.writeFile(ETQ_ARCH + '.tmp', JSON.stringify(o)); await fsp.rename(ETQ_ARCH + '.tmp', ETQ_ARCH);
+      log(`Biblioteca: etiquetas al día (${cambios} archivos leídos o quitados)`); libT = 0; }
+  } catch (e) { log(`Biblioteca: no pude leer etiquetas: ${e.message}`) }
+  finally { etqLeyendo = false } }
+// "01 - Título", "01. Título", "1-01 Título", "01 Título" -> "Título" (si queda algo)
+const sinPista = b => { const x = b.replace(/^\d{1,3}(?:-\d{1,3})?\s*(?:[-.)_]\s*|\s+)/, ''); return x && x !== b ? x : '' };
 async function biblioteca(nuevo) {
   if (lib && Date.now() - libT < (nuevo ? 0 : 60e3)) return lib;
   if (!libEnCurso) libEnCurso = (async () => {
+    etqCargar();
     // Se leen todas las carpetas que existan, una sola vez cada una (aunque una sea enlace de otra).
     const raices = [], vistas = new Set();
     for (const r of await carpetasMusica()) { let real; try { real = (await fsp.realpath(r)).toLowerCase() } catch { continue } if (vistas.has(real)) continue; vistas.add(real); raices.push(r) }
-    const items = [];
+    const items = [], todos = [];
     for (const raiz of raices) { const fsl = []; await recorrer(raiz, fsl);
-    for (const f of fsl) { const rel = path.relative(raiz, f); const base = path.basename(f, path.extname(f)), carp = rel.split(/[\\/]/)[0];
+    for (const f of fsl) { todos.push(f); const rel = path.relative(raiz, f); const base = path.basename(f, path.extname(f)), carp = rel.split(/[\\/]/)[0];
       items.push({ a: carp, t: base.replace(/^\d{1,2}(-\d{1,2})? - /, '') });
-      // En carpetas como _Nuevos el archivo suele llamarse "Artista - Título": tambien cuenta para ese artista
-      const m = /^_/.test(carp) && /^(?:\d{1,3}\s*[-.]\s*)?(.+?)\s+[-–]\s+(.+)$/.exec(base.replace(/\{[^}]*\}|\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim());
-      if (m) items.push({ a: m[1], t: m[2] }); } }
+      const sp = sinPista(base); if (sp) items.push({ a: carp, t: sp });
+      // Archivo llamado "Artista - Título" (en _Nuevos o renombrado a mano): tambien cuenta para ese artista
+      const m = /^(?:\d{1,3}\s*[-.]\s*)?(.+?)\s+[-–]\s+(.+)$/.exec(base.replace(/\{[^}]*\}|\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim());
+      if (m && !/^\d+$/.test(m[1])) items.push({ a: m[1], t: m[2] });
+      // Titulo y artista de las etiquetas (no cambian al renombrar el archivo)
+      const e = etq.get(f);
+      if (e && e.t) { items.push({ a: carp, t: e.t }); for (const a of new Set([e.a, e.aa].filter(Boolean))) items.push({ a, t: e.t }) } } }
     const antes = libRaices; libRaices = raices.join(' | '); if (libRaices !== antes) log(`Biblioteca: leo ${libRaices || '(ninguna carpeta)'}`);
-    lib = Buffer.from(JSON.stringify(items)); libT = Date.now();
+    lib = Buffer.from(JSON.stringify(items)); libT = Date.now(); libArchivos = todos.length;
+    etqLeer(todos);
   })().finally(() => { libEnCurso = null });
   await libEnCurso; return lib; }
 const NOMBRE = /^[\p{L}\p{N} _-]{1,60}$/u;
@@ -285,7 +319,7 @@ srv.on('error', e => {
 const HOST = E.TV_HOST || (E.TV_PRUEBA === '1' ? '127.0.0.1' : undefined);
 srv.listen(PORT, HOST, () => { log(`Servidor iniciado en el puerto ${PORT} (Node ${process.version})`);
   // Se lee la biblioteca de una vez (T:\Music es grande): asi la pagina no espera al abrir
-  const t0 = Date.now(); biblioteca().then(b => log(`Biblioteca leida: ${JSON.parse(b.toString('utf8')).length} canciones en ${Math.round((Date.now() - t0) / 1000)} s`)).catch(e => log('No pude leer la biblioteca: ' + e.message)) });
+  const t0 = Date.now(); biblioteca().then(() => log(`Biblioteca leida: ${libArchivos} canciones en ${Math.round((Date.now() - t0) / 1000)} s`)).catch(e => log('No pude leer la biblioteca: ' + e.message)) });
 
 // Un error inesperado se anota y el servidor sigue; servidor.ps1 lo vuelve a abrir si de verdad se cae.
 process.on('uncaughtException', e => log('Error inesperado: ' + (e && e.stack || e)));

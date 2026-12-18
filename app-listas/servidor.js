@@ -183,7 +183,7 @@ const explorar = require('./explorar')({ log, slskd, enviarJson: (...a) => envia
 
 /* ---------- biblioteca y listas ---------- */
 const EXT = new Set(['.flac', '.mp3', '.m4a', '.wav', '.aac', '.ogg', '.opus', '.aiff']);
-let lib = null, libT = 0, libEnCurso = null, libRaices = null, libArchivos = 0;
+let lib = null, libT = 0, libEnCurso = null, libRaices = null, libArchivos = 0, libFallas = '';
 async function recorrer(dir, out) {
   let ents; try { ents = await fsp.readdir(dir, { withFileTypes: true }) } catch { return }
   for (const e of ents) { const p = path.join(dir, e.name);
@@ -222,7 +222,14 @@ async function biblioteca(nuevo) {
     etqCargar();
     // Se leen todas las carpetas que existan, una sola vez cada una (aunque una sea enlace de otra).
     const raices = [], vistas = new Set();
-    for (const r of await carpetasMusica()) { let real; try { real = (await fsp.realpath(r)).toLowerCase() } catch { continue } if (vistas.has(real)) continue; vistas.add(real); raices.push(r) }
+    // 18 dic: T:\Music (disco APFS con Hashido) existia pero Listas solo leia C:. Si realpath falla con ese disco, se usa la ruta tal cual;
+    // si ni se puede abrir, queda anotado en el registro el porque (antes se saltaba sin avisar).
+    const fallas = [];
+    for (const r of await carpetasMusica()) { let real;
+      try { real = (await fsp.realpath(r)).toLowerCase() }
+      catch (e1) { try { if (!(await fsp.stat(r)).isDirectory()) throw new Error('no es una carpeta'); real = path.resolve(r).toLowerCase() } catch (e2) { fallas.push(`${r} (${e2.code || e2.message})`); continue } }
+      if (vistas.has(real)) continue; vistas.add(real); raices.push(r) }
+    const f2 = fallas.join(' | '); if (f2 !== libFallas) { libFallas = f2; if (f2) log(`Biblioteca: no puedo abrir ${f2}`) }
     const items = [], todos = [];
     for (const raiz of raices) { const fsl = []; await recorrer(raiz, fsl);
     for (const f of fsl) { todos.push(f); const rel = path.relative(raiz, f); const base = path.basename(f, path.extname(f)), carp = rel.split(/[\\/]/)[0];

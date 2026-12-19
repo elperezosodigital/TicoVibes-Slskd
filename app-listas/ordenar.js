@@ -325,7 +325,9 @@ function limpiarDJ(titulo, artista) {
   const a = String(artista || '').trim();
   // "Artista - Cancion" o "A X Artista - Cancion" con el artista de la cancion adentro: queda solo la cancion
   if (a && !artistaBasura(a)) { const m = /^(.+?)\s+[-–—]\s+(.+)$/.exec(t), na = norm(principal(a));
-    if (m && na && (norm(m[1]) === norm(a) || m[1].split(/\s+(?:x|&|y|and|feat\.?|ft\.?|vs\.?)\s+|\s*[,;]\s*/i).some(p => norm(p) === na))) t = m[2].trim() }
+    // "Cosculluela, Nicky Jam - Te Busco" en la carpeta "Cosculluela El Principe": un nombre dentro del otro tambien cuenta (19 dic)
+    const igual = p => { const q = norm(p); return q === na || (q.length >= 4 && na.length >= 4 && (q.includes(na) || na.includes(q))) };
+    if (m && na && (norm(m[1]) === norm(a) || m[1].split(/\s+(?:x|&|y|and|feat\.?|ft\.?|vs\.?)\s+|\s*[,;]\s*/i).some(igual))) t = m[2].trim() }
   return t; }
 
 /* ---------- hashes ---------- */
@@ -416,7 +418,9 @@ const sinFeat = s => String(s || '').replace(/\s*[\(\[](feat\.?|ft\.?|featuring|
 /* "Escape (2022 Remaster)", "Bangerz (Deluxe Version)", "The Massacre (special edition)": es el mismo album (19 dic: por esto no habia
    portada segura para Journey\Escape (1981) ni 50 Cent\The Massacre). */
 const EDICION = /\s*[(\[][^)\]]*\b(remaster(ed)?|deluxe|special|expanded|anniversary|edition|edici[oó]n|version|bonus|explicit|clean)\b[^)\]]*[)\]]/gi;
-function puntaje(nA, nB, art, nom) { const a = norm(art), b0 = norm(sinFeat(nom)), b = b0 && nB && b0 !== nB && norm(sinFeat(nom).replace(EDICION, '')) === nB ? nB : b0; let p = 0;
+function puntaje(nA, nB, art, nom) { const a = norm(art), b0 = norm(sinFeat(nom)), b1 = norm(sinFeat(nom).replace(EDICION, '')), sinThe = x => x.replace(/^the(?=.{4})/, '');
+  // "The Classic Soundtrack Collection" = "Classic Soundtrack Collection" (19 dic, Henry Mancini)
+  const b = b0 && nB && b0 !== nB && (b1 === nB || sinThe(b1) === sinThe(nB)) ? nB : b0; let p = 0;
   if (a && nA && (a === nA || a.includes(nA) || nA.includes(a))) p += 2;
   if (b && nB && b === nB) p += 2; else if (b && nB && (b.startsWith(nB) || nB.startsWith(b))) p += 1.5; else if (b && nB && (b.includes(nB) || nB.includes(b))) p += 1;
   return p; }
@@ -424,7 +428,8 @@ function puntaje(nA, nB, art, nom) { const a = norm(art), b0 = norm(sinFeat(nom)
 async function buscarPortadas(artista, album, titulo) {
   // un canal "XVEVO" es el artista X; en un sencillo se busca el titulo sin "(Official Video)", "[2016]", "0878 - Artista - "
   artista = String(artista || '').replace(/\s*vevo$/i, ''); if (titulo) titulo = limpiarDJ(titulo, artista) || titulo;
-  if (album) album = album.replace(EDICION, '').trim() || album;
+  // "Sweet Dreams (Are Made of This) (1983 RCA)", "CONFESSIONS II Grindr Edition" (19 dic)
+  if (album) album = album.replace(EDICION, '').replace(/\s*\(\s*(?:19|20)\d{2}\b[^)]*\)/g, '').replace(/\s+\S+\s+edition\s*$/i, '').trim() || album;
   const nA = norm(artista), nB = norm(sinFeat(album || titulo)), op = [];
   const q = encodeURIComponent(`${artista} ${sinFeat(album || titulo)}`);
   const it = await jsonWeb(`${ITUNES}/search?country=us&limit=6&entity=${album ? 'album' : 'song'}&term=${q}`);

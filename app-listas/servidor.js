@@ -280,9 +280,10 @@ const sinPista = b => { const x = b.replace(/^\d{1,3}(?:-\d{1,3})?\s*(?:[-.)_]\s
 let libEtag = '';
 async function biblioteca(nuevo) {
   if (lib && Date.now() - libT < (nuevo ? 0 : 60e3)) return lib;
-  // Ya hay una leida: se contesta con esa de una vez y se vuelve a leer por detras (antes, cada minuto, un pedido esperaba toda la lectura
-  // del disco). Con "Comparar con la biblioteca" (nuevo=1) si se espera la lectura nueva.
-  if (lib && !nuevo) { leerBiblioteca().catch(e => log('No pude leer la biblioteca: ' + e.message)); return lib }
+  // Ya hay una leida y toca leer de nuevo: se espera la lectura nueva hasta 1,5 s; si el disco tarda mas, se contesta con la que hay y la
+  // nueva queda lista para el siguiente pedido (antes, cada minuto, un pedido esperaba toda la lectura del disco, tardara lo que tardara).
+  // Con "Comparar con la biblioteca" (nuevo=1) siempre se espera la lectura nueva.
+  if (lib && !nuevo) { const l = leerBiblioteca(); l.catch(e => log('No pude leer la biblioteca: ' + e.message)); await Promise.race([l.catch(() => {}), espera(1500)]); return lib }
   await leerBiblioteca(); return lib; }
 function leerBiblioteca() {
   if (!libEnCurso) libEnCurso = (async () => {

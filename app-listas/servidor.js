@@ -5,7 +5,7 @@
 // (pocas a la vez y con pausa entre una y otra, para que Soulseek no las frene) y recuerda resultados por 6 horas.
 // No descarga nada solo: las descargas solo salen cuando usted toca "Descargar".
 'use strict';
-const http = require('http'), fs = require('fs'), fsp = fs.promises, path = require('path');
+const http = require('http'), fs = require('fs'), fsp = fs.promises, path = require('path'), zlib = require('zlib'), crypto = require('crypto'), os = require('os');
 
 const E = process.env;
 const ROOT = E.TV_ROOT || 'C:\\TicoVibes\\recursos\\soulseek-movil';
@@ -39,7 +39,11 @@ const DURA_MAX = 90e3;         // una busqueda se da por terminada a los 90 s au
 const LOG = path.join(ROOT, 'servidor.log');
 function log(m) { const d = new Date(), p = n => String(n).padStart(2, '0');
   const s = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${m}\n`;
-  fs.appendFile(LOG, s, () => {}); }
+  fs.appendFile(LOG, s, () => {}); if (++logLineas % 2000 === 0) logRotar(); }
+// El registro no crece sin fin: al pasar de 5 MB se guarda como servidor.log.1 (se pisa el anterior) y se empieza uno nuevo
+let logLineas = 0;
+function logRotar() { fs.stat(LOG, (e, st) => { if (!e && st.size > 5 * 1048576) fs.rename(LOG, LOG + '.1', () => {}) }) }
+logRotar();
 // Otras redes (AirDC++, qBittorrent, aMule): todo vive en p2p.js, bajo /api/p2p/
 const p2p = require('./p2p')({ log });
 // Ordenar descargas (como la skill ordenar-descargas-ticovibes): todo vive en ordenar.js, bajo /api/ordenar/
@@ -71,16 +75,21 @@ ordenar.usarReconocer(async p => identificar.reconocer(verificar.pcmParaReconoce
 
 /* ---------- hablar con slskd ---------- */
 let token = null, loginEnCurso = null;
-function pedir(method, p, body, headers = {}, espera = ESPERA) {
+// Las conexiones con slskd se reusan (antes se abria una nueva en cada pedido: con la pagina abierta eran miles por hora).
+const AGENTE = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 24, maxFreeSockets: 8 });
+function pedir(method, p, body, headers = {}, espera = ESPERA, intento = 0) {
   return new Promise(res => {
     const r = http.request({ host: SLSKD.hostname, port: SLSKD.port || 80, path: p, method,
       headers: Object.assign({ Accept: 'application/json' }, body ? { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': body.length } : {}, headers),
-      timeout: espera, agent: false }, resp => {
+      timeout: espera, agent: AGENTE }, resp => {
       const ch = []; resp.on('data', c => ch.push(c));
       resp.on('end', () => res({ code: resp.statusCode, bytes: Buffer.concat(ch) }));
       resp.on('error', () => res({ code: 502, bytes: Buffer.from('{"error":"slskd corto la respuesta"}') })); });
     r.on('timeout', () => r.destroy(new Error('timeout')));
-    r.on('error', e => res({ code: 502, bytes: Buffer.from(e.message === 'timeout' ? '{"error":"slskd tardo demasiado"}' : '{"error":"slskd no responde"}') }));
+    r.on('error', e => {
+      // Una conexion reusada que slskd ya habia cerrado: se pide otra vez por una nueva (el pedido no llego a slskd)
+      if (r.reusedSocket && e.code === 'ECONNRESET' && intento === 0) return res(pedir(method, p, body, headers, espera, 1));
+      res({ code: 502, bytes: Buffer.from(e.message === 'timeout' ? '{"error":"slskd tardo demasiado"}' : '{"error":"slskd no responde"}') }) });
     if (body) r.write(body); r.end(); }); }
 async function login() {
   if (!loginEnCurso) loginEnCurso = (async () => {
@@ -95,10 +104,46 @@ async function slskd(method, p, body, espera) {
     if (!token) return { code: 502, bytes: Buffer.from('{"error":"no se pudo entrar a slskd"}') };
     const r = await pedir(method, p, body, { Authorization: 'Bearer ' + token }, espera);
     if (r.code === 401 && i === 0) { token = null; continue }
+    if (method !== 'GET' && p.startsWith('/api/v0/transfers/')) descargasMem = null;   // cambio algo: la lista de descargas se pide fresca
     return r; }
   return { code: 401, bytes: Buffer.from('{"error":"slskd rechazo el usuario"}') }; }
 const json = b => { try { return JSON.parse(b.toString('utf8')) } catch { return null } };
 const espera = ms => new Promise(r => setTimeout(r, ms));
+// Si slskd contesta algo que no es JSON (una pagina de error, por ejemplo), a la pagina le llega un error claro y no texto que no puede leer
+const noJson = r => r.code < 300 && r.bytes.length && r.bytes[0] !== 0x7b && r.bytes[0] !== 0x5b && r.bytes[0] !== 0x22 ? { code: 502, bytes: Buffer.from('{"error":"slskd contesto algo que no se entiende"}') } : r;
+
+/* Lista de descargas de Soulseek para la pagina. La pagina la pide cada 4 s y slskd manda TODO el historial con muchos datos que la
+   pagina no usa (19 dic: 345 KB con 600 descargas). Aqui se deja solo lo que la pagina lee, se guarda 1 s (si hay varios celulares o
+   pestañas, slskd recibe un solo pedido) y lleva una marca (ETag): si nada cambio, al celular le llegan 0 bytes.
+   Y si lo unico que cambio fue el avance de las que estan bajando (lo normal mientras se baja), a la pagina que ya tiene la lista
+   se le mandan solo esos renglones ("cambios") en vez de toda la lista otra vez. */
+let descargasMem = null, descargasEnCurso = null;
+const descargasFotos = new Map();   // marca -> { forma, vals: Map(id -> [estado, %, puesto, velocidad]) } de las ultimas listas mandadas
+function descargasCambios(desde) {
+  const a = descargasFotos.get(desde), b = descargasMem && descargasFotos.get(descargasMem.etag);
+  if (!a || !b || a === b || !a.forma || a.forma !== b.forma) return null;
+  const c = {}; for (const [id, v] of b.vals) { const w = a.vals.get(id); if (!w || w[0] !== v[0] || w[1] !== v[1] || w[2] !== v[2] || w[3] !== v[3]) c[id] = v }
+  return Buffer.from(JSON.stringify({ cambios: c })); }
+async function descargasPagina() {
+  if (descargasMem && Date.now() - descargasMem.t < 1000) return descargasMem;
+  if (!descargasEnCurso) descargasEnCurso = (async () => {
+    const r = await slskd('GET', '/api/v0/transfers/downloads'); const us = r.code === 200 ? json(r.bytes) : null;
+    if (r.code !== 200) return { code: r.code, bytes: r.bytes, t: 0 };
+    if (!Array.isArray(us)) return { code: 502, bytes: Buffer.from('{"error":"slskd contesto algo que no se entiende"}'), t: 0 };
+    const out = [], vals = new Map(), forma = crypto.createHash('sha1'); let conId = true;
+    for (const u of us) { if (!u || typeof u !== 'object') continue; const ds = [];
+      for (const d of Array.isArray(u.directories) ? u.directories : []) { const fs2 = [];
+        for (const f of Array.isArray(d && d.files) ? d.files : []) if (f && typeof f === 'object') { const x = { id: f.id, filename: String(f.filename || ''), state: String(f.state || ''), percentComplete: +f.percentComplete || 0,
+          size: +f.size || 0, placeInQueue: f.placeInQueue || 0, averageSpeed: +f.averageSpeed || 0 }; fs2.push(x);
+          if (typeof x.id !== 'string' || !x.id || vals.has(x.id)) conId = false; else vals.set(x.id, [x.state, x.percentComplete, x.placeInQueue, x.averageSpeed]);
+          forma.update(`${u.username}\u0000${x.id}\u0000${x.filename}\u0000${x.size}\u0001`) }
+        ds.push({ files: fs2 }) }
+      out.push({ username: String(u.username || ''), directories: ds }) }
+    const bytes = Buffer.from(JSON.stringify(out)), etag = marca(bytes);
+    if (!descargasFotos.has(etag)) { descargasFotos.set(etag, { forma: conId ? forma.digest('base64') : '', vals }); tope(descargasFotos, 8) }
+    return (descargasMem = { code: 200, bytes, etag, t: Date.now() });
+  })().finally(() => { descargasEnCurso = null });
+  return descargasEnCurso; }
 
 /* ---------- cola de busquedas ---------- */
 const enCola = new Map();      // id -> {id, texto, estado, t}  (todavia no esta en slskd)
@@ -113,10 +158,9 @@ const esGuid = s => /^[0-9a-fA-F-]{36}$/.test(s || '');
 
 function nuevaBusqueda(id, texto, prio) {
   const k = clave(texto), ahora = Date.now();
-  for (const [kk, v] of porTexto) if (ahora - v.t > RECORDAR) porTexto.delete(kk);
-  const prev = porTexto.get(k);
+  let prev = porTexto.get(k); if (prev && ahora - prev.t > RECORDAR) { porTexto.delete(k); prev = null }
   if (prev && prev.id !== id && (enCola.has(prev.id) || prev.estado !== 'error')) {
-    alias.set(id, prev.id);
+    alias.set(id, prev.id); tope(alias, 20000);
     if (prio) { const i = cola.indexOf(prev.id); if (i > 0) { cola.splice(i, 1); cola.unshift(prev.id) } }
     return { code: 200, obj: { id, searchText: texto, state: enCola.has(prev.id) ? 'Queued' : 'InProgress', reusada: true } }; }
   if (cola.length >= MAX_COLA) return { code: 429, obj: { error: 'hay demasiadas busquedas esperando' } };
@@ -131,6 +175,13 @@ function bombear() {
     const id = cola.shift(), b = enCola.get(id); if (!b) continue;
     activas++; ultimo = Date.now(); correr(b).finally(() => { activas--; bombear() }); } }
 setInterval(bombear, 500);
+// Limpieza cada 10 min (antes se recorria toda la memoria de busquedas en CADA busqueda nueva, y alias y terminadas crecian sin tope)
+setInterval(() => { const ahora = Date.now();
+  for (const [k, v] of porTexto) if (ahora - v.t > RECORDAR) porTexto.delete(k);
+  const vivos = new Set([...porTexto.values()].map(v => v.id));
+  for (const [a, real] of alias) if (!vivos.has(real)) alias.delete(a);
+  for (const id of terminadas) if (!vivos.has(id)) terminadas.delete(id); }, 10 * 60e3).unref();
+const tope = (m, n) => { while (m.size > n) m.delete(m.keys().next().value) };
 
 async function correr(b) {
   b.estado = 'Starting';
@@ -151,7 +202,7 @@ async function seguirEnSlskd(id) {
     const s = await slskd('GET', `/api/v0/searches/${id}`);
     if (s.code === 404) return;
     const o = s.code < 300 && json(s.bytes);
-    if (o && (o.isComplete || /Completed/.test(o.state || ''))) { terminadas.add(id); return } } }
+    if (o && (o.isComplete || /Completed/.test(o.state || ''))) { terminadas.add(id); tope(terminadas, 5000); return } } }
 
 function guardarCache(id, bytes) {
   cache.delete(id); cache.set(id, bytes);
@@ -168,7 +219,7 @@ async function estadoBusqueda(id, respuestas) {
   if (r.code === 404 && real !== id) { alias.delete(id); for (const [k, v] of porTexto) if (v.id === real) porTexto.delete(k) }
   if (respuestas && r.code === 200 && terminadas.has(real)) guardarCache(real, r.bytes);
   if (!respuestas && r.code === 200 && real !== id) { const o = json(r.bytes); if (o) { o.id = id; return { code: 200, bytes: Buffer.from(JSON.stringify(o)) } } }
-  return r; }
+  return noJson(r); }
 
 // Ver los archivos que comparte un usuario de Soulseek (solo mirar; bajar sigue siendo con dos toques): explorar.js, bajo /api/explorar
 // "Buscar las que faltan" corre aqui, en el servidor, aunque el celular este apagado. Solo busca: buscartodas.js, bajo /api/buscartodas/
@@ -185,10 +236,19 @@ const explorar = require('./explorar')({ log, slskd, enviarJson: (...a) => envia
 /* ---------- biblioteca y listas ---------- */
 const EXT = new Set(['.flac', '.mp3', '.m4a', '.wav', '.aac', '.ogg', '.opus', '.aiff']);
 let lib = null, libT = 0, libEnCurso = null, libRaices = null, libArchivos = 0, libFallas = '';
+// Se leen hasta 12 carpetas a la vez (antes de una en una: en un disco lento cada carpeta esperaba a la anterior).
+// El resultado sale en el mismo orden de siempre.
+const LEYENDO = +(E.TV_LEER_A_LA_VEZ || 12); let leyendo = 0; const filaLeer = [];
+async function leerDir(dir) {
+  if (leyendo >= LEYENDO) await new Promise(r => filaLeer.push(r)); else leyendo++;
+  try { return await fsp.readdir(dir, { withFileTypes: true }) } catch { return null }
+  finally { const sig = filaLeer.shift(); if (sig) sig(); else leyendo-- } }
 async function recorrer(dir, out) {
-  let ents; try { ents = await fsp.readdir(dir, { withFileTypes: true }) } catch { return }
-  for (const e of ents) { const p = path.join(dir, e.name);
-    if (e.isDirectory()) await recorrer(p, out); else if (e.isFile() && EXT.has(path.extname(e.name).toLowerCase())) out.push(p) } }
+  const ents = await leerDir(dir); if (!ents) return;
+  const partes = await Promise.all(ents.map(async e => { const p = path.join(dir, e.name);
+    if (e.isDirectory()) { const sub = []; await recorrer(p, sub); return sub }
+    return e.isFile() && EXT.has(path.extname(e.name).toLowerCase()) ? [p] : [] }));
+  for (const x of partes) for (const f of x) out.push(f); }
 /* Etiquetas de cada cancion de la biblioteca (Hernán, 18 dic: "ordené algunas canciones y les cambié el nombre, y ahora aparecen en las listas
    de nuevo para descargar"). Antes Listas solo miraba el nombre del archivo; ahora tambien el titulo y el artista de las etiquetas, que no
    cambian al renombrar. Se leen en segundo plano (la pagina no espera) y se guardan en etiquetas-biblioteca.json: solo se vuelve a leer
@@ -196,7 +256,7 @@ async function recorrer(dir, out) {
 const ETQ_ARCH = path.join(ROOT, 'etiquetas-biblioteca.json');
 let etq = null, etqLeyendo = false, etqVuelta = 0;
 function etqCargar() { if (etq) return; etq = new Map();
-  try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(ETQ_ARCH, 'utf8')))) etq.set(k, v) } catch {} }
+  try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(ETQ_ARCH, 'utf8')))) if (v && typeof v === 'object') etq.set(k, v) } catch {} }
 async function etqLeer(archivos) {
   if (etqLeyendo) return; etqLeyendo = true; let cambios = 0;
   try {
@@ -217,8 +277,14 @@ async function etqLeer(archivos) {
   finally { etqLeyendo = false } }
 // "01 - Título", "01. Título", "1-01 Título", "01 Título" -> "Título" (si queda algo)
 const sinPista = b => { const x = b.replace(/^\d{1,3}(?:-\d{1,3})?\s*(?:[-.)_]\s*|\s+)/, ''); return x && x !== b ? x : '' };
+let libEtag = '';
 async function biblioteca(nuevo) {
   if (lib && Date.now() - libT < (nuevo ? 0 : 60e3)) return lib;
+  // Ya hay una leida: se contesta con esa de una vez y se vuelve a leer por detras (antes, cada minuto, un pedido esperaba toda la lectura
+  // del disco). Con "Comparar con la biblioteca" (nuevo=1) si se espera la lectura nueva.
+  if (lib && !nuevo) { leerBiblioteca().catch(e => log('No pude leer la biblioteca: ' + e.message)); return lib }
+  await leerBiblioteca(); return lib; }
+function leerBiblioteca() {
   if (!libEnCurso) libEnCurso = (async () => {
     etqCargar();
     // Se leen todas las carpetas que existan, una sola vez cada una (aunque una sea enlace de otra).
@@ -231,7 +297,8 @@ async function biblioteca(nuevo) {
       catch (e1) { try { if (!(await fsp.stat(r)).isDirectory()) throw new Error('no es una carpeta'); real = path.resolve(r).toLowerCase() } catch (e2) { fallas.push(`${r} (${e2.code || e2.message})`); continue } }
       if (vistas.has(real)) continue; vistas.add(real); raices.push(r) }
     const f2 = fallas.join(' | '); if (f2 !== libFallas) { libFallas = f2; if (f2) log(`Biblioteca: no puedo abrir ${f2}`) }
-    const items = [], todos = [];
+    // Cada (artista, titulo) va una sola vez: antes "01 - Titulo" salia dos veces y /lib pesaba el doble
+    const todos = [], vistosIt = new Set(), items = { push(x) { const k = x.a + '\u0000' + x.t; if (!vistosIt.has(k)) { vistosIt.add(k); itemsL.push(x) } } }, itemsL = [];
     for (const raiz of raices) { const fsl = []; await recorrer(raiz, fsl);
     for (const f of fsl) { todos.push(f); const rel = path.relative(raiz, f); const base = path.basename(f, path.extname(f)), carp = rel.split(/[\\/]/)[0];
       items.push({ a: carp, t: base.replace(/^\d{1,2}(-\d{1,2})? - /, '') });
@@ -243,16 +310,97 @@ async function biblioteca(nuevo) {
       const e = etq.get(f);
       if (e && e.t) { items.push({ a: carp, t: e.t }); for (const a of new Set([e.a, e.aa].filter(Boolean))) items.push({ a, t: e.t }) } } }
     const antes = libRaices; libRaices = raices.join(' | '); if (libRaices !== antes) log(`Biblioteca: leo ${libRaices || '(ninguna carpeta)'}`);
-    lib = Buffer.from(JSON.stringify(items)); libT = Date.now(); libArchivos = todos.length;
+    const nuevo = Buffer.from(JSON.stringify(itemsL));
+    if (!lib || !nuevo.equals(lib)) { lib = nuevo; libEtag = marca(nuevo) }
+    libT = Date.now(); libArchivos = todos.length;
     etqLeer(todos);
   })().finally(() => { libEnCurso = null });
-  await libEnCurso; return lib; }
+  return libEnCurso; }
 const NOMBRE = /^[\p{L}\p{N} _-]{1,60}$/u;
+// Nombres que Windows no deja usar para archivos (CON.json, NUL.json...) y nombres que empiezan o terminan con espacio
+const RESERVADO = /^(con|prn|aux|nul|com\d|lpt\d)$/i;
+const nombreOk = n => NOMBRE.test(n) && n === n.trim() && !RESERVADO.test(n);
+
+/* Listas: se leen del disco una vez y se recuerdan mientras el archivo no cambie (tamaño y fecha). Lo que sale siempre es una lista
+   valida de {t, a}: un archivo dañado, con BOM (guardado desde PowerShell) o con otra forma ya no llega tal cual a la pagina. */
+const listasMem = new Map();   // archivo -> { firma, bytes, etag }
+async function leerLista(file) {
+  let st; try { st = await fsp.stat(file) } catch { listasMem.delete(file); return null }
+  const firma = `${st.size}|${st.mtimeMs}`, m = listasMem.get(file); if (m && m.firma === firma) return m;
+  let v; try { v = JSON.parse((await fsp.readFile(file, 'utf8')).replace(/^\uFEFF/, '')) } catch { return { mala: true } }
+  const bytes = Buffer.from(JSON.stringify(limpiarLista(v))), x = { firma, bytes, etag: marca(bytes) };
+  listasMem.set(file, x); tope(listasMem, 200); return x; }
+const limpiarLista = v => (Array.isArray(v) ? v : [v]).filter(x => x && typeof x === 'object' && x.t != null && x.t !== '').map(x => ({ t: String(x.t), a: x.a == null ? '' : String(x.a) }));
+// Guardar: de una en una por archivo y con un archivo temporal propio (antes dos guardados a la vez chocaban en el mismo .tmp y uno daba error 500)
+const guardando = new Map(); let nTmp = 0;
+function guardarLista(file, items) {
+  const antes = guardando.get(file) || Promise.resolve();
+  const yo = antes.catch(() => {}).then(async () => { const tmp = `${file}.${process.pid}-${++nTmp}.tmp`;
+    await fsp.mkdir(LISTAS, { recursive: true });
+    try { await fsp.writeFile(tmp, JSON.stringify(items), 'utf8'); await fsp.rename(tmp, file) } catch (e) { fsp.unlink(tmp).catch(() => {}); throw e } });
+  guardando.set(file, yo); yo.catch(() => {}).finally(() => { if (guardando.get(file) === yo) guardando.delete(file) }); return yo; }
 
 /* ---------- servidor web ---------- */
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png' };
 const ESTATICOS = { '/': 'index.html', '/index.html': 'index.html', '/manifest.json': 'manifest.json', '/icon.png': 'icon.png', '/icon-512.png': 'icon-512.png' };
 const JT = 'application/json; charset=utf-8';
+/* ---------- respuestas livianas ----------
+   Todo lo que sale en JSON o HTML (de este archivo y de los demas modulos) pasa por aqui:
+   - lleva una marca del contenido (ETag). Si el celular ya tiene eso mismo, se le contesta 304 y viajan 0 bytes;
+   - si es de mas de 1 KB viaja comprimido (brotli o gzip), y lo comprimido se recuerda para no comprimir lo mismo otra vez;
+   - HEAD se atiende como GET sin cuerpo. */
+const marca = b => '"' + crypto.createHash('sha1').update(b).digest('base64').slice(0, 22) + '"';
+const comprimidas = new Map(); let comprimidasBytes = 0;
+function recordarComp(k, z) { comprimidas.set(k, z); comprimidasBytes += z.length;
+  while (comprimidasBytes > 24 * 1048576 || comprimidas.size > 300) { const [k0, z0] = comprimidas.entries().next().value; comprimidas.delete(k0); comprimidasBytes -= z0.length } }
+const LIVIANO = /json|html|javascript|^text\//;
+function aligerar(req, res) {
+  const metodo = req.method;
+  if (metodo === 'HEAD' && !req.url.startsWith('/api/escuchar/audio/')) req.method = 'GET';
+  const wh = res.writeHead.bind(res), end = res.end.bind(res), write = res.write.bind(res); let pend = null;
+  const soltar = () => { if (pend) { const x = pend; pend = null; wh(x.code, x.hs) } };
+  res.writeHead = (code, hs, ...mas) => {
+    if (hs && typeof hs === 'object' && !Array.isArray(hs) && !mas.length && LIVIANO.test(String(hs['Content-Type'] || '')) && !hs['Content-Encoding'] && !hs['Content-Range']) {
+      pend = { code, hs: Object.assign({ 'X-Content-Type-Options': 'nosniff' }, hs) }; return res }
+    return wh(code, hs, ...mas) };
+  res.write = (...a) => { soltar(); return write(...a) };
+  res.end = (b, ...mas) => {
+    if (!pend || typeof b === 'function') { soltar(); return end(b, ...mas) }
+    const { code, hs } = pend; pend = null;
+    const buf = Buffer.isBuffer(b) ? b : Buffer.from(b == null ? '' : String(b));
+    hs['Content-Length'] = buf.length;
+    // X-Sin-Marca (uso interno): respuesta que no se debe guardar en el navegador ni marcar (los "cambios" de descargas)
+    const sinMarca = hs['X-Sin-Marca']; delete hs['X-Sin-Marca'];
+    if (code !== 200 || (metodo !== 'GET' && metodo !== 'HEAD') || (buf.length < 200 && !hs.ETag)) { wh(code, hs); return end(buf) }
+    let etag = '';
+    if (!sinMarca) { etag = hs.ETag || marca(buf); hs.ETag = etag; hs['Cache-Control'] = 'no-cache'; hs.Vary = 'Accept-Encoding';
+      if (req.headers['if-none-match'] === etag) { delete hs['Content-Length']; delete hs['Content-Type']; wh(304, hs); return end() } }
+    const ae = String(req.headers['accept-encoding'] || ''), enc = buf.length < 1024 ? '' : /\bbr\b/.test(ae) ? 'br' : /\bgzip\b/.test(ae) ? 'gzip' : '';
+    if (!enc) { wh(200, hs); return end(buf) }
+    const mandar = z => { if (res.destroyed) return; hs['Content-Encoding'] = enc; hs['Content-Length'] = z.length; wh(200, hs); end(z) };
+    const k = etag + enc, ya = etag && comprimidas.get(k);
+    if (ya) { comprimidas.delete(k); comprimidas.set(k, ya); return mandar(ya) }
+    const listo = (e, z) => { if (e || !z) { if (!res.destroyed) { wh(200, hs); end(buf) } return } if (etag) recordarComp(k, z); mandar(z) };
+    if (enc === 'br') zlib.brotliCompress(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }, listo);
+    else zlib.gzip(buf, { level: 6 }, listo);
+    return res; }; }
+// Archivos de la pagina: se recuerdan mientras no cambien en el disco (se mira tamaño y fecha en cada pedido: cambiar index.html sigue sin pedir reinicio)
+const estaticos = new Map();
+async function estatico(f) {
+  const st = await fsp.stat(f), firma = `${st.size}|${st.mtimeMs}`, m = estaticos.get(f); if (m && m.firma === firma) return m;
+  const bytes = await fsp.readFile(f), x = { firma, bytes, etag: marca(bytes) }; estaticos.set(f, x); return x; }
+/* Una pagina web cualquiera abierta en el mismo celular podia mandar ordenes a este server (guardar listas, pedir o quitar descargas):
+   el navegador las deja salir. Ahora, lo que cambia algo solo se acepta si viene de la propia pagina de TicoVibes Listas, de un
+   programa (la app TicoVibes no manda "Origin") o de una direccion de la casa o de Tailscale. */
+const NOMBRE_PC = os.hostname().toLowerCase();
+function origenAjeno(req) {
+  const o = req.headers.origin; if (!o) return false;
+  let h; try { h = new URL(o).hostname.toLowerCase().replace(/^\[|\]$/g, '') } catch { return true }
+  const propio = x => String(x || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  if (h === propio(req.headers.host) || h === propio(req.headers['x-forwarded-host'])) return false;
+  if (h === 'localhost' || h === NOMBRE_PC || h.endsWith('.ts.net') || h.endsWith('.local') || !h.includes('.') && !h.includes(':')) return false;
+  if (/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(h) || h === '::1' || /^f[cde]/.test(h) && h.includes(':')) return false;
+  return true; }
 function enviar(res, code, tipo, bytes, extra) {
   if (res.headersSent || res.destroyed) return;
   res.writeHead(code, Object.assign({ 'Content-Type': tipo, 'Cache-Control': 'no-store', 'Content-Length': bytes ? bytes.length : 0 }, extra || {}));
@@ -260,11 +408,15 @@ function enviar(res, code, tipo, bytes, extra) {
 const enviarJson = (res, code, obj, extra) => enviar(res, code, JT, Buffer.from(JSON.stringify(obj)), extra);
 function leerCuerpo(req, max) {
   return new Promise((ok, mal) => { const ch = []; let n = 0;
-    req.on('data', c => { n += c.length; if (n > max) { mal(Object.assign(new Error('muy grande'), { code413: true })); req.destroy() } else ch.push(c) });
+    // Si se pasa del tamaño: se deja de leer y se contesta 413 con un mensaje claro (antes se cortaba la conexion sin decir nada)
+    req.on('data', c => { n += c.length; if (n > max) { ch.length = 0; req.pause(); mal(Object.assign(new Error('muy grande'), { code413: true })) } else ch.push(c) });
     req.on('end', () => ok(Buffer.concat(ch))); req.on('error', mal); }); }
 
 async function atender(req, res) {
-  const u = new URL(req.url, 'http://x'), p = u.pathname, m = req.method;
+  let u; try { u = new URL(req.url.replace(/^\/{2,}/, '/'), 'http://x') } catch { return enviarJson(res, 400, { error: 'direccion no valida' }) }
+  if (u.host !== 'x') return enviarJson(res, 400, { error: 'direccion no valida' });
+  const p = u.pathname, m = req.method;
+  if (m !== 'GET' && m !== 'HEAD' && origenAjeno(req)) { log(`Pedido rechazado: ${m} ${p.slice(0, 80)} venia de otra pagina (${String(req.headers.origin).slice(0, 80)})`); return enviarJson(res, 403, { error: 'ese pedido no viene de TicoVibes Listas' }) }
   let mm;
   if (p.startsWith('/api/p2p/')) return p2p.atender(req, res, u);
   if (p.startsWith('/api/ordenar/')) return ordenar.atender(req, res, u);
@@ -284,41 +436,61 @@ async function atender(req, res) {
     const r = nuevaBusqueda(o.id, String(o.searchText).trim().slice(0, 200), !!o.prio);
     return enviarJson(res, r.code, r.obj, r.code === 429 ? { 'Retry-After': '5' } : null); }
   if ((mm = p.match(/^\/api\/v0\/searches\/([0-9a-fA-F-]{36})(\/responses)?$/)) && m === 'GET') {
-    const r = await estadoBusqueda(mm[1], !!mm[2]); return enviar(res, r.code, JT, r.bytes); }
+    const r = noJson(await estadoBusqueda(mm[1], !!mm[2])); return enviar(res, r.code, JT, r.bytes); }
   // Estado de slskd (conectado a Soulseek, sesion iniciada): solo lectura, para el panel del engranaje
-  if (p === '/api/v0/server' && m === 'GET') { const r = await slskd('GET', '/api/v0/server'); return enviar(res, r.code, JT, r.bytes) }
-  if (p === '/api/v0/transfers/downloads' && m === 'GET') { const r = await slskd('GET', p + u.search); return enviar(res, r.code, JT, r.bytes) }
+  if (p === '/api/v0/server' && m === 'GET') { const r = noJson(await slskd('GET', '/api/v0/server')); return enviar(res, r.code, JT, r.bytes) }
+  if (p === '/api/v0/transfers/downloads' && m === 'GET') { const r = await descargasPagina(), tiene = req.headers['if-none-match'];
+    const c = r.etag && tiene && tiene !== r.etag && req.headers['x-cambios'] === '1' ? descargasCambios(tiene) : null;
+    // Los "cambios" nunca se guardan en el navegador (no-store) y llevan la marca nueva en X-Marca, no en ETag
+    return c ? enviar(res, 200, JT, c, { 'X-Marca': r.etag, 'X-Sin-Marca': '1' }) : enviar(res, r.code, JT, r.bytes, r.etag ? { ETag: r.etag } : null) }
   if (/^\/api\/v0\/transfers\/downloads\/[^/]+$/.test(p) && m === 'POST') {
     const b = await leerCuerpo(req, 256 * 1024); const r = await slskd('POST', p, b); return enviar(res, r.code, JT, r.bytes) }
   if (/^\/api\/v0\/transfers\/downloads\/[^/]+\/[0-9a-fA-F-]{36}$/.test(p) && m === 'DELETE') {
     // Quitar de la lista una descarga fallida para poder pedirla de nuevo (no borra archivos)
     const r = await slskd('DELETE', p + '?remove=true'); return enviar(res, r.code, JT, r.bytes) }
-  if (p === '/lib' && m === 'GET') return enviar(res, 200, JT, await biblioteca(u.searchParams.get('nuevo') === '1'));
+  if (p === '/lib' && m === 'GET') { const b = await biblioteca(u.searchParams.get('nuevo') === '1'); return enviar(res, 200, JT, b, { ETag: libEtag }) }
   if (p === '/listas' && m === 'GET') {
     let ns = []; try { ns = (await fsp.readdir(LISTAS, { withFileTypes: true })).filter(e => e.isFile() && path.extname(e.name).toLowerCase() === '.json').map(e => path.basename(e.name, path.extname(e.name))) } catch {}
     ns.sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' })); return enviarJson(res, 200, ns) }
   if (p.startsWith('/listas/')) {
     let name; try { name = decodeURIComponent(p.slice(8)) } catch { name = '' }
-    if (!NOMBRE.test(name)) return enviarJson(res, 400, { error: 'nombre no valido' });
+    if (!nombreOk(name)) return enviarJson(res, 400, { error: 'nombre no valido' });
     const file = path.join(LISTAS, name + '.json');
-    if (m === 'GET') { try { return enviar(res, 200, JT, await fsp.readFile(file)) } catch { return enviarJson(res, 404, { error: 'no existe' }) } }
+    if (m === 'GET') { const x = await leerLista(file); if (!x) return enviarJson(res, 404, { error: 'no existe' });
+      if (x.mala) { log(`La lista ${name} esta dañada en el disco (${file})`); return enviarJson(res, 500, { error: `La lista ${name} está dañada en el server` }) }
+      return enviar(res, 200, JT, x.bytes, { ETag: x.etag }) }
     if (m === 'POST') {
-      const v = json(await leerCuerpo(req, 2 * 1024 * 1024)); if (v == null) return enviarJson(res, 400, { error: 'lista no valida' });
-      const items = (Array.isArray(v) ? v : [v]).filter(x => x && x.t).map(x => ({ t: String(x.t), a: x.a == null ? '' : String(x.a) }));
-      await fsp.mkdir(LISTAS, { recursive: true });
-      await fsp.writeFile(file + '.tmp', JSON.stringify(items), 'utf8'); await fsp.rename(file + '.tmp', file);
+      const v = json(await leerCuerpo(req, 2 * 1024 * 1024)); if (v == null || typeof v !== 'object') return enviarJson(res, 400, { error: 'lista no valida' });
+      const items = limpiarLista(v);
+      await guardarLista(file, items);
       log(`Lista guardada: ${name} (${items.length})`); return enviarJson(res, 200, { ok: true, canciones: items.length }) }
     return enviarJson(res, 405, { error: 'no permitido' }); }
-  if (m === 'GET' && ESTATICOS[p]) { const f = path.join(WWW, ESTATICOS[p]); return enviar(res, 200, TIPOS[path.extname(f)], await fsp.readFile(f)) }
+  if (m === 'GET' && ESTATICOS[p]) { const f = path.join(WWW, ESTATICOS[p]), x = await estatico(f);
+    if (req.headers['if-none-match'] === x.etag) { res.writeHead(304, { ETag: x.etag, 'Cache-Control': 'no-cache' }); return res.end() }
+    return enviar(res, 200, TIPOS[path.extname(f)], x.bytes, { ETag: x.etag, 'Cache-Control': 'no-cache' }) }
   return enviarJson(res, 404, { error: 'no existe' }); }
 
 let n = 0;
-const srv = http.createServer((req, res) => {
-  if (++n % 500 === 0) log(`Atendidas ${n} peticiones (busquedas: ${activas} corriendo, ${cola.length} en cola)`);
+// Demasiado grande: lo que falta por llegar se tira sin guardarlo y, cuando termina de llegar, se contesta 413 con el motivo.
+// Asi el celular alcanza a leer el mensaje (antes la conexion se cortaba sin explicacion). Mas de 64 MB o de 20 s: se corta.
+function muyGrande(req, res) {
+  let tirado = 0, hecho = false;
+  const fin = cortar => { if (hecho) return; hecho = true; clearTimeout(t);
+    enviarJson(res, 413, { error: 'Eso es demasiado grande para guardarlo' }, { Connection: 'close' }); if (cortar) res.on('finish', () => req.destroy()) };
+  const t = setTimeout(() => fin(true), 20000);
+  req.removeAllListeners('data'); req.removeAllListeners('end'); req.on('data', c => { tirado += c.length; if (tirado > 64 * 1048576) fin(true) });
+  req.on('end', () => fin(false)); req.on('error', () => clearTimeout(t)); req.on('close', () => clearTimeout(t)); req.resume(); }
+// connectionsCheckingInterval: las conexiones que no terminan de pedir se cierran a los 10 s (se revisa cada 5 s; antes cada 30 s y quedaban colgadas)
+const srv = http.createServer({ connectionsCheckingInterval: 5000 }, (req, res) => {
+  if (++n % 5000 === 0) log(`Atendidas ${n} peticiones (busquedas: ${activas} corriendo, ${cola.length} en cola)`);
+  aligerar(req, res);
+  // Lo mas grande que se acepta son 2 MB (una lista); algo mayor se rechaza antes de leerlo
+  if (+req.headers['content-length'] > 3 * 1048576) return muyGrande(req, res);
   atender(req, res).catch(e => {
-    if (e && e.code413) return enviarJson(res, 413, { error: 'muy grande' });
+    if (e && e.code413) return muyGrande(req, res);
     log('Error: ' + (e && e.message)); try { enviarJson(res, 500, { error: 'error interno' }) } catch {} }); });
-srv.requestTimeout = 30e3; srv.headersTimeout = 15e3; srv.keepAliveTimeout = 5e3;
+// keepAliveTimeout 65 s: la pagina pide algo cada 4 a 30 s y asi reusa la misma conexion (antes 5 s: se abria otra casi en cada pedido)
+srv.requestTimeout = 30e3; srv.headersTimeout = 10e3; srv.keepAliveTimeout = 65e3;
 let intentos = 0;
 srv.on('error', e => {
   if (e.code === 'EADDRINUSE' && ++intentos <= 20) { log(`Puerto ${PORT} ocupado, reintento (${intentos})`); setTimeout(() => srv.listen(PORT, HOST), 1500); return }

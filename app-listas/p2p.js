@@ -5,6 +5,8 @@
 // Solo se puede descargar un resultado que salio en una busqueda (la pagina no puede mandar enlaces propios).
 'use strict';
 const http = require('http'), crypto = require('crypto');
+// Las conexiones con cada programa se reusan (antes se abria una nueva en cada pedido)
+const AGENTE = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 16, maxFreeSockets: 4 });
 
 const E = process.env;
 const ESPERA = 12000;              // tiempo maximo de cada llamada a un programa
@@ -24,16 +26,19 @@ const extDe = n => { const m = /\.([a-z0-9]{2,5})$/i.exec(n || ''); return m ? m
 const llEnNombre = n => /\b(flac|lossless|alac|wav|24[ -]?bit|hi-?res)\b/i.test(n || '');
 
 /* ---------- llamada HTTP generica ---------- */
-function pedir(base, method, p, { body, headers = {}, tipo, espera: limite = ESPERA } = {}) {
+function pedir(base, method, p, { body, headers = {}, tipo, espera: limite = ESPERA } = {}, intento = 0) {
   return new Promise(res => {
     const b = body == null ? null : Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
     const h = Object.assign({ Accept: 'application/json' }, b ? { 'Content-Type': tipo || 'application/json; charset=utf-8', 'Content-Length': b.length } : {}, headers);
-    const r = http.request({ host: base.hostname, port: base.port || 80, path: base.pathname.replace(/\/$/, '') + p, method, headers: h, timeout: limite, agent: false }, resp => {
+    const r = http.request({ host: base.hostname, port: base.port || 80, path: base.pathname.replace(/\/$/, '') + p, method, headers: h, timeout: limite, agent: AGENTE }, resp => {
       const ch = []; resp.on('data', c => ch.push(c));
       resp.on('end', () => res({ code: resp.statusCode, bytes: Buffer.concat(ch), headers: resp.headers }));
       resp.on('error', () => res({ code: 502, bytes: Buffer.alloc(0), headers: {} })); });
     r.on('timeout', () => r.destroy(new Error('timeout')));
-    r.on('error', e => res({ code: e.message === 'timeout' ? 504 : 503, bytes: Buffer.alloc(0), headers: {} }));
+    r.on('error', e => {
+      // conexion reusada que el programa ya habia cerrado: se pide otra vez por una nueva
+      if (r.reusedSocket && e.code === 'ECONNRESET' && intento === 0) return res(pedir(base, method, p, { body: b, headers, tipo, espera: limite }, 1));
+      res({ code: e.message === 'timeout' ? 504 : 503, bytes: Buffer.alloc(0), headers: {} }) });
     if (b) r.write(b); r.end(); }); }
 const form = o => Object.entries(o).map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');
 function multipart(campos) {
@@ -362,7 +367,7 @@ function enviar(res, code, obj, extra) {
   res.writeHead(code, Object.assign({ 'Content-Type': JT, 'Cache-Control': 'no-store', 'Content-Length': b.length }, extra || {})); res.end(b); }
 function leer(req, max) {
   return new Promise((ok, mal) => { const ch = []; let n = 0;
-    req.on('data', c => { n += c.length; if (n > max) { mal(new Error('muy grande')); req.destroy() } else ch.push(c) });
+    req.on('data', c => { n += c.length; if (n > max) { ch.length = 0; req.pause(); mal(Object.assign(new Error('muy grande'), { code413: true })) } else ch.push(c) });
     req.on('end', () => ok(Buffer.concat(ch))); req.on('error', mal); }); }
 
 const descargadas = new Set();  // red|clave ya pedidas (para no pedir dos veces la misma por un doble toque)
@@ -370,7 +375,7 @@ const descargadas = new Set();  // red|clave ya pedidas (para no pedir dos veces
 async function descargarRes(b, r) {
   const red = REDES[b.red], dk = red.id + '|' + r.k;
   if (descargadas.has(dk)) return { code: 200, obj: { ok: true, repetida: true } };
-  try { const o2 = (await red.descargar(r)) || {}; descargadas.add(dk); log(`${o2.ya ? 'Ya estaba en' : 'Descarga pedida en'} ${red.programa}: ${r.n}`); return { code: 200, obj: { ok: true, ya: !!o2.ya } } }
+  try { const o2 = (await red.descargar(r)) || {}; descargadas.add(dk); if (descargadas.size > 5000) descargadas.delete(descargadas.values().next().value); log(`${o2.ya ? 'Ya estaba en' : 'Descarga pedida en'} ${red.programa}: ${r.n}`); return { code: 200, obj: { ok: true, ya: !!o2.ya } } }
   catch (e) { log(`Descarga en ${red.programa} fallo: ${e && e.message} (${r.n})`); return { code: 502, obj: { error: e instanceof ErrorRed ? e.message : 'no se pudo pedir la descarga' } } } }
 async function descargarPorId(sid, k) {
   const b = busquedas.get(String(sid || '')); if (!b) return { code: 404, obj: { error: 'esa busqueda ya no existe; busque de nuevo' } };

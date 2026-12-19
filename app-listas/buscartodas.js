@@ -13,8 +13,18 @@ const MAX_CANCIONES = 3000;
 
 module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJson, leerCuerpo, slskBajar, p2pBajar, slskd, p2pDescargas, p2pCancelar }) {
   const ARCHIVO = path.join(root, 'buscartodas.json');
-  let T = {};   // lista -> { cola:[{k,q}], hechas:{k:{s, p:{red:id}, t}}, total, activa, t }
-  try { T = JSON.parse(fs.readFileSync(ARCHIVO, 'utf8')) || {} } catch { T = {} }
+  // lista -> { cola:[{k,q}], hechas:{k:{s, p:{red:id}, t}}, total, activa, t }
+  // T y "hechas" no heredan nada (una lista llamada "__proto__" o "constructor" no puede dañar nada).
+  // Al leer el archivo se revisa cada dato: con un archivo dañado (19 dic: un renglón en null) el servidor NO ARRANCABA,
+  // y servidor.ps1 lo volvía a abrir cada 3 s sin parar. Ahora lo dañado se descarta y lo bueno sigue.
+  const esObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+  const sano = j => { if (!esObj(j)) return null;
+    const cola = (Array.isArray(j.cola) ? j.cola : []).filter(c => esObj(c) && typeof c.k === 'string' && typeof c.q === 'string' && c.k && c.q);
+    const hechas = Object.create(null); if (esObj(j.hechas)) for (const k of Object.keys(j.hechas)) { const h = j.hechas[k]; if (esObj(h)) hechas[k] = { s: typeof h.s === 'string' ? h.s : null, p: esObj(h.p) ? h.p : {}, t: +h.t || 0 } }
+    return { cola, hechas, total: Math.max(+j.total || 0, cola.length), activa: !!j.activa && cola.length > 0, t: +j.t || 0 } };
+  let T = Object.create(null);
+  try { const x = JSON.parse(fs.readFileSync(ARCHIVO, 'utf8')); if (esObj(x)) for (const l of Object.keys(x)) { const j = sano(x[l]); if (j) T[l] = j; else log(`Buscar las que faltan: descarto la lista ${l} del archivo guardado (estaba dañada)`) } }
+  catch (e) { if (e.code !== 'ENOENT') log('Buscar las que faltan: el archivo guardado estaba dañado; empiezo de cero (' + e.message + ')') }
   let guardarPend = null;
   const guardar = () => { if (guardarPend) return; guardarPend = setTimeout(() => { guardarPend = null;
     const tmp = ARCHIVO + '.tmp'; fs.writeFile(tmp, JSON.stringify(T), e => { if (!e) fs.rename(tmp, ARCHIVO, () => {}) }) }, 1000) };
@@ -43,21 +53,23 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
   setInterval(limpiar, 10 * 60e3).unref();
   limpiar();
 
-  const vista = l => { const j = T[l]; if (!j) return { activa: false, total: 0, hechas: 0, cola: 0, canciones: {} };
+  const vista = l => { const j = T[l]; if (!esObj(j)) return { activa: false, total: 0, hechas: 0, cola: 0, canciones: {} };
     return { activa: !!j.activa, total: j.total, hechas: j.total - j.cola.length, cola: j.cola.length, canciones: j.hechas }; };
 
   // "Bajar varias" (y cualquier trabajo que Hernán pidió): se guarda en soulseek-movil\buscartodas-lotes.json con lo que falta,
   // así sigue aunque se cierre la app y, si el servidor se reinicia, retoma donde iba.
   const LOTES = path.join(root, 'buscartodas-lotes.json');
   const lotes = new Map();
-  try { for (const x of JSON.parse(fs.readFileSync(LOTES, 'utf8')) || []) if (x && x.id) lotes.set(x.id, x) } catch {}
+  try { for (const x of JSON.parse(fs.readFileSync(LOTES, 'utf8')) || []) if (esObj(x) && typeof x.id === 'string') {
+    if (!Array.isArray(x.fallas)) x.fallas = []; if (!Array.isArray(x.items)) { x.items = []; x.fin = true }
+    x.pos = Math.max(0, +x.pos || 0); x.hechas = +x.hechas || 0; x.total = +x.total || x.items.length; x.t = +x.t || Date.now(); lotes.set(x.id, x) } } catch {}
   let guardarLotesPend = null;
   const guardarLotes = () => { if (guardarLotesPend) return; guardarLotesPend = setTimeout(() => { guardarLotesPend = null;
     for (const [k, v] of lotes) if (Date.now() - v.t > 3 * 24 * 3600e3) lotes.delete(k);
     const tmp = LOTES + '.tmp'; fs.writeFile(tmp, JSON.stringify([...lotes.values()]), e => { if (!e) fs.rename(tmp, LOTES, () => {}) }) }, 1000) };
   const vistaLote = x => ({ id: x.id, total: x.total, hechas: x.hechas, fallas: x.fallas, fin: x.fin, t: x.t });
   async function correrLote(lote) {
-    while (lote.pos < lote.items.length) { const it = lote.items[lote.pos]; let x;
+    while (lote.pos < lote.items.length) { const it = esObj(lote.items[lote.pos]) ? lote.items[lote.pos] : {}; let x;   // un renglón dañado cuenta como "no se pudo" y el lote sigue
       try { x = it.red === 'slsk' ? await slskBajar(String(it.u || ''), Array.isArray(it.files) ? it.files.slice(0, 200) : []) : await p2pBajar(String(it.sid || ''), String(it.k || '')) }
       catch (e) { x = { code: 502 } }
       if (x && x.code < 300) lote.hechas++; else lote.fallas.push(String(it.c || '').slice(0, 300));
@@ -99,7 +111,10 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
   let fallo = {};   // clave -> desde cuándo se ve fallida
   let canceladas = {};   // id de Soulseek -> cuándo se canceló por trabada (para mostrar el motivo en la página)
   let ultimaRevision = 0;
-  try { const x = JSON.parse(fs.readFileSync(TRABADAS, 'utf8')) || {}; visto = x.visto || {}; fallo = x.fallo || {}; canceladas = x.canceladas || {}; ultimaRevision = +x.ultima || 0 } catch {}
+  try { const x = JSON.parse(fs.readFileSync(TRABADAS, 'utf8')) || {}; const o = v => esObj(v) ? v : {};
+    visto = o(x.visto); for (const k of Object.keys(visto)) if (!esObj(visto[k])) delete visto[k];
+    fallo = o(x.fallo); for (const k of Object.keys(fallo)) if (typeof fallo[k] !== 'number') delete fallo[k];
+    canceladas = o(x.canceladas); ultimaRevision = +x.ultima || 0 } catch {}
   const guardarTrabadas = () => { const tmp = TRABADAS + '.tmp'; fs.writeFile(tmp, JSON.stringify({ visto, fallo, canceladas, ultima: ultimaRevision }), e => { if (!e) fs.rename(tmp, TRABADAS, () => {}) }) };
   // slskd manda las fechas en UTC; si no traen zona se toman como UTC
   const msDe = s => { if (!s) return 0; const t = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + 'Z'); return isFinite(t) ? t : 0 };
@@ -189,7 +204,7 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
       return enviarJson(res, 200, { n: files.length }); }
     const l = String(b.lista || '').slice(0, 60); if (!l) return enviarJson(res, 400, { error: 'falta la lista' });
     if (p === '/api/buscartodas/empezar') {
-      const ya = T[l] && T[l].hechas || {}, vistas = new Set();
+      const ya = T[l] && T[l].hechas || Object.create(null), vistas = new Set();
       const cola = (Array.isArray(b.canciones) ? b.canciones : []).slice(0, MAX_CANCIONES)
         .map(x => ({ k: String(x && x.k || '').slice(0, 300), q: String(x && x.q || '').replace(/\s+/g, ' ').trim().slice(0, 150) }))
         .filter(x => x.k && x.q && !ya[x.k] && !vistas.has(x.k) && vistas.add(x.k));
@@ -200,7 +215,7 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
     // "Bajar varias": la pagina manda de una vez las que el usuario marco y confirmo con dos toques; el servidor las pide
     // una por una aunque el celular se apague o cierre la pagina. Solo pide lo que vino en esta lista.
     if (p === '/api/buscartodas/bajar') {
-      const items = (Array.isArray(b.items) ? b.items : []).slice(0, MAX_CANCIONES);
+      const items = (Array.isArray(b.items) ? b.items : []).filter(esObj).slice(0, MAX_CANCIONES);
       if (!items.length) return enviarJson(res, 400, { error: 'no hay canciones' });
       const id = crypto.randomUUID(), lote = { id, lista: l, total: items.length, hechas: 0, fallas: [], fin: false, t: Date.now(), pos: 0, items };
       lotes.set(id, lote); guardarLotes();

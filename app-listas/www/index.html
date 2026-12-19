@@ -338,10 +338,13 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const norm=s=>(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const baseT=t=>norm((t||'').replace(/\s*[\(\[](feat\.?|ft\.?|with)[^\)\]]*[\)\]]/ig,''));
 const arts=a=>(a||'').split(/,|&| y | x /i).map(norm).filter(Boolean);
-const keyOf=s=>norm(s.t)+'|'+norm(s.a);
+/* Cuentas que se repiten miles de veces por pintada (19 dic): se hacen una vez por canción y se recuerdan mientras no cambie su título o artista */
+const MEMO=new WeakMap();let LIBV=0;
+function memo(s){let m=MEMO.get(s);if(!m||m.t!==s.t||m.a!==s.a){m={t:s.t,a:s.a,k:norm(s.t)+'|'+norm(s.a),v:-1,en:false};MEMO.set(s,m)}return m}
+const keyOf=s=>s&&typeof s=='object'?memo(s).k:norm(s&&s.t)+'|'+norm(s&&s.a);
 /* "Portada" de colores para cada canción, según el artista (siempre el mismo color para el mismo artista) */
 /* Portada de cada canción: la real (Deezer o iTunes, la busca el server) o, mientras tanto, una de colores según el artista */
-let PORT=store('tv-portadas')||{};
+let PORT=objG('tv-portadas');
 const pkDe=(a,t)=>norm(String(a||'').split(/,|&| x | y | feat\.? /i)[0])+'|'+norm(String(t||'').replace(/\s*[\(\[](feat\.?|ft\.?|featuring|con|with)\s[^\)\]]*[\)\]]/ig,''));
 function cover(a,t,ok){const pk=pkDe(a,t),u=PORT[pk];
   if(u)return `<div class="cov${ok?' ok':''}" style="background:#0003 url('${esc(u)}') center/cover"></div>`;
@@ -360,11 +363,22 @@ async function sigPortada(){while(PACT<3&&PCOLA.length){const x=PCOLA.shift();PA
     finally{PACT--;PPIDIENDO.delete(x.pk);sigPortada()}})()}}
 function uuid(){return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c=='x'?r:(r&3|8)).toString(16)})}
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2500)}
+/* Lo que se pide una y otra vez (descargas cada 4 s, biblioteca cada 30 s) lleva la marca de lo último que llegó: si en el server
+   no cambió nada, contesta 304 sin datos y aquí se devuelve EL MISMO objeto de antes (quien llama puede ver que es el mismo y no rehacer nada) */
+const MARCAS=new Map(),CON_MARCA={'/lib':1,'/api/v0/transfers/downloads':1};
 async function api(p,o,ms=20000){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);
-  try{const r=await fetch(p,Object.assign({},o,{signal:c.signal}));const tx=await r.text();if(!r.ok){const e=new Error(tx||r.status);e.status=r.status;throw e}return tx?JSON.parse(tx):null}
+  const pk=!o&&CON_MARCA[p.split('?')[0]]?p.split('?')[0]:'',prev=pk?MARCAS.get(pk):null;
+  try{const r=await fetch(p,Object.assign({},o,pk?{cache:'no-store'}:null,prev?{headers:{'If-None-Match':prev.e,'X-Cambios':'1'}}:null,{signal:c.signal}));
+    if(r.status==304&&prev)return prev.v;
+    const tx=await r.text();if(!r.ok){const e=new Error(tx||r.status);e.status=r.status;throw e}
+    const v=tx?JSON.parse(tx):null;
+    if(pk){const e=r.headers.get('X-Marca')||r.headers.get('ETag');if(e)MARCAS.set(pk,{e,v});else MARCAS.delete(pk)}
+    return v}
   finally{clearTimeout(t)}}
 const dormir=ms=>new Promise(r=>setTimeout(r,ms));
 const arr=x=>Array.isArray(x)?x:(x==null?[]:[x]);
+/* Lo guardado en el celular que debe ser un objeto: si está dañado (otro tipo de dato), se empieza de cero en vez de romper la página */
+function objG(k){const v=store(k);return v&&typeof v=='object'&&!Array.isArray(v)?v:{}}
 function store(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k)||'null');localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}
 
 
@@ -439,8 +453,8 @@ $('#panel').onclick=e=>{if(e.target.id=='panel')$('#panel').classList.remove('on
 ponerTema(store('tv-tema')||'ola');
 
 let COMPARANDO=false;
-let BT=null, PROB=store('tv-probadas')||{}; // Buscar todas las que faltan y lo ya intentado por canción
-let LIB=new Map(), LIST=[], FILT='faltan', MINE=store('tv-mine')||{}, ACK=store('tv-ack')||{}, XFERS=[], fromSong=null;
+let BT=null, PROB=objG('tv-probadas'); // Buscar todas las que faltan y lo ya intentado por canción
+let LIB=new Map(), LIST=[], FILT='faltan', MINE=objG('tv-mine'), ACK=objG('tv-ack'), XFERS=[], fromSong=null;
 
 /* ---------- navegación ---------- */
 const TIT={listas:'Listas',buscar:'Buscar',cine:'Películas y series',ordenar:'Ordenar',desc:'Descargas'};
@@ -477,11 +491,15 @@ const sueltoT=t=>{let x=String(t||'');
   x=x.replace(/\s*[\(\[]([^\)\]]*)[\)\]]/g,(m,d)=>IGUAL.test(d)&&!OTRA.test(d)?'':m);
   x=x.replace(/\s+[-–]\s+([^-–]*)$/,(m,d)=>IGUAL.test(d)&&!OTRA.test(d)?'':m);
   x=x.replace(/\s+(feat\.?|ft\.?)\s.*$/i,'');return norm(x)};
-async function cargarLib(nuevo){const l=arr(await api('/lib'+(nuevo?'?nuevo=1':'')));LIB=new Map();LIBS=new Map();LIBART=new Set();
+let LIB_ULT;
+async function cargarLib(nuevo){const r=await api('/lib'+(nuevo?'?nuevo=1':''));if(r&&r===LIB_ULT)return false; /* la biblioteca no cambió: no se rehace nada */
+  LIB_ULT=r;const l=arr(r);LIB=new Map();LIBS=new Map();LIBART=new Set();LIBV++;
   const pon=(M,k,a)=>{if(!k)return;if(!M.has(k))M.set(k,[]);M.get(k).push(a)};
-  for(const x of l){const a=norm(x.a);pon(LIB,baseT(x.t),a);pon(LIBS,sueltoT(x.t),a);if(a)LIBART.add(a)}}
+  const na=new Map();/* cada carpeta de artista se normaliza una sola vez */
+  for(const x of l){let a=na.get(x.a);if(a===undefined){a=norm(x.a);na.set(x.a,a)}pon(LIB,baseT(x.t),a);pon(LIBS,sueltoT(x.t),a);if(a)LIBART.add(a)}return true}
 /* ¿Está en la biblioteca (Music)? Por título y artista */
-function enLib(s){const as=arts(s.a),hay=fs=>fs&&fs.some(f=>as.some(a=>f.includes(a)||a.includes(f)));
+function enLib(s){const m=memo(s);if(m.v!==LIBV){m.en=enLib0(s);m.v=LIBV}return m.en}
+function enLib0(s){const as=arts(s.a),hay=fs=>fs&&fs.some(f=>as.some(a=>f.includes(a)||a.includes(f)));
   if(hay(LIB.get(baseT(s.t)))||hay(LIBS.get(sueltoT(s.t))))return true;
   /* Renglón sin «Artista - Canción» (solo un nombre, como "Shakira"): ya está si Music tiene una carpeta de ese artista o una canción con ese nombre */
   return !as.length&&!!norm(s.t)&&(LIBART.has(norm(s.t))||!!LIB.get(baseT(s.t)))}
@@ -497,7 +515,7 @@ function estado(s){
   if(m){if(m.bib)return['ok','Ya está'];
     if(m.red){const x=PDL.find(x=>BAJ_P2P(m,x));
       if(x){delete m.sin;if(x.estado=='fallo')return['falta','Falló'];if(x.estado!='listo')return['dl',x.estado=='bajando'?(x.pct|0)+'%':'En cola'];m.listo=true}}
-    else{const x=XFERS.find(f=>f.filename==m.filename&&f.username==m.username);
+    else{const x=XIDX.get(m.username+'\u0000'+m.filename);
       if(x){delete m.sin;if(FALLO.test(x.state))return['falta','Falló'];if(!/Succeeded/.test(x.state))return['dl',/InProgress/.test(x.state)?Math.round(x.percentComplete||0)+'%':'En cola'];
         m.listo=true;if(x.size)m.size=x.size}}
     if(m.listo)return['ord','Por ordenar'];
@@ -514,12 +532,12 @@ async function cargarListas(){LISTAS=arr(await api('/listas'));const prev=store(
 async function abrirLista(){BT=null;for(const k in OPEN)delete OPEN[k];const n=LISTA;store('tv-lista',n);LIST=n?arr(await api('/listas/'+encodeURIComponent(n))):[];pintarLista();retomarLupas();estadoBT()}
 function pintarLista(){
   const q=norm($('#filtro').value); let c={ok:0,falta:0,dl:0,ord:0}; const rows=[];
-  for(const s of LIST){const [cl0,tx]=estado(s);const k=keyOf(s);
+  for(let i=0;i<LIST.length;i++){const s=LIST[i];const [cl0,tx]=estado(s);const k=keyOf(s);
     /* Ya no hay X: lo pedido sale solo de Faltan. En cola o pedida sigue con la lupa por si quiere probar otra; una fallida vuelve a Faltan */
     const cola=cl0=='dl'&&(tx=='En cola'||tx=='Pedida'); const cl=cl0; c[cl]++;
     if(FILT=='faltan'&&cl!='falta')continue; if(FILT=='ok'&&cl!='ok')continue; if(FILT=='dl'&&cl!='dl')continue; if(FILT=='ord'&&cl!='ord')continue;
     if(q&&!norm(s.t+s.a).includes(q))continue;
-    const i=LIST.indexOf(s); const o=OPEN[i];
+    const o=OPEN[i];
     const LUPA='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>';
     let btn='';
     if(cl0=='falta'||cola){ if(!o&&enFilaBT(s)) btn=`<button class="mini enfila" data-b="${i}" aria-label="En la fila de Buscar todas; toque para buscarla ya">⋯</button>`;
@@ -528,15 +546,33 @@ function pintarLista(){
       else if(o.res.some(r=>pasaCal(r))) btn=`<button class="mini verde" data-b="${i}" aria-label="Ver resultados">${LUPA}</button>`;
       else if(o.res.length) btn=`<button class="mini amarilla" data-b="${i}" aria-label="Hay resultados, pero ninguno en FLAC o WAV">${LUPA}</button>`;
       else btn=`<button class="mini roja" data-b="${i}" aria-label="Sin resultados, buscar de nuevo">${LUPA}</button>`}
-    rows.push(`<div class="item" data-i="${i}">${cover(s.a,s.t,cl0=='ok')}<div class="tx"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div></div><span class="badge ${cl}">${esc(tx)}</span>${btn}</div>${o&&o.open&&(cl0=='falta'||cola)?panelHTML(i):''}`)}
+    rows.push({i,h:`<div class="item" data-i="${i}">${cover(s.a,s.t,cl0=='ok')}<div class="tx"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div></div><span class="badge ${cl}">${esc(tx)}</span>${btn}</div>${o&&o.open&&(cl0=='falta'||cola)?panelHTML(i):''}`})}
   {const T=LIST.length||1,p=x=>(x/T*100).toFixed(1)+'%';
   const NOM=`<button class="nomLista" id="btnListas" aria-label="Cambiar de lista"><span>${esc(LISTA||'Sin listas')}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button>`;
-  $('#stats').innerHTML=!LIST.length?`<div class="hero">${NOM}<div class="big">${LISTA?'Esta lista está vacía':'Toque arriba para crear su primera lista'}</div></div>`:`<div class="hero"><button class="comparar${COMPARANDO?' gira':''}" id="btnComparar" aria-label="Comparar con la biblioteca" title="Comparar con la biblioteca">↻</button>${NOM}<div class="big">${c.ok} de ${LIST.length} ya están en TicoVibes</div>
+  ponHTML('#stats',!LIST.length?`<div class="hero">${NOM}<div class="big">${LISTA?'Esta lista está vacía':'Toque arriba para crear su primera lista'}</div></div>`:`<div class="hero"><button class="comparar${COMPARANDO?' gira':''}" id="btnComparar" aria-label="Comparar con la biblioteca" title="Comparar con la biblioteca">↻</button>${NOM}<div class="big">${c.ok} de ${LIST.length} ya están en TicoVibes</div>
     <div class="prog"><i style="width:${p(c.ok)};background:var(--ok)"></i><i style="width:${p(c.ord)};background:var(--ord)"></i><i style="width:${p(c.dl)};background:var(--warn)"></i></div>
-    <div class="tres"><span><b style="color:var(--ok)">${Math.round(c.ok/T*100)}%</b>listo</span><span><b style="color:var(--warn)">${c.dl}</b>bajando</span>${c.ord?`<span><b style="color:var(--ord)">${c.ord}</b>a ordenar</span>`:''}<span><b style="color:var(--acc)">${c.falta}</b>faltan</span></div>${accionesHTML()}</div>`}
-  $('#lista').innerHTML=rows.join('')||'<div class="empty">Nada que mostrar aquí.</div>';
-  observarPortadas();
+    <div class="tres"><span><b style="color:var(--ok)">${Math.round(c.ok/T*100)}%</b>listo</span><span><b style="color:var(--warn)">${c.dl}</b>bajando</span>${c.ord?`<span><b style="color:var(--ord)">${c.ord}</b>a ordenar</span>`:''}<span><b style="color:var(--acc)">${c.falta}</b>faltan</span></div>${accionesHTML()}</div>`)}
+  pintarFilas(rows);
 }
+/* Pintar solo lo que cambió (19 dic). Antes, cada 4 s se borraba y se volvía a armar toda la lista aunque no hubiera cambiado nada
+   (con 1500 canciones, medio segundo de trabajo del celular cada vez, y se perdía el toque a medias y la animación).
+   - ponHTML: si el HTML es el mismo que ya está puesto, no se toca la página.
+   - pintarFilas: si son los mismos renglones en el mismo orden, solo se cambian los renglones que cambiaron (un % que avanza, una lupa).
+   Un toque dentro de la lista, del encabezado o de Descargas obliga a pintar de nuevo la próxima vez (por si un botón quedó en "Pidiendo…"). */
+const PUESTO={};let FILAS=null;
+function ponHTML(sel,h){if(PUESTO[sel]===h)return false;PUESTO[sel]=h;$(sel).innerHTML=h;return true}
+function pintarFilas(rows){const el=$('#lista');
+  if(!rows.length){FILAS=null;PUESTO['#lista']=null;el.innerHTML='<div class="empty">Nada que mostrar aquí.</div>';FILAS=[];return}
+  const igual=FILAS&&FILAS.length==rows.length&&FILAS.length>0&&rows.every((r,j)=>FILAS[j].i===r.i);
+  if(!igual){el.innerHTML=rows.map(r=>r.h).join('');FILAS=rows;observarPortadas();return}
+  let els=null,cambio=false;
+  for(let j=0;j<rows.length;j++){if(rows[j].h===FILAS[j].h)continue;
+    if(!els){els=new Map();for(const x of el.children)if(x.classList.contains('item'))els.set(x.dataset.i,x)}
+    const it=els.get(String(rows[j].i));if(!it){el.innerHTML=rows.map(r=>r.h).join('');FILAS=rows;observarPortadas();return}
+    const viejos=[it];for(let n=it.nextElementSibling;n&&!n.classList.contains('item');n=n.nextElementSibling)viejos.push(n);
+    it.insertAdjacentHTML('beforebegin',rows[j].h);for(const v of viejos)v.remove();cambio=true}
+  FILAS=rows;if(cambio)observarPortadas()}
+for(const sel of ['#lista','#stats','#descargas'])document.addEventListener('DOMContentLoaded',()=>{const e=$(sel);if(e)for(const ev of ['click','change','input'])e.addEventListener(ev,()=>{PUESTO[sel]=null;if(sel=='#lista')FILAS=null},true)});
 $('#lista').onclick=async e=>{
   const bb=e.target.closest('button[data-b]'); if(bb){e.stopPropagation();const i=+bb.dataset.b;const o=OPEN[i];
     if(!o){buscarAqui(i);return}
@@ -718,7 +754,7 @@ function calidad(r){return r.ll?`${r.ext.toUpperCase()}${r.bd?' '+r.bd+'-bit':''
 function panelHTML(i){const o=OPEN[i];const vis=ordenRes(o.res);const rs=vis.slice(0,5);
   return `<div class="lupaRes" data-lupa="${i}">${o.msg?`<div class="hint">${esc(o.msg)}</div>`:''}${rs.length?'<div class="lista1">'+rs.map(r=>filaRes(r,o)).join('')+'</div>':''}
     ${vis.length>5?`<button class="link" data-all="${i}">Ver los ${vis.length} resultados</button>`:''}</div>`}
-function lupasGuardadas(){return store('tv-lupas')||{}}
+function lupasGuardadas(){return objG('tv-lupas')}
 function guardarLupa(s,id){const L=lupasGuardadas();if(id)L[keyOf(s)]={id,t:Date.now()};else delete L[keyOf(s)];
   for(const k in L)if(Date.now()-L[k].t>6*3600e3)delete L[k]; store('tv-lupas',L)}
 function msgDe(res,done,pos){const n=res.filter(r=>pasaCal(r)).length;
@@ -806,7 +842,11 @@ $('#resultados').onclick=async e=>{if(await clicTodas(e))return;if(await clicP2P
 /* Descargas que el server canceló por no avanzar en 2 horas (buscartodas.js): se muestran como fallidas con el motivo */
 let TRAB=new Set(),TRABH=2,TRABT=0,XT=0,PT=0;
 async function traerTrab(){if(Date.now()-TRABT<60e3)return;TRABT=Date.now();try{const o=await api('/api/buscartodas/trabadas');TRAB=new Set(o.canceladas||[]);TRABH=o.horas||2}catch(e){}}
-async function traerXfers(){traerTrab();try{const us=await api('/api/v0/transfers/downloads');XFERS=[];XT=Date.now();for(const u of us||[])for(const d of u.directories||[])for(const f of d.files||[])XFERS.push({id:f.id,username:u.username,filename:f.filename,state:f.state||'',percentComplete:f.percentComplete||0,size:f.size,puesto:f.placeInQueue||0,vel:f.averageSpeed||0})}catch(e){}}
+let XIDX=new Map(),XFERS_ULT;/* XIDX: usuario+archivo -> descarga (antes se recorrían todas las descargas por cada canción) */
+async function traerXfers(){traerTrab();try{const us=await api('/api/v0/transfers/downloads');XT=Date.now();if(us&&us===XFERS_ULT)return; /* nada cambió en el server */
+  /* solo cambió el avance de algunas: el server manda esos renglones y aquí se ponen sobre la lista que ya se tiene */
+  if(us&&!Array.isArray(us)&&us.cambios){for(const x of XFERS){const c=us.cambios[x.id];if(c){x.state=c[0];x.percentComplete=c[1];x.puesto=c[2];x.vel=c[3]}}XFERS_ULT=us;return}
+  XFERS_ULT=us;XFERS=[];XIDX=new Map();for(const u of us||[])for(const d of u.directories||[])for(const f of d.files||[]){const x={id:f.id,username:u.username,filename:f.filename,state:f.state||'',percentComplete:f.percentComplete||0,size:f.size,puesto:f.placeInQueue||0,vel:f.averageSpeed||0};XFERS.push(x);const k=x.username+'\u0000'+x.filename;if(!XIDX.has(k))XIDX.set(k,x)}}catch(e){}}
 function txEstado(s){if(/Succeeded/.test(s))return'Listo';if(/InProgress/.test(s))return'Bajando';if(/Queued/.test(s))return'En cola';if(/Initializing|Requested/.test(s))return'Iniciando';if(/Errored|Rejected|Failed|TimedOut|Aborted/.test(s))return'Falló';if(/Cancelled/.test(s))return'Cancelada';return s}
 const FALLO=/Errored|Rejected|Failed|TimedOut|Cancelled|Aborted/;
 async function cargarDescargas(){let pd=(await Promise.all([traerXfers(),traerP2PDL(),cargarRech()]))[1];quitarApartadas(pd);pintarRevision();const xs=[...XFERS].reverse().filter(x=>!NOERA[clave('s',x)]);PDL=pd.filter(x=>!NOERA[clave('p',x)]);pd=PDL;
@@ -899,12 +939,13 @@ async function abrirArchivo(id){const it={t:'v',x:{},n:'',size:0,tipo:'archivo',
 const enBib=k=>UBI[k]&&(UBI[k].lugar=='biblioteca'||UBI[k].lugar=='duplicados');
 function pintarDescargas(xs,pd){
   const libS=xs.filter(x=>/Succeeded/.test(x.state)&&enBib(clave('s',x))), libP=pd.filter(x=>x.estado=='listo'&&enBib(clave('p',x)));
-  xs=xs.filter(x=>!libS.includes(x));pd=pd.filter(x=>!libP.includes(x));
+  const enS=new Set(libS),enP=new Set(libP),IX=new Map();XFERS.forEach((x,i)=>IX.set(x,i)); /* sin recorrer todo por cada renglón */
+  xs=xs.filter(x=>!enS.has(x));pd=pd.filter(x=>!enP.has(x));
   /* Las fallidas de una misma carpeta (un álbum) van juntas en un solo renglón */
   const grp=new Map();for(const x of xs)if(FALLO.test(x.state)){const g=carpetaDe(x);if(!grp.has(g))grp.set(g,[]);grp.get(g).push(x)}
   for(const [g,v] of grp)if(v.length<2)grp.delete(g);const hechos=new Set();
   const slsk=xs.map(x=>{const g=FALLO.test(x.state)&&carpetaDe(x);if(g&&grp.has(g)){if(hechos.has(g))return'';hechos.add(g);return htmlAlbFallo(g,grp.get(g),xs)}
-    const k=XFERS.indexOf(x);const mal=FALLO.test(x.state);
+    const k=IX.get(x);const mal=FALLO.test(x.state);
     return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(mal&&TRAB.has(x.id)?`Falló: ${TRABH} h sin avanzar`:txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}${infoSlsk(x)}
     ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>${botonSiguiente(cancionDe(x),'s'+k)}`:''}
     ${/Succeeded/.test(x.state)?`<div class="oirbtn"><button data-oir="s${k}">▶ Escuchar</button></div>`:''}
@@ -912,10 +953,10 @@ function pintarDescargas(xs,pd){
   const bib=r=>{const u=UBI[r.k];return `<div class="res"><div class="t">${esc(u.nombre||r.n)}</div><div class="a" style="white-space:normal">${esc(u.carpeta||'')}${u.archivos>1?` · ${u.archivos} canciones`:''}</div>
     <div class="row"><span class="a" style="flex:1">${esc(r.de)}${r.n!=u.nombre?` · antes: ${esc(r.n)}`:''}</span><span class="badge ok">${u.lugar=='duplicados'?'En _Duplicados':'En la biblioteca'}</span></div>
     <div class="oirbtn"><button data-oir="${r.cod}">▶ Escuchar</button></div></div>`};
-  const lib=[...libS.map(x=>({k:clave('s',x),n:x.filename.split(/[\\/]/).pop(),de:'Soulseek · de '+x.username,cod:'s'+XFERS.indexOf(x)})),
+  const lib=[...libS.map(x=>({k:clave('s',x),n:x.filename.split(/[\\/]/).pop(),de:'Soulseek · de '+x.username,cod:'s'+IX.get(x)})),
     ...libP.map(x=>({k:clave('p',x),n:x.n,de:NOMRED[x.red]||x.red,cod:'p'+PDL.indexOf(x)}))].map(bib).join('');
   const nada=!pd.length&&!slsk&&!lib;
-  $('#descargas').innerHTML=htmlLimpiar()+htmlP2PDL(pd)+((pd.length||lib)&&slsk?'<div class="sub">Soulseek</div>':'')+(slsk||'')+(lib?'<div class="sub">Agregadas a la biblioteca</div>'+lib:'')+(nada?'<div class="empty">No hay descargas.</div>':'')}
+  ponHTML('#descargas',htmlLimpiar()+htmlP2PDL(pd)+((pd.length||lib)&&slsk?'<div class="sub">Soulseek</div>':'')+(slsk||'')+(lib?'<div class="sub">Agregadas a la biblioteca</div>'+lib:'')+(nada?'<div class="empty">No hay descargas.</div>':''))}
 /* Limpiar el historial de Soulseek (Hernán, 12 dic): quitar de la lista las fallidas, las terminadas o las dos.
    Solo borra el renglón en slskd (?remove=true): nunca borra archivos. Las fallidas vuelven a Faltan; las terminadas
    siguen contando como Descargado en Listas (MINE.listo). Pide dos toques. */
@@ -985,10 +1026,14 @@ $('#descargas').onclick=async e=>{
     $('#q').value=s?qDe(s):x.filename.split(/[\\/]/).pop().replace(/\.[^.]+$/,'').replace(/^\d{1,3}[\s.\-_]+/,'').replace(/[_]+/g,' ');
     go('buscar');buscar()}};
 let REFRESCANDO=false;
-setInterval(async()=>{if(REFRESCANDO)return;REFRESCANDO=true;
+/* Con la pantalla apagada o la app en segundo plano no se pide nada (antes seguía pidiendo cada 4 s: datos y batería); al volver se pone al día de una vez.
+   Lo que se pidió sigue su curso en el server igual: aquí solo se deja de mirar. */
+async function refrescoVivo(){if(REFRESCANDO||document.hidden)return;REFRESCANDO=true;
   try{if($('#s-desc').classList.contains('on'))await cargarDescargas();else if($('#s-listas').classList.contains('on')&&Object.keys(MINE).length)await refrescarLista()}
-  finally{REFRESCANDO=false}},4000);
-setInterval(async()=>{if(document.hidden)return;try{await cargarLib();if($('#s-listas').classList.contains('on'))pintarLista()}catch(e){}},30000);
+  catch(e){}finally{REFRESCANDO=false}}
+setInterval(refrescoVivo,4000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refrescoVivo()});
+setInterval(async()=>{if(document.hidden)return;try{if(await cargarLib()&&$('#s-listas').classList.contains('on'))pintarLista()}catch(e){}},30000);
 /* Listas en vivo (Hernán, 12 dic): cada 4 s mira Soulseek y las otras redes; lo apartado por la revisión vuelve a Faltan;
    y cada 20 s pregunta dónde quedó cada canción terminada (en Descargas = Por ordenar; Ordenar la pasó = Ya está) */
 let UBIT=0;
@@ -1194,17 +1239,17 @@ $('#vaCuerpo').onclick=async e=>{if(!VA||VA.ocupado)return;
   store('tv-mine',MINE);store('tv-ack',ACK);
   $('#varias').classList.remove('on');VA=null;pintarLista();
   toast(`El server está pidiendo ${items.length} ${items.length==1?'canción':'canciones'}. Sigue aunque cierre la app`);
-  if(lote&&lote.id){const L=(store('tv-lotes')||{});L[lote.id]=Date.now();store('tv-lotes',L);seguirLote(lote.id)}};
+  if(lote&&lote.id){const L=(objG('tv-lotes'));L[lote.id]=Date.now();store('tv-lotes',L);seguirLote(lote.id)}};
 /* Si la página sigue abierta, avisa al final cuáles no se pudieron pedir y las devuelve a "Falta" */
 /* Se recuerda en tv-lotes: si la app se cerró, al volver se revisa igual (el server guarda el lote 3 días) */
 const SIGUIENDO=new Set();
-function olvidarLote(id){SIGUIENDO.delete(id);const L=(store('tv-lotes')||{});delete L[id];store('tv-lotes',L)}
+function olvidarLote(id){SIGUIENDO.delete(id);const L=(objG('tv-lotes'));delete L[id];store('tv-lotes',L)}
 async function seguirLote(id){if(SIGUIENDO.has(id))return;SIGUIENDO.add(id);
   for(;;){let x;try{x=await api('/api/buscartodas/bajar/'+id)}catch(e){if(e.status==404){olvidarLote(id);return}await dormir(5000);continue}
     if(x&&x.fin){if(x.fallas&&x.fallas.length){for(const k of x.fallas)delete MINE[k];store('tv-mine',MINE);if(LIST.length)pintarLista();toast(`Pedidas ${x.hechas} · no se pudieron ${x.fallas.length}: siguen en Falta`)}
       olvidarLote(id);return}
     await dormir(document.hidden?15000:3000)}}
-for(const id of Object.keys((store('tv-lotes')||{})))seguirLote(id);
+for(const id of Object.keys((objG('tv-lotes'))))seguirLote(id);
 $('#vaListo').onclick=()=>{$('#varias').classList.remove('on');VA=null;pintarLista()};
 $('#varias').onclick=e=>{if(e.target.id=='varias')$('#vaListo').click()};
 
@@ -1470,7 +1515,7 @@ $('#explo').onclick=e=>{if(e.target.id=='explo')$('#exListo').click()};
    Escuchar: el servidor busca el archivo ya bajado y la pagina lo toca, con sus etiquetas, duracion, bits y kHz.
    No era esta: muestra la lista de archivos y pide confirmar; el servidor los manda a la Papelera de Windows (Hernán, 13 dic:
    nada de carpetas extra) y la cancion vuelve a Faltan en su lista para escoger otra. */
-let PDL=[], OIR=null; const NOERA=store('tv-noera')||{};
+let PDL=[], OIR=null; const NOERA=objG('tv-noera');
 const clave=(t,x)=>t=='s'?'s|'+x.username+'|'+x.filename:'p|'+x.red+'|'+x.n;
 const nn=s=>norm(String(s||'').replace(/\.[^.]+$/,''));
 function cancionP2P(x){for(const s of LIST){const m=MINE[keyOf(s)];if(m&&m.n&&(m.red==x.red||TORR(m.red)&&TORR(x.red))&&nn(m.n)==nn(x.n))return s}return null}

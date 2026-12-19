@@ -172,6 +172,7 @@ async function buscar(n, size, tipo) { return Promise.all((await encontrar(n, si
 async function ubicar(items) {
   const out = [];
   for (const it of items.slice(0, 300)) {
+    if (!it || typeof it !== 'object') continue;   // un renglon dañado no tumba todo el pedido
     const ps = await encontrar(String(it.n || '').slice(0, 400), +it.size || 0, it.tipo === 'archivo' ? 'archivo' : 'nombre');
     if (!ps.length) { out.push({ k: it.k, lugar: await enPapelera(String(it.n || '').slice(0, 400), it.tipo === 'archivo' ? 'archivo' : 'nombre') ? 'papelera' : 'ninguno' }); continue }
     const p = ps[0], lugar = enDescargas(p) ? 'descargas' : dentro(p, DUPS) ? 'duplicados' : 'biblioteca';
@@ -297,7 +298,7 @@ async function quitarRech(n, size) {
 /* ---------- rutas ---------- */
 function enviarJson(res, code, obj) { if (res.headersSent || res.destroyed) return; const b = Buffer.from(JSON.stringify(obj));
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': b.length }); res.end(b) }
-function cuerpo(req) { return new Promise(ok => { const ch = []; let n = 0; req.on('data', c => { n += c.length; if (n > 64 * 1024) req.destroy(); else ch.push(c) });
+function cuerpo(req) { return new Promise(ok => { const ch = []; let n = 0; req.on('data', c => { n += c.length; if (n > 64 * 1024) { ch.length = 0; req.destroy(); ok(null) } else ch.push(c) });
   req.on('end', () => { try { ok(JSON.parse(Buffer.concat(ch).toString('utf8'))) } catch { ok(null) } }); req.on('error', () => ok(null)) }) }
 async function audio(req, res, p) {
   const st = await fsp.stat(p), tipo = TIPOS[lc(path.extname(p))] || 'application/octet-stream';

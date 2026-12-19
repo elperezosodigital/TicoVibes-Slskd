@@ -168,6 +168,10 @@ nav svg{width:28px;height:28px}
 .ports button{padding:8px 12px;font-size:14px;border-radius:999px}.ports button.on{background:var(--acc);color:#fff}
 .ports .a{width:100%;font-size:13px}
 .cam{color:var(--txt)}.cam s{color:var(--mut)}
+.sp{padding:12px 0;border-bottom:1px solid var(--line)}.sp:last-child{border-bottom:0}.sp .t{font-weight:600;word-break:break-word}.sp .a{color:var(--mut);font-size:13px;word-break:break-word}
+.spOps{display:flex;gap:10px;overflow-x:auto;margin:8px 0 4px;padding-bottom:2px}.spOp{flex:none;width:92px;text-align:center;font-size:11px;color:var(--mut);cursor:pointer;border:0;background:none;padding:0}
+.spOp img{width:92px;height:92px;border-radius:10px;object-fit:cover;display:block;margin-bottom:4px;background:var(--card2)}.spOp.conf img{outline:3px solid var(--acc,#e5484d)}.spOp span{display:block;max-height:3.6em;overflow:hidden}
+.spBtns{display:flex;gap:8px;margin-top:6px}.spBtns button,.spBtns label{flex:1;text-align:center;font-size:14px}.spBtns input{display:none}.spBtns label{font-weight:600;border-radius:12px;height:34px;display:flex;align-items:center;justify-content:center;background:var(--card2);color:var(--acc);cursor:pointer}
 .revisar div{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px;color:var(--mut);word-break:break-word}
 /* Barras más delgadas: buscador, selector de lista y "+ Nueva" de 34 px; la barra de abajo del mismo alto */
 select,input:not([type=checkbox]):not([type=radio]):not([type=range]){height:34px;padding-top:0;padding-bottom:0;font-size:15px}
@@ -265,6 +269,7 @@ nav button:not(.on){font-size:0;gap:0;padding:0 21px}  /* barra 30 % más ancha 
       <button class="pri" id="btnOrdenar" style="width:100%;border-radius:999px">Ordenar</button></div>
     <div id="ordEstado" class="hint"></div>
     <div id="ordPlan"></div>
+    <div id="ordSinPort"></div>
     <div id="ordUltimo"></div>
   </section>
   <!-- DESCARGAS -->
@@ -1527,6 +1532,7 @@ function pintarOrdRes(){const el=$('#ordPlan'),r=ORDRES;if(!r){el.innerHTML='';r
   if(ret.length)h+=`<div class="sub">No pasaron a la biblioteca</div>`+ret.map(x=>`<div class="lote"><div class="tx"><div class="t">${esc(x.nombre)}</div><div class="a">${esc(x.deC)}</div>
       <div class="nota" style="color:${x.tipo=='falso'?'#e5484d':'var(--warn)'}">${esc(x.motivo)}</div>
       <div class="a">${x.tipo=='falso'?'Se va sola a la Papelera (si es un falso FLAC, la canción pasa a la lista «Falsos Flac»).':x.tipo=='pendiente'?'Se revisa la próxima vez que toque Ordenar.':'Se queda donde está.'}</div></div></div>`).join('');
+  if(r.sinPortada)h+=`<div class="hint" style="margin-top:12px">${r.sinPortada} ${r.sinPortada==1?'álbum o canción quedó':'álbumes o canciones quedaron'} sin portada: están abajo, en «Sin portada».</div>`;
   if(rv.length)h+=`<div class="sub">Se quedaron donde estaban</div><div class="res revisar">${rv.map(x=>`<div>${esc(x)}</div>`).join('')}</div>`;
   el.innerHTML=h}
 /* Hernán (18 dic): "¿Por qué Ordenar depende de que la ventana esté abierta? Esto lo hace el server."
@@ -1535,7 +1541,7 @@ function pintarOrdRes(){const el=$('#ordPlan'),r=ORDRES;if(!r){el.innerHTML='';r
 let ORDSIG=false;
 function ordOcupado(si,paso){const b=$('#btnOrdenar');b.disabled=si;b.textContent=si?'Ordenando…':'Ordenar';
   if(si)$('#ordEstado').innerHTML=`<span class="spin" style="display:inline-block;vertical-align:middle"></span> ${esc(paso||'Revisando Descargas, Soulseek y la biblioteca')}… El server lo hace solo: puede cerrar la página y volver luego.`}
-function mostrarOrden(r){ORDRES=r;$('#ordEstado').textContent=r.biblioteca?`Biblioteca: ${r.biblioteca}`:'';pintarOrdRes();
+function mostrarOrden(r){ORDRES=r;$('#ordEstado').textContent=r.biblioteca?`Biblioteca: ${r.biblioteca}`:'';pintarOrdRes();cargarSinPort();
   if(r.archivo)pintarUltimo(r);
   toast(r.nada?'No había nada para ordenar':`Listo: ${arr(r.movidos).length} a la biblioteca, ${arr(r.papelera).length} a la Papelera`+(arr(r.errores).length?`, ${arr(r.errores).length} con problema`:''));
   (async()=>{try{await cargarLib()}catch(x){}UBIT=0})()}
@@ -1558,7 +1564,32 @@ async function ordRevisar(){let e;try{e=await api('/api/ordenar/estado')}catch(x
   if(e.fin&&e.resultado&&store('tv-ordvisto')!==e.fin&&!ORDSIG)ordTermino(e)}
 $('#btnOrdenar').onclick=ordenarAhora;
 let ULT=null, DESCONF=false;
-async function ordUltimo(){try{pintarUltimo(await api('/api/ordenar/ultimo'))}catch(e){}ordRevisar()}
+async function ordUltimo(){try{pintarUltimo(await api('/api/ordenar/ultimo'))}catch(e){}ordRevisar();cargarSinPort()}
+/* Hernán (19 dic): "¿y qué pasa con las canciones sin portada?". Lo que Ordenar no pudo poner solo (no estaba en iTunes ni Deezer,
+   o lo que encontró no era seguro) queda aquí: se elige una de las parecidas (dos toques) o se sube una foto. Nunca se pone encima de
+   una portada que ya está; en un sencillo va adentro del archivo y el audio no se toca. */
+let SP=[],SPCONF='';
+async function cargarSinPort(){try{SP=arr(await api('/api/ordenar/sinportada'))}catch(e){return}pintarSinPort()}
+function pintarSinPort(){const el=$('#ordSinPort');if(!SP.length){el.innerHTML='';return}
+  el.innerHTML=`<div class="sub">Sin portada (${SP.length})</div><div class="hint">Ordenar no encontró una portada segura para esto, así que no la vuelve a buscar por 30 días. Toque una de las parecidas para ponerla, o suba una foto (por ejemplo, de la carátula del disco).</div>
+  <div class="res">${SP.map(x=>`<div class="sp" data-c="${esc(x.clave)}"><div class="t">${esc(x.nombre||x.donde)}</div><div class="a">${esc(x.artista)}${x.tipo=='album'?' · álbum':' · canción'}<br>${esc(x.donde)}</div>
+    ${x.opciones.length?`<div class="spOps">${x.opciones.map(o=>{const k=x.clave+'|'+o.grande;return `<div class="spOp${SPCONF==k?' conf':''}" role="button" tabindex="0" data-u="${esc(o.grande)}"><img src="${esc(o.chica)}" alt="" loading="lazy"><span>${SPCONF==k?'<b>¿Poner esta? Toque otra vez</b>':esc(o.nombre)}</span></div>`}).join('')}</div>`:'<div class="a" style="margin-top:6px">No está en iTunes ni en Deezer.</div>'}
+    <div class="spBtns"><label class="btn">📷 Subir foto<input type="file" accept="image/*"></label><button data-q="1">${SPCONF==x.clave+'|q'?'¿Seguro? Quitar':'Quitar de la lista'}</button></div></div>`).join('')}</div>`}
+async function fotoAJpg(f){ // en el celular: a JPG de hasta 1200x1200 antes de mandarla (las fotos del iPhone pesan mucho)
+  const url=URL.createObjectURL(f);try{const im=await new Promise((ok,mal)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>mal(new Error('no pude abrir esa foto'));i.src=url});
+    const s=Math.min(1,1200/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement('canvas');c.width=Math.round(im.naturalWidth*s);c.height=Math.round(im.naturalHeight*s);
+    c.getContext('2d').drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.9)}finally{URL.revokeObjectURL(url)}}
+async function spPedir(accion,cuerpo,fila){fila.style.opacity=.5;
+  try{const r=await api('/api/ordenar/sinportada/'+accion,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cuerpo)},180000);
+    toast(accion=='quitar'?'Quitada de la lista':'Portada puesta en '+r.donde);SP=SP.filter(x=>x.clave!==cuerpo.clave);SPCONF='';pintarSinPort()}
+  catch(e){fila.style.opacity=1;toast(msgErr(e)||'No se pudo')}}
+$('#ordSinPort').onclick=e=>{const fila=e.target.closest('.sp');if(!fila)return;const c=fila.dataset.c;
+  const op=e.target.closest('.spOp');if(op){const k=c+'|'+op.dataset.u;if(SPCONF!==k){SPCONF=k;pintarSinPort();setTimeout(()=>{if(SPCONF===k){SPCONF='';pintarSinPort()}},6000);return}
+    return spPedir('poner',{clave:c,url:op.dataset.u},fila)}
+  if(e.target.closest('button[data-q]')){const k=c+'|q';if(SPCONF!==k){SPCONF=k;pintarSinPort();setTimeout(()=>{if(SPCONF===k){SPCONF='';pintarSinPort()}},5000);return}
+    return spPedir('quitar',{clave:c},fila)}};
+$('#ordSinPort').onchange=async e=>{const inp=e.target;if(inp.type!=='file'||!inp.files[0])return;const fila=inp.closest('.sp');
+  try{const datos=await fotoAJpg(inp.files[0]);await spPedir('subir',{clave:fila.dataset.c,datos},fila)}catch(x){toast(x.message||'No se pudo')}finally{inp.value=''}};
 function pintarUltimo(r){ULT=r;const el=$('#ordUltimo');if(!r||!r.archivo){el.innerHTML='';return}
   const mv=arr(r.movidos),er=arr(r.errores),qd=arr(r.quedan),cr=arr(r.creados),pp=arr(r.papelera);const f=new Date(r.fecha);
   el.innerHTML=`<div class="sub">Última vez</div><div class="res"><div class="t">${f.toLocaleString('es-CR',{dateStyle:'medium',timeStyle:'short'})}${r.deshecho?' · deshecho':''}</div>

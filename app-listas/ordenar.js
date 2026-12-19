@@ -65,7 +65,8 @@ const ITUNES = E.TV_ITUNES || 'https://itunes.apple.com';
 const DEEZER = E.TV_DEEZER || 'https://api.deezer.com';
 // Solo se bajan imagenes de estos servidores (los de iTunes y Deezer)
 const HOSTS_IMG = [/(^|\.)mzstatic\.com$/i, /(^|\.)dzcdn\.net$/i].concat(E.TV_IMG_HOST ? [new RegExp('^' + E.TV_IMG_HOST.replace(/\./g, '\\.') + '$', 'i')] : []);
-const MAX_BUSQ = 40;               // portadas que se buscan en internet por cada revision
+const MAX_BUSQ = 40;
+const MAX_OFICIAL = 120;            // nombres oficiales de artistas que se preguntan a iTunes por vuelta (lo que contesta queda guardado 30 dias)               // portadas que se buscan en internet por cada revision
 
 const ORIGENES = [DESCARGAS, SOULSEEK, PELIS]; // PELIS: lo que quedo en recursos\Movies pasa a D:
 // Nunca se entra a estas carpetas
@@ -311,7 +312,10 @@ const STOCK = /\b(type beat|lo-?fi|royalty free|no copyright|sound room|gamified
 const GENERO = /^(latin|latin pop|latin house|moombahton|reggaet[oó]n|dembow|house|tech house|deep house|edm|hip[ -]?hop|rap|trap|pop|dance|electro|cumbia|bachata|merengue|salsa|afro|afro ?beats?|afro house|dancehall|r&b|rnb|urbano|urban|club|tropical|bounce|baile funk|funk|brazilian|guaracha|kompa|zouk|amapiano|drill|rock|country|bolero|balada|ballad|soul|jazz|corridos?|regional mexicano|banda|norte[ñn]o)$/i;
 function limpiarDJ(titulo, artista) {
   let t = String(titulo || '');
-  t = t.replace(/^\s*\d{1,3}\.\s+/, '');
+  t = t.replace(/^\s*\d{1,3}\.\s+/, '').replace(/^\s*\d{1,4}\s+-\s+(?=.+\s[-–—]\s)/, '');
+  // basura de YouTube: "(Official Video)", "(Video Oficial)", "(Audio Oficial)", "(Lyric Video)", "[2016]"
+  t = t.replace(/\s*[(\[]\s*(?:official\s+)?(?:music\s+)?(?:video|audio|lyrics?|lyric\s+video|visuali[sz]er|video\s+oficial|audio\s+oficial|video\s+lyrics?|letra|hd|hq)(?:\s+oficial|\s+official)?\s*[)\]]/gi, ' ')
+    .replace(/\s*\[(?:19|20)\d{2}\]/g, ' ');
   t = t.replace(/\s*[(\[][^)\]]*\b(clean|dirty|explicit)\s*[)\]]/gi, ' ')
     .replace(/\s*[(\[]\s*(intro|outro|quick hit|short edit|hook intro|intro edit|acapella intro|acap in|acap out|transition)\s*[)\]]/gi, ' ')
     .replace(/\s*[(\[]\s*\d{2,3}\s*bpm\s*[)\]]/gi, ' ')
@@ -357,21 +361,38 @@ async function libre(p) { try { const s = await fsp.statfs(p); return Math.round
 
 
 /* ---------- internet (iTunes y Deezer), desde el server ---------- */
-function pedirWeb(url, max, saltos = 2) {
+function pedirWeb(url, max, saltos = 2, est = {}) {
   return new Promise(ok => {
     let u; try { u = new URL(url) } catch { return ok(null) }
     const mod = u.protocol === 'https:' ? https : u.protocol === 'http:' ? http : null; if (!mod) return ok(null);
     const r = mod.get(u, { timeout: 10000, headers: { 'User-Agent': 'TicoVibes-Listas', Accept: '*/*' } }, resp => {
-      if (resp.statusCode >= 300 && resp.statusCode < 400 && resp.headers.location && saltos > 0) { resp.resume(); return ok(pedirWeb(new URL(resp.headers.location, u).href, max, saltos - 1)) }
+      if (resp.statusCode >= 300 && resp.statusCode < 400 && resp.headers.location && saltos > 0) { resp.resume(); return ok(pedirWeb(new URL(resp.headers.location, u).href, max, saltos - 1, est)) }
+      est.code = resp.statusCode;
       if (resp.statusCode !== 200) { resp.resume(); return ok(null) }
       const ch = []; let n = 0;
       resp.on('data', c => { n += c.length; if (n > max) { r.destroy(); ok(null) } else ch.push(c) });
       resp.on('end', () => ok({ bytes: Buffer.concat(ch), url: u.href })); resp.on('error', () => ok(null)) });
     r.on('timeout', () => r.destroy()); r.on('error', () => ok(null)); }); }
 const jsonCache = new Map();
+/* iTunes contesta 403 cuando se le pregunta seguido (probado el 19 dic: 9 de 25 preguntas rapidas fallaron, y aun con 3 s entre una
+   y otra fallan algunas). Antes eso se tomaba como "no encontrado". Ahora se le pregunta de a una, con pausa, y si dice 403 o 429
+   se espera y se vuelve a preguntar. */
+const PAUSA_ITUNES = Number(E.TV_PAUSA_ITUNES || 3000), ESPERA_ITUNES = Number(E.TV_ESPERA_ITUNES || 15000);
+let colaItunes = Promise.resolve(), ultimoItunes = 0;
+const dormir = ms => new Promise(z => setTimeout(z, ms));
+function pedirItunes(url) {
+  const turno = colaItunes.then(async () => {
+    for (let i = 0; i < 3; i++) {
+      const falta = ultimoItunes + PAUSA_ITUNES - Date.now(); if (falta > 0) await dormir(falta);
+      ultimoItunes = Date.now(); const est = {};
+      const r = await pedirWeb(url, 2 * 1048576, 2, est); if (r) return r;
+      if (est.code !== 403 && est.code !== 429) return null;
+      await dormir(ESPERA_ITUNES * (i + 1)) }
+    return null; });
+  colaItunes = turno.catch(() => null); return turno; }
 async function jsonWeb(url) {
   const c = jsonCache.get(url); if (c && Date.now() - c.t < 6 * 3600e3) return c.v;
-  const r = await pedirWeb(url, 2 * 1048576); let v = null; try { v = r ? JSON.parse(r.bytes.toString('utf8')) : null } catch {}
+  const r = url.startsWith(ITUNES) ? await pedirItunes(url) : await pedirWeb(url, 2 * 1048576); let v = null; try { v = r ? JSON.parse(r.bytes.toString('utf8')) : null } catch {}
   if (v) { jsonCache.set(url, { t: Date.now(), v }); while (jsonCache.size > 300) jsonCache.delete(jsonCache.keys().next().value) }
   return v; }
 const hostImgOk = url => { try { const u = new URL(url); return /^https?:$/.test(u.protocol) && HOSTS_IMG.some(h => h.test(u.hostname)) } catch { return false } };
@@ -392,12 +413,18 @@ async function bajarImagen(url) {
   const x = { bytes: r.bytes, mime }; imgCache.set(url, x); while (imgCache.size > 30) imgCache.delete(imgCache.keys().next().value);
   return x; }
 const sinFeat = s => String(s || '').replace(/\s*[\(\[](feat\.?|ft\.?|featuring|con|with)\s[^\)\]]*[\)\]]/ig, '').replace(/\s+(feat\.?|ft\.?)\s.*$/i, '');
-function puntaje(nA, nB, art, nom) { const a = norm(art), b = norm(sinFeat(nom)); let p = 0;
+/* "Escape (2022 Remaster)", "Bangerz (Deluxe Version)", "The Massacre (special edition)": es el mismo album (19 dic: por esto no habia
+   portada segura para Journey\Escape (1981) ni 50 Cent\The Massacre). */
+const EDICION = /\s*[(\[][^)\]]*\b(remaster(ed)?|deluxe|special|expanded|anniversary|edition|edici[oó]n|version|bonus|explicit|clean)\b[^)\]]*[)\]]/gi;
+function puntaje(nA, nB, art, nom) { const a = norm(art), b0 = norm(sinFeat(nom)), b = b0 && nB && b0 !== nB && norm(sinFeat(nom).replace(EDICION, '')) === nB ? nB : b0; let p = 0;
   if (a && nA && (a === nA || a.includes(nA) || nA.includes(a))) p += 2;
   if (b && nB && b === nB) p += 2; else if (b && nB && (b.startsWith(nB) || nB.startsWith(b))) p += 1.5; else if (b && nB && (b.includes(nB) || nB.includes(b))) p += 1;
   return p; }
 // Portadas: hasta 4 opciones {fuente, chica, grande, nombre}, las que mejor coinciden con artista y album (o titulo, si es sencillo)
 async function buscarPortadas(artista, album, titulo) {
+  // un canal "XVEVO" es el artista X; en un sencillo se busca el titulo sin "(Official Video)", "[2016]", "0878 - Artista - "
+  artista = String(artista || '').replace(/\s*vevo$/i, ''); if (titulo) titulo = limpiarDJ(titulo, artista) || titulo;
+  if (album) album = album.replace(EDICION, '').trim() || album;
   const nA = norm(artista), nB = norm(sinFeat(album || titulo)), op = [];
   const q = encodeURIComponent(`${artista} ${sinFeat(album || titulo)}`);
   const it = await jsonWeb(`${ITUNES}/search?country=us&limit=6&entity=${album ? 'album' : 'song'}&term=${q}`);
@@ -470,7 +497,7 @@ async function artistaInfo(n, cupo) {
   if (c && Date.now() - c.t < 30 * 86400e3) return c;
   if (cupo.n <= 0) return null; cupo.n--;
   const r = await jsonWeb(`${ITUNES}/search?country=us&limit=10&entity=musicArtist&term=${encodeURIComponent(n)}`).catch(() => null);
-  if (!r || !Array.isArray(r.results)) return null;
+  if (!r || !Array.isArray(r.results)) { cupo.n++; cupo.fallos = (cupo.fallos || 0) + 1; if (cupo.fallos >= 5) cupo.n = 0; return null }
   const nombres = r.results.map(x => String(x.artistName || '').trim()).filter(Boolean);
   const iguales = nombres.filter(x => norm(x) === norm(n));
   let oficial = '';
@@ -498,6 +525,8 @@ async function datosPorTitulo(titulo, pistas, primero) {
 const artistasGuia = a => String(a || '').split(/\s*,\s*|\s+&\s+|\s*;\s*/).map(x => x.trim()).filter(Boolean).join('; ');
 const sinParentesis = t => String(t || '').replace(/\s*[(\[][^)\]]*[)\]]/g, '').replace(/\s+-\s+.*$/, '').trim();
 const ES_REMIX = /\b(remix|rmx|mix|edit|bootleg|version|versi[oó]n|mashup|flip|rework|cover)\b/i;
+// "En La De Ella (Remix House)" en la carpeta "D.D Music": dice remix y no nombra a quien lo hizo
+const remixAjeno = (titulo, quien) => /\b(remix|rmx|bootleg|mashup|flip|rework)\b/i.test(titulo || '') && !(' ' + palabras(titulo).join(' ') + ' ').includes(' ' + palabras(quien).join(' ') + ' ');
 // Un remix de un canal: el artista es el de la cancion original (lo que dice iTunes) y el titulo lleva "Remix"
 async function remixDeCanal(titulo) {
   let o = await datosPorTitulo(titulo, [], true).catch(() => null), original = false;
@@ -1127,7 +1156,7 @@ async function armarPlan() {
     for (const al of await subcarpetas(path.join(MUSIC, n))) if (!SENC.test(al.trim())) sumaAlbArt(claveRecop(al.replace(/\s*\((19|20)\d{2}\)\s*$/, ''), anioCarpeta(al)), claveArt(principal(n))) }
   const recopBib = al => RECOP.test(al) || (albArtistas.get(claveRecop(al.replace(/\s*\((19|20)\d{2}\)\s*$/, ''), anioCarpeta(al))) || new Set()).size >= 3;
   const porDentroBib = [];   // sencillos que salen de una recopilacion de la biblioteca y necesitan la portada adentro
-  const cupoOficial = { n: MAX_BUSQ, cambio: false }, cupoAnio = { n: 20, cambio: false }, cupoCanal = { n: 20 };
+  const cupoOficial = { n: MAX_OFICIAL, cambio: false }, cupoAnio = { n: 20, cambio: false }, cupoCanal = { n: 20 };
   // Primero se decide el nombre que queda en cada grupo (y el oficial de iTunes); despues se juntan los grupos que terminan con el
   // mismo nombre ("Bob Marley" + "Bob Marley & The Wailers", "Banda Sinaloense MS..." + "Banda MS...").
   const entradas = new Map(), infoDe = new Map();
@@ -1161,10 +1190,12 @@ async function armarPlan() {
     // Pedido (F): una carpeta que es un canal de YouTube ("D.D Music\Sencillos\En La De Ella (Remix House).flac"), no un artista
     // (iTunes no la conoce y solo tiene Sencillos): cada remix va a Sencillos del artista de la cancion original, con su portada.
     const inf = infoDe.get(k);
-    if (inf && !inf.conocido && !caso && g.length === 1 && await soloSencillos(path.join(MUSIC, fin))) {
+    // 19 dic: "D.D Music" si existe en iTunes como artista, asi que tambien cuenta como canal cada remix que no lleva su nombre
+    if (inf && !caso && g.length === 1 && await soloSencillos(path.join(MUSIC, fin))) {
       for (const sd of await subcarpetas(path.join(MUSIC, fin))) { const dS = path.join(MUSIC, fin, sd);
         for (const f of await listarTodo(dS)) { if (!AUD.has(f.ext) || cupoCanal.n <= 0) continue;
           const t = await etiquetas(f.ruta), tit = t.title || tituloDe(f.nombre); if (!/[(\[]|\s-\s/.test(tit)) continue;
+          if (inf.conocido && !remixAjeno(tit, fin)) continue;
           cupoCanal.n--; const o = await remixDeCanal(tit); if (!o || claveArt(principal(o.artista)) === claveArt(fin)) continue;
           const carp = await carpetaArtista({ artist: o.artista }, false); if (!carp) continue;
           const sen = (await albumesDe(carp)).get('#sencillos') || 'Sencillos', dest = path.join(MUSIC, carp, sen, nombreSeguro(o.titulo) + f.ext), lote = `Music\\${carp}\\${sen}`;
@@ -1263,7 +1294,7 @@ async function armarPlan() {
   // ---- REMIXES DE CANALES (pedido F): "D.D Music" no es un artista (iTunes no lo conoce); el artista es el de la cancion original ----
   let consultasNombre = 0;
   for (const c of canciones) { const t = c.t; if (!t.title || !t.artist || !/[(\[]|\s-\s/.test(t.title)) continue;
-    const inf = await artistaInfo(principal(t.artist), cupoOficial).catch(() => null); if (!inf || inf.conocido) continue;
+    const inf = await artistaInfo(principal(t.artist), cupoOficial).catch(() => null); if (!inf || (inf.conocido && !remixAjeno(t.title, principal(t.artist)))) continue;
     if (consultasNombre >= MAX_BUSQ) break; consultasNombre++;
     const o = await remixDeCanal(t.title); if (!o || claveArt(principal(o.artista)) === claveArt(principal(t.artist))) continue;
     c.t = Object.assign({}, t, { artist: o.artista, albumartist: '', title: o.titulo, album: '', track: '', year: t.year || o.anio });

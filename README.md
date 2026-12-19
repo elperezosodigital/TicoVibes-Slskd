@@ -95,3 +95,14 @@ Todo es solo en `www/index.html`. Nada baja solo: cada descarga la escoge Herná
 - **Bajar varias**: cada canción con su mejor resultado; se marcan una por una y **Bajar N marcadas** pide la confirmación. Al confirmar, la página manda todas juntas al server (`POST /api/buscartodas/bajar`) y el server las pide una por una: sigue aunque se cierre la app, y el panel se cierra al momento (Hernán, 12 dic). Si alguna no se pudo pedir, vuelve a Falta. Arriba se escoge **La mejor / 24 bits / 16 bits** (se recuerda en `tv-va-bits`): 24 bits = lo dice el archivo o el nombre; 16 bits = lo dice el archivo o el nombre, o FLAC/WAV de 44,1–48 kHz sin decir bits. Si una canción no tiene de esa clase sale apagada con la mejor que hay, y no se puede marcar (no se cambia sola por otra).
 - **↻ Probar la siguiente mejor** (Descargas): si una descarga falla (u otra red dice que no tiene fuentes), pide la siguiente de la misma búsqueda. El primer toque dice cuál va a pedir.
 - Lo que ya se intentó para cada canción se guarda en el celular (`tv-probadas`, 14 días) para no volver a ofrecerlo. Lo que la revisión automática apartó tampoco se ofrece.
+
+## Rapidez y pruebas de aguante (19 dic 2026)
+
+- El servidor contesta **solo lo que cambió**: cada respuesta lleva una marca (ETag) y, si el celular ya tiene eso mismo, le llegan 0 bytes (304). Lo demás viaja comprimido (brotli o gzip). De la lista de descargas de Soulseek se manda solo lo que la página lee, se pide a slskd una vez por segundo aunque haya varios celulares, y mientras algo se baja se mandan solo los renglones que avanzaron. Las conexiones con slskd y con las otras redes se reusan.
+- La página pinta **solo los renglones que cambiaron** y no pide nada con la pantalla apagada (lo pedido sigue su curso en el server igual).
+- Lo que cambia algo (guardar listas, pedir o quitar descargas) solo se acepta desde la propia página, desde un programa (la app TicoVibes) o desde una dirección de la casa o de Tailscale.
+- `app-listas/pruebas/` (no se instala en el server; todo corre con un slskd de mentira en una carpeta temporal):
+  - `node romper.js [carpeta]` — 35 maneras de romper el servidor (pedidos mal hechos, slskd caído o colgado, archivos dañados, 3000 pedidos a la vez…).
+  - `node romper-pagina.js <página> <falso slskd>` — 7 maneras de romper la página en un navegador de verdad.
+  - `node medir.js <página> [falso slskd]` y `node medir-pagina.js <página>` — peso y tiempo de cada cosa, y datos y procesador que gasta la página abierta.
+  - `node igual-que-antes.js <anterior> <nueva> <falso slskd>` — comprueba que la página nueva muestra exactamente lo mismo que la anterior.

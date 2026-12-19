@@ -532,7 +532,7 @@ function paraBuscar() { return sospechosos().map(s => ({ n: s.nombre, size: s.si
 
 function enviarJson(res, code, obj) { if (res.headersSent || res.destroyed) return; const b = Buffer.from(JSON.stringify(obj));
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': b.length }); res.end(b) }
-function cuerpo(req) { return new Promise(ok => { const ch = []; let n = 0; req.on('data', c => { n += c.length; if (n > 64 * 1024) req.destroy(); else ch.push(c) });
+function cuerpo(req) { return new Promise(ok => { const ch = []; let n = 0; req.on('data', c => { n += c.length; if (n > 64 * 1024) { ch.length = 0; req.destroy(); ok(null) } else ch.push(c) });
   req.on('end', () => { try { ok(JSON.parse(Buffer.concat(ch).toString('utf8'))) } catch { ok(null) } }); req.on('error', () => ok(null)) }) }
 async function atender(req, res, u) {
   const p = u.pathname, m = req.method;

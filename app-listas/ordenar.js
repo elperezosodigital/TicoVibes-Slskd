@@ -1581,7 +1581,10 @@ async function armarPlan() {
       porWeb.push({ carpeta: d, artista: art, album: alb.replace(/\s*\((19|20)\d{2}\)\s*$/, ''), lote: `Music\\${art}\\${alb}`, bib: true }) } }
   if (noFlac) revisar.push(`En la biblioteca hay ${noFlac} canción${noFlac == 1 ? '' : 'es'} que no ${noFlac == 1 ? 'es' : 'son'} FLAC ni WAV (no se tocan; búsquelas en FLAC si las quiere cambiar).`);
   // Buscar en iTunes y Deezer (4 a la vez); lo nuevo primero
-  const tareas = porWeb.map(x => ({ x, web: true })).concat(porDentro.map(x => ({ x, web: false }))).sort((a, b) => (a.x.bib ? 1 : 0) - (b.x.bib ? 1 : 0));
+  let tareas = porWeb.map(x => ({ x, web: true })).concat(porDentro.map(x => ({ x, web: false }))).sort((a, b) => (a.x.bib ? 1 : 0) - (b.x.bib ? 1 : 0));
+  // Lo de la biblioteca que ya se busco hace poco sin suerte no se busca otra vez (queda en el apartado "Sin portada")
+  { const quedan = []; let saltadas = 0; for (const tt of tareas) { if (tt.x.bib && await sinPortReciente(tt.web ? tt.x.carpeta : tt.x.archivo)) saltadas++; else quedan.push(tt) } tareas = quedan; sinPortSaltadas = saltadas }
+  sinPortNuevas = 0;
   if (tareas.length > MAX_BUSQ) revisar.push(`Faltan ${tareas.length} portadas; ahora se buscaron ${MAX_BUSQ}. Después de ponerlas, revise de nuevo para seguir.`);
   // Pedido (18 dic): de las 40 busquedas, al menos 10 son para lo que falta en la biblioteca (asi no espera para siempre detras de lo nuevo)
   const RESERVA_BIB = 10, tNuevas = tareas.filter(t => !t.x.bib), tBib = tareas.filter(t => t.x.bib);
@@ -1593,11 +1596,13 @@ async function armarPlan() {
     if (!x.opciones.length && !web && sinParentesis(x.titulo) && sinParentesis(x.titulo) !== x.titulo) x.opciones = await buscarPortadas(x.artista, '', sinParentesis(x.titulo)).catch(() => []) }));
   for (const { x, web } of hechas) {
     const a = web ? path.join(x.carpeta, 'cover.jpg') : x.archivo;
-    if (!x.opciones.length) { revisar.push(`No encontré portada en iTunes ni Deezer para ${corto(web ? x.carpeta : x.archivo)}`); continue }
+    if (!x.opciones.length) { if (x.bib || web || dentro(x.archivo, MUSIC)) await anotarSinPort(web ? x.carpeta : x.archivo, web ? 'album' : 'cancion', x.artista, web ? x.album : x.titulo, []); sinPortNuevas++; continue }
     if (web && usados.has(lc(path.resolve(a)))) continue;
     if (web) usados.add(lc(path.resolve(a)));
     items.push({ i: items.length, tipo: web ? 'portada-web' : 'portada-dentro', grupo: ETIQ[web ? 'portada-web' : 'portada-dentro'], de: null, a, deC: 'iTunes / Deezer',
-      aC: corto(a) + (web ? '' : ' (adentro; el audio no se toca)'), tam: 0, mt: 0, nota: '', lote: x.lote, bib: !!x.bib, opciones: x.opciones }); }
+      aC: corto(a) + (web ? '' : ' (adentro; el audio no se toca)'), tam: 0, mt: 0, nota: '', lote: x.lote, bib: !!x.bib, opciones: x.opciones,
+      sinPort: { ruta: web ? x.carpeta : x.archivo, tipo: web ? 'album' : 'cancion', artista: x.artista, nombre: web ? x.album : x.titulo } }); }
+  if (sinPortNuevas) await guardarSinPort().catch(() => {});
 
   // ---- RESTOS: lo que queda en una carpeta cuando sus canciones se van (.txt, .nfo, .cue, .log, imagenes...).
   // Nunca audio ni video. Van a la Papelera, y solo si al final la carpeta ya no tiene ninguna cancion ni video (se revisa otra
@@ -1791,8 +1796,62 @@ async function deshacer(archivo) {
   log(`Ordenar: se deshizo ${reg.archivo} (${r.devueltos} devueltos, ${r.errores.length} errores)`);
   return { code: 200, obj: Object.assign(r, { creados: reg.creados.map(c => corto(c.a)) }) }; }
 
+/* ---------- Sin portada (Hernán, 19 dic: "¿y qué pasa con las canciones sin portada?") ----------
+   Lo que no tuvo portada segura queda anotado en REGISTROS\sin-portada.json y no se vuelve a buscar en 30 dias (antes se buscaba en
+   cada vuelta, salia siempre en la lista y gastaba busquedas). En la pagina Ordenar, el apartado "Sin portada" muestra las parecidas
+   que se encontraron para elegir una con un toque, o deja subir una foto. Nunca se sobrescribe un cover que ya este; en un sencillo
+   la portada va adentro con la misma verificacion del audio (SHA256) que el resto de Ordenar. */
+const SINPORT = path.join(REGISTROS, 'sin-portada.json'), DIAS_SINPORT = 30;
+let sinPort = null, colaSinPort = Promise.resolve();
+async function cargarSinPort() { if (!sinPort) { try { sinPort = JSON.parse(await fsp.readFile(SINPORT, 'utf8')) } catch { sinPort = {} } if (!sinPort || typeof sinPort !== 'object') sinPort = {} } return sinPort }
+function guardarSinPort() { const x = colaSinPort.then(async () => { await fsp.mkdir(REGISTROS, { recursive: true });
+  await fsp.writeFile(SINPORT + '.tmp', JSON.stringify(sinPort), 'utf8'); await fsp.rename(SINPORT + '.tmp', SINPORT) }); colaSinPort = x.catch(() => {}); return x }
+const claveSinPort = ruta => crypto.createHash('sha1').update(lc(path.resolve(ruta))).digest('hex').slice(0, 16);
+// ¿Se busco hace poco y no se encontro? Entonces esta vuelta no se busca otra vez.
+async function sinPortReciente(ruta) { const db = await cargarSinPort(), e = db[claveSinPort(ruta)]; return !!(e && (e.ignorar || Date.now() - e.t < DIAS_SINPORT * 86400e3)) }
+async function anotarSinPort(ruta, tipo, artista, nombre, opciones) {
+  const db = await cargarSinPort(), k = claveSinPort(ruta), viejo = db[k] || {};
+  db[k] = { ruta, tipo, artista: artista || '', nombre: nombre || '', t: Date.now(), ignorar: !!viejo.ignorar,
+    opciones: (opciones || []).filter(o => o && hostImgOk(o.grande)).slice(0, 4).map(o => ({ fuente: o.fuente, chica: o.chica, grande: o.grande, nombre: o.nombre })) } }
+async function yaTienePortada(e) {
+  if (e.tipo === 'album') { for (const n of await fsp.readdir(e.ruta).catch(() => [])) if (/^(cover|folder|front)\.(jpe?g|png)$/i.test(n)) return true; return false }
+  return !!(await etiquetas(e.ruta).catch(() => ({}))).foto }
+async function listaSinPort() {
+  const db = await cargarSinPort(), out = []; let cambio = false;
+  for (const [k, e] of Object.entries(db)) {
+    if (!e || !e.ruta || !dentro(e.ruta, MUSIC) || !(await existe(e.ruta)) || await yaTienePortada(e)) { delete db[k]; cambio = true; continue }
+    if (e.ignorar) continue;
+    out.push({ clave: k, tipo: e.tipo, donde: corto(e.ruta), artista: e.artista, nombre: e.nombre, fecha: e.t, opciones: e.opciones || [] }) }
+  if (cambio) await guardarSinPort().catch(() => {});
+  return out.sort((a, b) => a.donde.localeCompare(b.donde)); }
+// Pone la imagen (bytes ya revisados) en la carpeta del album (cover.jpg, nunca encima de otro) o adentro del sencillo
+async function ponerSinPort(e, img) {
+  if (!dentro(e.ruta, MUSIC) || !(await existe(e.ruta))) throw new Error('ya no está en la biblioteca');
+  if (await yaTienePortada(e)) throw new Error('ya tiene portada');
+  let bytes = img.bytes, mime = img.mime;
+  if (mime === 'image/png') { // se prefiere JPG (la guia): el PNG se pasa a JPG de hasta 1200x1200
+    const tmp = path.join(REGISTROS, `sinport-${Date.now()}.png`), out = tmp.replace(/\.png$/, '.jpg');
+    await fsp.mkdir(REGISTROS, { recursive: true }); await fsp.writeFile(tmp, bytes);
+    try { await aJpg(tmp, out); const v = await revisarImagen(out); if (!v.ok || v.tipo !== 'image/jpeg') throw new Error('el JPG nuevo no quedó bien');
+      bytes = await fsp.readFile(out); mime = 'image/jpeg' } finally { await fsp.unlink(tmp).catch(() => {}); await fsp.unlink(out).catch(() => {}) } }
+  if (e.tipo === 'album') { const a = path.join(e.ruta, 'cover.jpg'); await fsp.writeFile(a, bytes, { flag: 'wx' }); log(`Ordenar: portada puesta a mano en ${corto(a)}`); return corto(a) }
+  if (!ETIQUETABLE.has(lc(path.extname(e.ruta)))) throw new Error('a ese archivo no se le puede poner portada adentro');
+  await portadaAdentro(e.ruta, { bytes, mime }); log(`Ordenar: portada puesta a mano adentro de ${corto(e.ruta)}`); return corto(e.ruta) }
+// Una foto subida desde el celular: JPG o PNG completo, entre 10 KB y 12 MB
+function revisarBytesImagen(b) {
+  const mime = tipoImg(b); if (!mime) throw new Error('la foto tiene que ser JPG o PNG');
+  if (b.length < 10 * 1024) throw new Error('la foto es muy pequeña'); if (b.length > 12 * 1048576) throw new Error('la foto pesa más de 12 MB');
+  if (mime === 'image/jpeg' && b.subarray(Math.max(0, b.length - 4096)).lastIndexOf(Buffer.from([0xff, 0xd9])) < 0) throw new Error('la foto está cortada');
+  if (mime === 'image/png' && b.subarray(Math.max(0, b.length - 64)).lastIndexOf(Buffer.from('IEND', 'latin1')) < 0) throw new Error('la foto está cortada');
+  const md = medidas(b); if (md.w && md.h && (md.w < 300 || md.h < 300)) throw new Error(`la foto es muy chica (${md.w}x${md.h}); mínimo 300x300`);
+  return { bytes: b, mime }; }
+function cuerpoGrande(req, max) { return new Promise(ok => { const ch = []; let n = 0, malo = false;
+  req.on('data', c => { n += c.length; if (n > max) { malo = true; req.destroy() } else ch.push(c) });
+  req.on('end', () => { if (malo) return ok(null); try { ok(JSON.parse(Buffer.concat(ch).toString('utf8'))) } catch { ok(null) } }); req.on('error', () => ok(null)); req.on('close', () => { if (malo) ok(null) }) }) }
+
 /* ---------- Ordenar en segundo plano (no depende de la página) ---------- */
 let tarea = null; // { inicio, paso, fin, code, resultado }
+let sinPortNuevas = 0, sinPortSaltadas = 0;
 function estadoTarea() { return tarea ? { enCurso: !tarea.fin, inicio: tarea.inicio, paso: tarea.paso, fin: tarea.fin || null, code: tarea.code || null, resultado: tarea.resultado || null } : { enCurso: false } }
 function ordenarTodo() {
   trabajando = true; const t = tarea = { inicio: new Date().toISOString(), paso: 'Revisando Descargas, Soulseek y la biblioteca' };
@@ -1803,8 +1862,11 @@ function ordenarTodo() {
     const port = {}; for (const it of x.items) if (it.opciones) port[it.i] = it.opciones[0] && it.opciones[0].segura ? 0 : -1;
     let r = { code: 200, obj: null };
     if (x.items.length) { t.paso = `Ordenando ${x.items.length} ${x.items.length === 1 ? 'cosa' : 'cosas'}`; r = await aplicar(x.id, x.items.map(it => it.i), port); }
-    const sinPortada = x.items.filter(it => it.opciones && port[it.i] === -1).map(it => `No encontré una portada segura para ${it.aC.replace(/ \(adentro.*$/, '')}`);
-    t.code = r.code; t.resultado = Object.assign({ nada: !x.items.length, biblioteca: x.biblioteca, revisados: x.revisados, retenidas: x.retenidas, revisar: x.revisar.concat(sinPortada), seg: x.seg }, r.obj || {});
+    // Sin portada segura: queda anotada con las parecidas, para elegir una o subir una foto en el apartado "Sin portada"
+    for (const it of x.items) if (it.opciones && port[it.i] === -1 && it.sinPort) await anotarSinPort(it.sinPort.ruta, it.sinPort.tipo, it.sinPort.artista, it.sinPort.nombre, it.opciones);
+    await guardarSinPort().catch(() => {});
+    const sp = (await listaSinPort().catch(() => [])).length;
+    t.code = r.code; t.resultado = Object.assign({ nada: !x.items.length, biblioteca: x.biblioteca, revisados: x.revisados, retenidas: x.retenidas, revisar: x.revisar, sinPortada: sp, seg: x.seg }, r.obj || {});
   })().catch(e => { log('Ordenar, error: ' + (e && e.stack || e)); t.code = 500; t.resultado = { error: 'error interno: ' + (e && e.message) } })
     .finally(() => { t.fin = new Date().toISOString(); t.paso = 'Terminado'; trabajando = false; log(`Ordenar: terminó (${t.code})`) }); }
 
@@ -1845,6 +1907,21 @@ async function atender(req, res, u) {
       const q = String(u.searchParams.get('q') || '').slice(0, 200).trim();
       if (!q) return enviarJson(res, 400, { error: 'escriba el artista y el álbum' });
       return enviarJson(res, 200, await buscarAlbumes(q).catch(() => [])) }
+    if (p === '/api/ordenar/sinportada' && m === 'GET') return enviarJson(res, 200, await listaSinPort());
+    if (p.startsWith('/api/ordenar/sinportada/') && m === 'POST') {
+      const accion = p.slice('/api/ordenar/sinportada/'.length), b = await (accion === 'subir' ? cuerpoGrande(req, 18 * 1048576) : cuerpo(req));
+      if (!b) return enviarJson(res, 400, { error: accion === 'subir' ? 'la foto pesa demasiado o no llegó' : 'pedido vacío' });
+      const db = await cargarSinPort(), e = db[String(b.clave || '')]; if (!e) return enviarJson(res, 404, { error: 'ya no está en la lista' });
+      if (accion === 'quitar') { e.ignorar = true; await guardarSinPort(); return enviarJson(res, 200, { ok: true }) }
+      if (accion !== 'poner' && accion !== 'subir') return enviarJson(res, 404, { error: 'no existe' });
+      if (trabajando || armando) return enviarJson(res, 409, { error: 'Ordenar está trabajando; espere a que termine.' });
+      trabajando = true; try {
+        let img;
+        if (accion === 'poner') { const op = (e.opciones || []).find(o => o.grande === b.url); if (!op) return enviarJson(res, 400, { error: 'esa portada no es de las que se encontraron' }); img = await bajarImagen(op.grande) }
+        else img = revisarBytesImagen(Buffer.from(String(b.datos || '').replace(/^data:[^,]*,/, ''), 'base64'));
+        const donde = await ponerSinPort(e, img); delete db[b.clave]; await guardarSinPort().catch(() => {});
+        return enviarJson(res, 200, { ok: true, donde }) }
+      catch (x) { return enviarJson(res, 400, { error: x.message }) } finally { trabajando = false } }
     if (p === '/api/ordenar/ultimo' && m === 'GET') { const r = await ultimo(); return enviarJson(res, 200, r ? resumen(r) : null) }
     if (p === '/api/ordenar/deshacer' && m === 'POST') {
       const b = await cuerpo(req) || {};

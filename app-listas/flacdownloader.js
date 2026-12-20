@@ -38,9 +38,15 @@ async function abrir(resultado, { lanzar = spawn } = {}) {
   // Buscar por artista permite escoger visualmente la pista exacta.
   const url = new URL(BASE);
   url.searchParams.set('q', artista);
-  const hijo = lanzar('explorer.exe', [url.href], { detached: true, stdio: 'ignore', windowsHide: false });
-  await new Promise((resolve, reject) => { hijo.once('spawn', resolve); hijo.once('error', reject) });
-  hijo.unref();
+  // explorer.exe no siempre admite CreateProcess desde el proceso Node que
+  // ejecuta el servidor (spawn EPERM). "start" usa la asociacion de URL de
+  // Windows para abrir el navegador predeterminado en la sesion interactiva.
+  const hijo = lanzar(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `start "" "${url.href}"`],
+    { stdio: 'ignore', windowsHide: true });
+  await new Promise((resolve, reject) => {
+    hijo.once('error', reject);
+    hijo.once('close', code => code === 0 ? resolve() : reject(new Error(`Windows no pudo abrir el navegador (${code})`)));
+  });
   return { manual: true, titulo: resultado.titulo, artista };
 }
 

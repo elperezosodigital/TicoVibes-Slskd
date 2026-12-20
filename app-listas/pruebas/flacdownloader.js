@@ -32,12 +32,12 @@ test('abre la busqueda en Windows sin afirmar que el archivo ya se bajo', async 
   const lanzar = (...args) => {
     invocacion = args;
     const hijo = new EventEmitter();
-    hijo.unref = () => {};
-    queueMicrotask(() => hijo.emit('spawn'));
+    queueMicrotask(() => hijo.emit('close', 0));
     return hijo;
   };
   assert.deepEqual(await abrir({ artista: 'Kevin MacLeod', titulo: 'Scheming Weasel' }, { lanzar }),
     { manual: true, titulo: 'Scheming Weasel', artista: 'Kevin MacLeod' });
-  assert.equal(invocacion[0], 'explorer.exe');
-  assert.equal(new URL(invocacion[1][0]).searchParams.get('q'), 'Kevin MacLeod');
+  assert.equal(invocacion[0], process.env.ComSpec || 'cmd.exe');
+  assert.deepEqual(invocacion[1].slice(0, 3), ['/d', '/s', '/c']);
+  assert.equal(new URL(invocacion[1][3].match(/"(https:\/\/[^\"]+)"$/)[1]).searchParams.get('q'), 'Kevin MacLeod');
 });

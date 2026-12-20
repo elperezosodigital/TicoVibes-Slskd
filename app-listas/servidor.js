@@ -37,13 +37,16 @@ const RECORDAR = 6 * 3600e3;   // misma busqueda en menos de 6 horas: se reusan 
 const DURA_MAX = 90e3;         // una busqueda se da por terminada a los 90 s aunque slskd no avise
 
 const LOG = path.join(ROOT, 'servidor.log');
-function log(m) { const d = new Date(), p = n => String(n).padStart(2, '0');
+// Registro de fallas (fallas.js): cada linea del registro pasa tambien por ahi, y lo que dice que algo fallo queda en fallas.json
+let fallas = null;
+function log(m) { if (fallas) try { fallas.anotar(m) } catch {} const d = new Date(), p = n => String(n).padStart(2, '0');
   const s = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${m}\n`;
   fs.appendFile(LOG, s, () => {}); if (++logLineas % 2000 === 0) logRotar(); }
 // El registro no crece sin fin: al pasar de 5 MB se guarda como servidor.log.1 (se pisa el anterior) y se empieza uno nuevo
 let logLineas = 0;
 function logRotar() { fs.stat(LOG, (e, st) => { if (!e && st.size > 5 * 1048576) fs.rename(LOG, LOG + '.1', () => {}) }) }
 logRotar();
+fallas = require('./fallas')({ root: ROOT, log });
 // Otras redes (AirDC++, qBittorrent, aMule): todo vive en p2p.js, bajo /api/p2p/
 const p2p = require('./p2p')({ log });
 // Ordenar descargas (como la skill ordenar-descargas-ticovibes): todo vive en ordenar.js, bajo /api/ordenar/
@@ -144,6 +147,15 @@ async function descargasPagina() {
     return (descargasMem = { code: 200, bytes, etag, t: Date.now() });
   })().finally(() => { descargasEnCurso = null });
   return descargasEnCurso; }
+
+// Para la revision automatica de fallas: Soulseek esta bien si slskd contesta, esta conectado a Soulseek y con la sesion iniciada
+async function estadoSoulseek() {
+  if (!USER) return { ok: false, texto: 'Soulseek sin clave guardada: la página arrancó sin poder leer slskd-cred.xml (corra guardar-claves.ps1)' };
+  const r = await slskd('GET', '/api/v0/server');
+  if (r.code !== 200) { const o = json(r.bytes); return { ok: false, texto: o && o.error || `slskd contestó ${r.code}` } }
+  const o = json(r.bytes) || {}, st = String(o.state || '');
+  const con = o.isConnected != null ? !!o.isConnected : /Connected/.test(st) && !/Disconnected/.test(st), ses = o.isLoggedIn != null ? !!o.isLoggedIn : /LoggedIn/.test(st);
+  return con && ses ? { ok: true } : { ok: false, texto: con ? 'slskd está abierto pero sin sesión en Soulseek' : 'slskd está abierto pero desconectado de Soulseek' }; }
 
 /* ---------- cola de busquedas ---------- */
 const enCola = new Map();      // id -> {id, texto, estado, t}  (todavia no esta en slskd)
@@ -419,6 +431,7 @@ async function atender(req, res) {
   const p = u.pathname, m = req.method;
   if (m !== 'GET' && m !== 'HEAD' && origenAjeno(req)) { log(`Pedido rechazado: ${m} ${p.slice(0, 80)} venia de otra pagina (${String(req.headers.origin).slice(0, 80)})`); return enviarJson(res, 403, { error: 'ese pedido no viene de TicoVibes Listas' }) }
   let mm;
+  if (p === '/api/fallas' || p.startsWith('/api/fallas/')) return fallas.atender(req, res, u, { enviarJson, enviar });
   if (p.startsWith('/api/p2p/')) return p2p.atender(req, res, u);
   if (p.startsWith('/api/ordenar/')) return ordenar.atender(req, res, u);
   if (p.startsWith('/api/cine/')) return cine.atender(req, res, u);
@@ -499,6 +512,10 @@ srv.on('error', e => {
 // La copia de prueba del boton Actualizar (TV_PRUEBA=1) escucha solo en 127.0.0.1: asi Windows no pregunta por el firewall.
 const HOST = E.TV_HOST || (E.TV_PRUEBA === '1' ? '127.0.0.1' : undefined);
 srv.listen(PORT, HOST, () => { log(`Servidor iniciado en el puerto ${PORT} (Node ${process.version})`);
+  // Revision automatica cada 2 min de que todo responda (fallas.js). La copia de prueba del boton Actualizar no revisa nada.
+  if (E.TV_PRUEBA !== '1') fallas.iniciar({ soulseek: estadoSoulseek, redes: () => p2p.estadoRedes(), biblioteca: () => libFallas,
+    discos: async () => { const c = await p2p.carpetas().catch(() => ({ listas: [] })); return [ROOT, ordenar.soulseek, ...c.listas.map(x => x.dir)] },
+    ticovibes: E.TV_TICOVIBES_URL === undefined ? 'http://127.0.0.1:8090/' : E.TV_TICOVIBES_URL });
   // Se lee la biblioteca de una vez (T:\Music es grande): asi la pagina no espera al abrir
   const t0 = Date.now(); biblioteca().then(() => log(`Biblioteca leida: ${libArchivos} canciones en ${Math.round((Date.now() - t0) / 1000)} s`)).catch(e => log('No pude leer la biblioteca: ' + e.message)) });
 

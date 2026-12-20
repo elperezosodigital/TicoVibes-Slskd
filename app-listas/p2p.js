@@ -5,6 +5,7 @@
 // Solo se puede descargar un resultado que salio en una busqueda (la pagina no puede mandar enlaces propios).
 'use strict';
 const http = require('http'), crypto = require('crypto');
+const flacdownloader = require('./flacdownloader');
 // Las conexiones con cada programa se reusan (antes se abria una nueva en cada pedido)
 const AGENTE = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 16, maxFreeSockets: 4 });
 
@@ -309,7 +310,19 @@ const prowlarr = {
   async descargas() { return [] },        // lo que se pide desde Prowlarr aparece en qBittorrent
 };
 
-const REDES = { airdc, qbt, amule, prowlarr };
+const flac = {
+  id: 'flac', nombre: 'FLAC Downloader', programa: 'flacdownloader.com', activas: 1, pausa: 3000,
+  configurado() { return process.platform === 'win32' && E.TV_PRUEBA !== '1' },
+  async estado() { return { ok: true, nota: 'Descarga interactiva en el navegador de Windows' } },
+  async buscar(b) {
+    const rs = await flacdownloader.buscar(b.q);
+    b.res = rs.map(t => ({ k: t.id, n: `${t.artista} - ${t.titulo}.flac`, dir: t.album,
+      ext: 'flac', ll: true, bd: t.bits, sr: t.khz, len: Math.round(t.duracion / 1000),
+      fuentes: 1, libre: true, _artista: t.artista, _titulo: t.titulo }));
+  },
+  async descargar(r) { return flacdownloader.abrir({ artista: r._artista, titulo: r._titulo }) }
+};
+const REDES = { airdc, qbt, amule, prowlarr, flac };
 
 /* ---------- cola de busquedas (una por red) ---------- */
 const busquedas = new Map();   // id -> {id, red, q, estado, res, msg, t, pos}
@@ -343,7 +356,7 @@ setInterval(() => { for (const r of Object.values(REDES)) bombear(r) }, 1000).un
 function vista(b) {
   const red = REDES[b.red];
   return { id: b.id, red: b.red, q: b.q, estado: b.estado === 'cola_red' ? 'buscando' : b.estado, pos: b.estado === 'cola' ? red.cola.indexOf(b.id) + 1 : 0, msg: b.msg,
-    res: b.res.map(({ _url, _motor, ...r }) => r) }; }
+    res: b.res.map(({ _url, _motor, _artista, _titulo, ...r }) => r) }; }
 
 /* ---------- estado de las redes (se guarda 20 s) ---------- */
 let estadoCache = null, estadoT = 0, estadoEnCurso = null;
@@ -375,7 +388,7 @@ const descargadas = new Set();  // red|clave ya pedidas (para no pedir dos veces
 async function descargarRes(b, r) {
   const red = REDES[b.red], dk = red.id + '|' + r.k;
   if (descargadas.has(dk)) return { code: 200, obj: { ok: true, repetida: true } };
-  try { const o2 = (await red.descargar(r)) || {}; descargadas.add(dk); if (descargadas.size > 5000) descargadas.delete(descargadas.values().next().value); log(`${o2.ya ? 'Ya estaba en' : 'Descarga pedida en'} ${red.programa}: ${r.n}`); return { code: 200, obj: { ok: true, ya: !!o2.ya } } }
+  try { const o2 = (await red.descargar(r)) || {}; if (!o2.manual) { descargadas.add(dk); if (descargadas.size > 5000) descargadas.delete(descargadas.values().next().value) } log(`${o2.manual ? 'Abierto en navegador' : o2.ya ? 'Ya estaba en' : 'Descarga pedida en'} ${red.programa}: ${r.n}`); return { code: 200, obj: { ok: true, ya: !!o2.ya, manual: !!o2.manual } } }
   catch (e) { log(`Descarga en ${red.programa} fallo: ${e && e.message} (${r.n})`); return { code: 502, obj: { error: e instanceof ErrorRed ? e.message : 'no se pudo pedir la descarga' } } } }
 async function descargarPorId(sid, k) {
   const b = busquedas.get(String(sid || '')); if (!b) return { code: 404, obj: { error: 'esa busqueda ya no existe; busque de nuevo' } };
@@ -397,7 +410,7 @@ async function atender(req, res, u) {
     if (!red || !red.cancelar || !red.configurado()) return enviar(res, 400, { error: 'esa red no deja cancelar' });
     try { await red.cancelar(String(o.id || '')); log(`Descarga cancelada en ${red.programa}: ${String(o.n || o.id).slice(0, 200)}`); return enviar(res, 200, { ok: true }) }
     catch (e) { log(`Cancelar en ${red.programa} fallo: ${e && e.message}`); return enviar(res, e instanceof ErrorRed ? (e.code || 400) : 502, { error: e instanceof ErrorRed ? e.message : 'no se pudo cancelar' }) } }
-  if ((mm = p.match(/^\/api\/p2p\/(airdc|qbt|amule|prowlarr)\/busquedas$/)) && m === 'POST') {
+  if ((mm = p.match(/^\/api\/p2p\/(airdc|qbt|amule|prowlarr|flac)\/busquedas$/)) && m === 'POST') {
     const red = REDES[mm[1]]; if (!red.configurado()) return enviar(res, 409, { error: `Falta instalar ${red.programa} o guardar su clave` });
     const o = json(await leer(req, 16 * 1024)) || {}; const q = String(o.q || '').replace(/\s+/g, ' ').trim().slice(0, 150);
     if (!q) return enviar(res, 400, { error: 'busqueda vacia' });
@@ -426,7 +439,7 @@ async function carpetas() {
 
 module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, REDES, carpetas, descargarPorId, descargasTodas, cancelar,
   // Para "Buscar las que faltan" en el servidor (buscartodas.js): solo BUSCA, con la misma fila de cada red
-  redesListas: () => Object.values(REDES).filter(r => r.configurado() && r.cola.length < MAX_COLA - 10).map(r => r.id),
+  redesListas: () => Object.values(REDES).filter(r => r.id !== 'flac' && r.configurado() && r.cola.length < MAX_COLA - 10).map(r => r.id),
   nueva: (id, q) => { const red = REDES[id]; return red && red.configurado() ? nueva(red, q) : null } }; };
 // Las claves ya se leyeron: se borran del ambiente para que no las vea ningun otro proceso.
 delete E.TV_AIRDC_PASS; delete E.TV_AMULE_PASS; delete E.TV_QBT_PASS; delete E.TV_PROWLARR_KEY;

@@ -1274,7 +1274,7 @@ async function probarSiguiente(b){const cod=b.dataset.sig,t=cod[0],x=t=='s'?XFER
 /* ---------- otras redes: AirDC++ (Direct Connect), qBittorrent (Torrents) y aMule (eMule) ----------
    El servidor las pone en fila igual que Soulseek. Nada se descarga solo: hay que tocar Descargar dos veces. */
 let RED='todas', REDES=[], P2P=null; // siempre busca en todas las redes a la vez
-const NOMRED={todas:'Todas',slsk:'Soulseek',airdc:'DC++',qbt:'Torrents',amule:'eMule',prowlarr:'Prowlarr'};
+const NOMRED={todas:'Todas',slsk:'Soulseek',airdc:'DC++',qbt:'Torrents',amule:'eMule',prowlarr:'Prowlarr',flac:'FLAC Downloader'};
 const TORR=r=>r=='qbt'||r=='prowlarr';
 const msgErr=e=>{try{return JSON.parse(e.message).error||''}catch(x){return ''}};
 async function cargarRedes(){try{REDES=arr(await api('/api/p2p/redes'))}catch(e){REDES=[]}pintarRedes()}
@@ -1376,7 +1376,7 @@ const slskRes=r=>Object.assign({},r,{red:'slsk',key:'slsk|'+r.u+'|'+r.fn,n:r.fn.
 function ordenRes(rs){const ls=rs.filter(r=>!r.carpeta&&r.len>0).map(r=>r.len).sort((a,b)=>a-b),lm=ls.length?ls[ls.length>>1]:0;
   for(const r of rs)if(!r.carpeta)r.lenRef=r.len>0?0:lm;
   const muerto=r=>TORR(r.red)&&!(r.fuentes>0);return rs.filter(r=>pasaCal(r)).sort((a,b)=>(muerto(a)-muerto(b))||porCalidad(a,b))}
-function fuentesDe(r){if(r.red=='slsk')return r.libre||r.free?'libre':'cola '+(r.ql||0);if(TORR(r.red))return r.fuentes>0?`🌱 ${r.fuentes} semilla${r.fuentes==1?'':'s'}`:'sin semillas';return `${r.fuentes||0} fuente${r.fuentes==1?'':'s'}`}
+function fuentesDe(r){if(r.red=='flac')return 'navegador de Windows';if(r.red=='slsk')return r.libre||r.free?'libre':'cola '+(r.ql||0);if(TORR(r.red))return r.fuentes>0?`🌱 ${r.fuentes} semilla${r.fuentes==1?'':'s'}`:'sin semillas';return `${r.fuentes||0} fuente${r.fuentes==1?'':'s'}`}
 function estadoTodas(){if(!TODAS)return;const L=listaTodas().length;let sb=0;
   if(CAL=='b16'||CAL=='b24'){const c=CAL;CAL='ll';try{sb=sinBits(listaTodas())}finally{CAL=c}}
   $('#estadoBusq').textContent=`${L} resultado${L==1?'':'s'}${calTx()}${sb?` (y ${sb} FLAC/WAV que no dicen los bits: salen en «FLAC/WAV»)`:''} · `+Object.entries(TODAS.est).map(([r,e])=>`${NOMRED[r]||r}: ${e.txt=='listo'||e.n?e.n:''}${e.txt=='listo'?'':(e.n?' ':'')+e.txt}`).join(' · ')}
@@ -1387,6 +1387,7 @@ function calCorta(r){const b=bitsDe(r);if(r.carpeta)return (TORR(r.red)?'Torrent
 /* Al tocar un resultado se abren TODOS sus detalles */
 function detalle(r){const S=r.red=='slsk',T=TORR(r.red),fil=[];const add=(k,v)=>{if(v!==undefined&&v!==null&&v!=='')fil.push([k,v])};
   add('Nombre',r.n);add('Ruta completa',S?r.fn:'');add('Carpeta',r.dir);add('Red',NOMRED[r.red]||r.red);
+  if(r.red=='flac')add('Cómo descargar','El botón abre la búsqueda en el navegador del servidor Windows. Allí elegís la pista y el formato FLAC; después usá Ordenar. Puede pedir verificación.');
   add('Usuario',S?r.u:'');add('Tipo',r.carpeta?(T?'Torrent (varios archivos)':'Carpeta completa'):'Archivo');
   add('Formato',(r.ext||'').toUpperCase()||(r.carpeta?'(según el nombre) '+(esFlac(r)?'FLAC/WAV':'otro'):''));
   add('Sin pérdida',r.ll?'Sí':'No');add('Bits',r.bd?r.bd+'-bit':'');add('Frecuencia',r.sr?(r.sr/1000)+' kHz':'');add('Bitrate',r.br?r.br+' kbps':'');
@@ -1410,7 +1411,7 @@ function pintarTodas(){const o=TODAS;if(!o){$('#resultados').innerHTML=ALB_LISTA
 /* Una fila de resultado (Buscar y lupa de Listas): red · calidad · fuentes/semillas · duración · tamaño, botón ↓ y detalles al tocar */
 function filaRes(r,o){const ok=o.ok[r.key],conf=o.conf===r.key,rj=rechDe(r),ya=!rj&&yaBajado(r);
     return `<div class="l1 ${o.abierto===r.key?'abierto':''} ${rj&&rj.fuerte?'rech':''}" data-v="${esc(r.key)}"><div class="tx"><div class="t">${esc(r.n)}</div><div class="a">${esc(NOMRED[r.red]||r.red)} · <b class="${r.ll?'ll':''}">${esc(calCorta(r))}</b> · <b class="${TORR(r.red)&&!(r.fuentes>0)?'mal':''}">${esc(fuentesDe(r))}</b> · ${esc(durDe(r))}${r.size?' · '+(r.size>=1073741824?(r.size/1073741824).toFixed(1)+' GB':mb(r.size)):''}</div>${rj?`<div class="rechav ${rj.fuerte?'':'suave'}">${esc(rechTx(rj))}</div>`:ya?'<div class="yabaj">✓ Ya lo tiene bajado (mismo archivo)</div>':''}</div>
-    <button data-t="${esc(r.key)}" class="dl1 ${conf?'pri':''}" ${ok?'disabled':''} aria-label="Descargar">${ok?'✓':conf?(rj||ya?'¿Otra vez?':'¿Sí?'):'↓'}</button></div>${o.abierto===r.key?detalle(r):''}`}
+    <button data-t="${esc(r.key)}" class="dl1 ${conf?'pri':''}" ${ok?'disabled':''} aria-label="${r.red=='flac'?'Abrir en Windows':'Descargar'}">${ok?'✓':conf?(rj||ya?'¿Otra vez?':'¿Sí?'):r.red=='flac'?'↗':'↓'}</button></div>${o.abierto===r.key?detalle(r):''}`}
 async function clicTodas(e){const bq=e.target.closest('button[data-quitarrech]');if(bq){const r=TODAS&&listaTodas().find(x=>x.key===bq.dataset.quitarrech);if(r){bq.disabled=true;await quitarRech(r);pintarRes()}return true}
   const b=e.target.closest('button[data-t]');
   if(!b){const f=e.target.closest('.l1[data-v]');if(!f||!TODAS)return false;const k=f.dataset.v;TODAS.abierto=TODAS.abierto===k?null:k;pintarRes();return true}const o=TODAS;if(!o)return true;const k=b.dataset.t;
@@ -1422,7 +1423,8 @@ async function clicTodas(e){const bq=e.target.closest('button[data-quitarrech]')
   try{if(r.red=='slsk'&&r.lista){await api('/api/v0/transfers/downloads/'+encodeURIComponent(r.u),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(r.lista)});
       if(fromSong){MINE[keyOf(fromSong)]={username:r.u,filename:r.lista[0].filename};store('tv-mine',MINE)}}
     else if(r.red=='slsk')await pedirDescarga({u:r.u,fn:r.fn,size:r.size},fromSong);
-    else{await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});
+    else{const d=await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});
+      if(d.manual){toast('Se abrió FLAC Downloader en Windows. Elegí esta canción, bajá el FLAC allí y después tocá Ordenar.');pintarRes();return true}
       if(fromSong){MINE[keyOf(fromSong)]={red:r.red,n:r.n};store('tv-mine',MINE)}}
     o.ok[k]=1;if(fromSong)marcarProbada(keyOf(fromSong),r);toast('Agregada a descargas')}
   catch(err){toast(msgErr(err)||'No se pudo pedir la descarga')}

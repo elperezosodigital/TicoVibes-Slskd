@@ -33,8 +33,6 @@ async function buscar(consulta, { fetcher = fetch } = {}) {
 
 const trabajos = new Map();
 let cola = Promise.resolve();
-const normal = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-const igual = (texto, pista) => normal(texto).includes(normal(pista));
 function estado(id) { const t = trabajos.get(id); return t && { id: t.id, estado: t.estado, mensaje: t.mensaje, archivo: t.archivo }; }
 function cambiar(t, estado, mensaje) { t.estado = estado; t.mensaje = mensaje; t.fecha = Date.now(); }
 setInterval(() => { for (const [id, t] of trabajos) if (Date.now() - t.fecha > 6 * 3600e3 && !['cola', 'navegando', 'verificacion', 'descargando'].includes(t.estado)) trabajos.delete(id) }, 600000).unref();
@@ -73,22 +71,24 @@ async function ejecutar(t, pista) {
         await page.waitForTimeout(2000); continue;
       }
       if (!elegido) {
-        const botones = page.getByRole('button', { name: /^Descargar$/i });
-        const n = await botones.count();
+        const enlaces = page.getByRole('link', { name: /^Descargar$/i });
+        const n = await enlaces.count();
         for (let i = 0; i < Math.min(n, 50); i++) {
-          const boton = botones.nth(i);
+          const enlace = enlaces.nth(i);
           // Se verifica el texto del bloque de la pista; nunca se descarga
           // una coincidencia distinta solo porque sea el primer resultado.
-          const bloque = await boton.evaluate(el => {
+          const coincide = await enlace.evaluate((el, pista) => {
             let p = el.parentElement;
-            for (let j = 0; p && j < 5; j++, p = p.parentElement) {
+            const normal = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+            for (let j = 0; p && j < 6; j++, p = p.parentElement) {
               const s = p.innerText || '';
-              if (s.length > 20 && s.length < 700) return s;
+              if (s.length > 700) break;
+              if (normal(s).includes(normal(pista.artista)) && normal(s).includes(normal(pista.titulo))) return true;
             }
-            return '';
-          }).catch(() => '');
-          if (igual(bloque, pista.artista) && igual(bloque, pista.titulo)) {
-            await boton.click(); elegido = true; cambiar(t, 'navegando', 'Pista encontrada; eligiendo FLAC'); break;
+            return false;
+          }, pista).catch(() => false);
+          if (coincide) {
+            await enlace.click(); elegido = true; cambiar(t, 'navegando', 'Pista encontrada; eligiendo FLAC'); break;
           }
         }
         if (!elegido && /no results|sin resultados|no se encontraron/i.test(texto)) throw new Error('La pista no aparece en la búsqueda de FLAC Downloader');

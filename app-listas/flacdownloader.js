@@ -35,9 +35,9 @@ async function abrir(resultado, { lanzar = spawn } = {}) {
   const artista = String(resultado.artista || '').trim();
   if (!artista || !resultado.titulo) throw new Error('La cancion ya no esta disponible');
   // La pagina no ofrece un enlace estable a una pista de la busqueda.
-  // Buscar por artista permite escoger visualmente la pista exacta.
+  // Buscar por artista y titulo conserva la cancion elegida en el celular.
   const url = new URL(BASE);
-  url.searchParams.set('q', artista);
+  url.searchParams.set('q', `${artista} ${String(resultado.titulo).trim()}`);
   // explorer.exe no siempre admite CreateProcess desde el proceso Node que
   // ejecuta el servidor (spawn EPERM). "start" usa la asociacion de URL de
   // Windows para abrir el navegador predeterminado en la sesion interactiva.

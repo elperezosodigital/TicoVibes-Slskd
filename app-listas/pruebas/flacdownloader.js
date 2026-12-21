@@ -40,5 +40,5 @@ test('abre la busqueda en Windows sin afirmar que el archivo ya se bajo', async 
   assert.equal(invocacion[0], process.env.ComSpec || 'cmd.exe');
   assert.deepEqual(invocacion[1].slice(0, 3), ['/d', '/s', '/c']);
   assert.equal(invocacion[2].windowsVerbatimArguments, true);
-  assert.equal(new URL(invocacion[1][3].match(/"(https:\/\/[^\"]+)"$/)[1]).searchParams.get('q'), 'Kevin MacLeod');
+  assert.equal(new URL(invocacion[1][3].match(/"(https:\/\/[^\"]+)"$/)[1]).searchParams.get('q'), 'Kevin MacLeod Scheming Weasel');
 });

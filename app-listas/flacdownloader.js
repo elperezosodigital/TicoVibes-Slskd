@@ -41,11 +41,14 @@ async function abrir(resultado, { lanzar = spawn } = {}) {
   // explorer.exe no siempre admite CreateProcess desde el proceso Node que
   // ejecuta el servidor (spawn EPERM). "start" usa la asociacion de URL de
   // Windows para abrir el navegador predeterminado en la sesion interactiva.
+  // cmd.exe interpreta sus propias comillas. El escape automatico de Node
+  // produce \" en la linea de comandos y deja "start" esperando sin abrir nada.
   const hijo = lanzar(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `start "" "${url.href}"`],
-    { stdio: 'ignore', windowsHide: true });
+    { stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
   await new Promise((resolve, reject) => {
-    hijo.once('error', reject);
-    hijo.once('close', code => code === 0 ? resolve() : reject(new Error(`Windows no pudo abrir el navegador (${code})`)));
+    const limite = setTimeout(() => { hijo.kill(); reject(new Error('Windows tardo demasiado en abrir el navegador')) }, 10000);
+    hijo.once('error', e => { clearTimeout(limite); reject(e) });
+    hijo.once('close', code => { clearTimeout(limite); code === 0 ? resolve() : reject(new Error(`Windows no pudo abrir el navegador (${code})`)) });
   });
   return { manual: true, titulo: resultado.titulo, artista };
 }

@@ -437,7 +437,7 @@ async function carpetas() {
     catch (e) { /* si el programa esta apagado, se usan las carpetas de siempre */ } }
   carpetasCache = r; carpetasT = Date.now(); return r; }
 
-module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, REDES, carpetas, descargarPorId, descargasTodas, cancelar,
+module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, REDES, carpetas, estadoRedes, descargarPorId, descargasTodas, cancelar,
   // Para "Buscar las que faltan" en el servidor (buscartodas.js): solo BUSCA, con la misma fila de cada red
   redesListas: () => Object.values(REDES).filter(r => r.id !== 'flac' && r.configurado() && r.cola.length < MAX_COLA - 10).map(r => r.id),
   nueva: (id, q) => { const red = REDES[id]; return red && red.configurado() ? nueva(red, q) : null } }; };

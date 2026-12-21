@@ -142,6 +142,9 @@ nav svg{width:28px;height:28px}
 .fila .tx{flex:1;min-width:0}.fila .t{white-space:normal}.fila .a{white-space:normal;font-size:14px}
 .punto{flex:none;width:12px;height:12px;border-radius:50%;background:var(--mut)}
 .punto.si{background:var(--ok);box-shadow:0 0 8px var(--ok)}.punto.no{background:#e5484d}
+#btnAjustes{position:relative}#btnAjustes.alerta:after{content:"";position:absolute;top:-1px;right:-1px;width:11px;height:11px;border-radius:50%;background:#e5484d;border:2px solid var(--bg)}
+.punto.aviso{background:#f5a623}.fla .t b{font-weight:700}.fla .a{word-break:break-word}.fla .m{font-size:12.5px;color:var(--mut);margin-top:3px}.fla.vista{opacity:.6}
+.flaBot{display:flex;gap:8px;flex-wrap:wrap;padding:12px 0}.flaBot button{flex:1 1 auto;padding:8px 12px;font-size:14px;white-space:normal}
 .estado{flex:none;font-size:15px;color:var(--mut)}.estado.si{color:var(--ok)}.estado.no{color:#e5484d}
 .franjas{flex:none;display:flex;width:62px;height:58px;border-radius:9px;overflow:hidden}.franjas i{flex:1}
 .check{flex:none;width:26px;color:var(--acc);font-size:26px;text-align:center}
@@ -304,6 +307,7 @@ nav button:not(.on){font-size:0;gap:0;padding:0 21px}  /* barra 30 % más ancha 
   <div class="top"><button class="listo" id="panelListo">Listo</button></div>
   <h1 style="margin-top:4px">Estado y temas</h1>
   <div class="gt">Redes</div><div class="grupo" id="estadoRedes"></div>
+  <div class="gt">Qué ha fallado</div><div class="grupo" id="fallasGrupo"></div>
   <div class="gt">Cuánto de cada lista ya tiene</div><div class="grupo" id="estLista"></div>
   <div class="gt">Qué red trae más canciones</div><div class="grupo" id="estRed"></div>
   <div class="gt">Tu tema</div><div class="grupo" id="temas"></div>
@@ -452,7 +456,38 @@ async function hacerAct(tipo){if(ACTOCUP)return;
     if(r.reinicia)await esperarReinicio(ACT&&ACT.arranque);else location.reload()}
   catch(e){ACTOCUP=false;try{ACT=await api('/api/actualizar/estado',null,30000)}catch(x){}pintarAct(errTexto(e,'No se pudo. No se cambió nada.'))}}
 $('#actGrupo').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.id=='actSi')hacerAct('aplicar');else if(b.id=='actAtras')hacerAct('deshacer');else if(b.id=='actOtra')revisarAct()};
-$('#btnAjustes').onclick=()=>{$('#panel').classList.add('on');pintarTemas();pintarEstado();revisarAct();pintarEstadisticas()};
+/* ---------- Registro de fallas (fallas.js): lo anota el server solo, aunque la página esté cerrada; aquí solo se mira ----------
+   Rojo = algo roto (o fallando ahora), amarillo = aviso (una búsqueda o descarga que no salió), verde = ya se arregló. */
+let FALLAS=null,FALLAS_TODAS=false;
+const haceCuanto=t=>{if(!t)return '';const s=Math.max(0,(Date.now()-t)/1000);return s<60?'hace un momento':s<3600?`hace ${Math.round(s/60)} min`:s<86400?`hace ${Math.round(s/3600)} h`:fechaCorta(t)};
+function marcarEngranaje(r){$('#btnAjustes').classList.toggle('alerta',!!(r&&(r.activas||r.nuevas)))}
+async function revisarFallas(){if(document.hidden)return;try{marcarEngranaje(await api('/api/fallas/resumen',null,10000))}catch(e){}}
+setInterval(revisarFallas,120000);document.addEventListener('visibilitychange',revisarFallas);setTimeout(revisarFallas,1500);
+function pintarFallas(msg){const el=$('#fallasGrupo'),v=FALLAS;
+  if(!v){el.innerHTML=`<div class="fila"><span class="spin"></span><div class="tx"><div class="a">${esc(msg||'Leyendo el registro…')}</div></div></div>`;return}
+  marcarEngranaje(v);const ls=arr(v.lista),ver=FALLAS_TODAS?ls:ls.slice(0,12);
+  let h=`<div class="fila"><span class="punto ${v.activas?'no':'si'}"></span><div class="tx"><div class="t">${v.activas?`${v.activas} ${v.activas==1?'cosa fallando':'cosas fallando'} ahora`:'Todo funciona ahora'}</div>
+    <div class="a">${v.revisado?'El server lo revisó solo '+esc(haceCuanto(v.revisado))+' (revisa cada 2 min)':'El server revisa cada 2 minutos'}</div></div></div>`;
+  h+=ver.map(f=>{const c=f.activa||f.nivel=='falla'&&!f.arreglada?'no':f.arreglada?'si':'aviso';
+    const est=f.activa?`fallando desde ${esc(haceCuanto(f.desde||f.primera))}`:f.arreglada?`se arregló ${esc(haceCuanto(f.arreglada))}`:esc(haceCuanto(f.ultima));
+    return `<div class="fila fla${f.nueva||f.activa?'':' vista'}"><span class="punto ${c}"></span><div class="tx"><div class="t"><b>${esc(f.parte)}</b>${f.activa?' · ahora':''}</div>
+      <div class="a">${esc(f.texto)}</div><div class="m">${est}${f.veces>1?` · ${f.veces} veces desde ${esc(fechaCorta(f.primera))}`:''}${f.nivel=='aviso'?' · aviso':''}</div></div></div>`}).join('');
+  if(!ls.length)h+='<div class="fila"><div class="tx"><div class="a">No hay fallas anotadas.</div></div></div>';
+  if(ls.length>ver.length)h+=`<button class="link" id="flaTodas">Ver todas (${ls.length})</button>`;
+  h+=`<div class="flaBot"><button id="flaRev">Revisar ahora</button>${v.nuevas||ls.some(f=>f.nueva)?'<button id="flaVi">Ya las vi</button>':''}<button id="flaCop">Copiar el registro</button></div>`;
+  if(msg)h+=`<div class="fila"><div class="tx"><div class="a">${esc(msg)}</div></div></div>`;
+  el.innerHTML=h}
+async function cargarFallas(){try{FALLAS=await api('/api/fallas',null,15000);pintarFallas()}catch(e){FALLAS=null;$('#fallasGrupo').innerHTML=`<div class="fila"><span class="punto no"></span><div class="tx"><div class="a">${esc(errTexto(e,'No pude leer el registro de fallas'))}</div></div></div>`}}
+const FLA_H={'Content-Type':'application/json','X-TicoVibes':'1'};
+async function copiarTexto(tx){try{await navigator.clipboard.writeText(tx);return true}catch(e){}
+  const a=document.createElement('textarea');a.value=tx;a.setAttribute('readonly','');a.style.cssText='position:fixed;top:0;left:0;opacity:0';document.body.appendChild(a);a.select();a.setSelectionRange(0,tx.length);
+  let ok=false;try{ok=document.execCommand('copy')}catch(e){}a.remove();return ok}
+$('#fallasGrupo').onclick=async e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.id=='flaTodas'){FALLAS_TODAS=true;pintarFallas()}
+  else if(b.id=='flaRev'){b.disabled=true;b.textContent='Revisando…';try{FALLAS=await api('/api/fallas/revisar',{method:'POST',headers:FLA_H,body:'{}'},60000);pintarFallas('Revisado.')}catch(x){pintarFallas('No se pudo revisar.')}}
+  else if(b.id=='flaVi'){b.disabled=true;try{await api('/api/fallas/vistas',{method:'POST',headers:FLA_H,body:'{}'},10000);await cargarFallas()}catch(x){pintarFallas('No se pudo marcar.')}}
+  else if(b.id=='flaCop'){try{const r=await fetch('/api/fallas/texto',{cache:'no-store'});const tx=await r.text();toast(await copiarTexto(tx)?'Registro copiado':'No se pudo copiar; ábralo en /api/fallas/texto')}catch(x){toast('No se pudo copiar')}}};
+$('#btnAjustes').onclick=()=>{$('#panel').classList.add('on');pintarTemas();pintarEstado();FALLAS_TODAS=false;cargarFallas();revisarAct();pintarEstadisticas()};
 $('#panelListo').onclick=()=>$('#panel').classList.remove('on');
 $('#panel').onclick=e=>{if(e.target.id=='panel')$('#panel').classList.remove('on')};
 ponerTema(store('tv-tema')||'ola');

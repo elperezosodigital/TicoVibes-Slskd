@@ -66,6 +66,11 @@ async function ejecutar(t, pista) {
     let elegido = false, formato = false, descarga;
     while (Date.now() < limite) {
       const texto = await page.locator('body').innerText().catch(() => '');
+      // El sitio puede mostrar este error tras intentar la comprobación. No
+      // es una verificación pendiente: esperar al usuario no la resuelve.
+      if (/no pudimos verificar que eres humano|verification failed|error en la descarga/i.test(texto)) {
+        throw new Error('FLAC Downloader rechazó la verificación de seguridad. Abrí Chrome en el servidor, revisá el aviso del sitio y volvé a intentar la descarga.');
+      }
       if (/verify you are human|verifica que eres humano|checking your browser|just a moment|cloudflare/i.test(texto)) {
         cambiar(t, 'verificacion', 'Completá la verificación en Chrome del servidor; continuaré automáticamente');
         await page.waitForTimeout(2000); continue;

@@ -1,7 +1,8 @@
-// La descarga ocurre en el navegador de Windows: el sitio exige una sesion
-// interactiva y puede pedir verificacion. Abrirlo no significa haber bajado nada.
+// Prepara la pista elegida en Chrome de Windows. La persona escoge el formato
+// y confirma la descarga; el servidor nunca pulsa el boton FLAC/MP3.
 'use strict';
-const { spawn } = require('child_process');
+const path = require('path');
+const os = require('os');
 
 const BASE = 'https://flacdownloader.com';
 
@@ -31,26 +32,65 @@ async function buscar(consulta, { fetcher = fetch } = {}) {
   }));
 }
 
-async function abrir(resultado, { lanzar = spawn } = {}) {
-  const artista = String(resultado.artista || '').trim();
-  if (!artista || !resultado.titulo) throw new Error('La cancion ya no esta disponible');
-  // La pagina no ofrece un enlace estable a una pista de la busqueda.
-  // Buscar por artista permite escoger visualmente la pista exacta.
-  const url = new URL(BASE);
-  url.searchParams.set('q', artista);
-  // explorer.exe no siempre admite CreateProcess desde el proceso Node que
-  // ejecuta el servidor (spawn EPERM). "start" usa la asociacion de URL de
-  // Windows para abrir el navegador predeterminado en la sesion interactiva.
-  // cmd.exe interpreta sus propias comillas. El escape automatico de Node
-  // produce \" en la linea de comandos y deja "start" esperando sin abrir nada.
-  const hijo = lanzar(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `start "" "${url.href}"`],
-    { stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
-  await new Promise((resolve, reject) => {
-    const limite = setTimeout(() => { hijo.kill(); reject(new Error('Windows tardo demasiado en abrir el navegador')) }, 10000);
-    hijo.once('error', e => { clearTimeout(limite); reject(e) });
-    hijo.once('close', code => { clearTimeout(limite); code === 0 ? resolve() : reject(new Error(`Windows no pudo abrir el navegador (${code})`)) });
-  });
-  return { manual: true, titulo: resultado.titulo, artista };
+function normal(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+// La tarjeta puede incluir controles y duracion. Solo cuentan titulo y artista
+// como renglones completos: "NENA" nunca debe elegir "Nena Boba".
+function coincide(texto, pista) {
+  const lineas = String(texto || '').split(/[\r\n]+/).map(normal).filter(Boolean);
+  return lineas.includes(normal(pista.titulo)) && lineas.includes(normal(pista.artista));
 }
 
-module.exports = { buscar, abrir };
+let contexto;
+let turno = Promise.resolve();
+async function abrir(resultado, { chromium } = {}) {
+  const pista = { titulo: String(resultado.titulo || '').trim(), artista: String(resultado.artista || '').trim() };
+  if (!pista.titulo || !pista.artista) throw new Error('La cancion ya no esta disponible');
+  if (!chromium) {
+    try { chromium = require('playwright-core').chromium }
+    catch { throw new Error('Falta playwright-core en soulseek-movil; instale las dependencias antes de usar FLAC Downloader') }
+  }
+  const preparar = async () => {
+    if (!contexto || !contexto.browser()?.isConnected()) {
+      contexto = await chromium.launchPersistentContext(
+        process.env.TV_FLAC_PERFIL || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'TicoVibes', 'Chrome-FLAC'),
+        { executablePath: process.env.TV_FLAC_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', headless: false });
+    }
+    const pagina = await contexto.newPage();
+    await pagina.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    if (/verify you are human|verifica que eres humano|checking your browser|just a moment/i.test(await pagina.locator('body').innerText()))
+      throw new Error('Complete la verificacion en Chrome del servidor y vuelva a intentar');
+    const entrada = pagina.locator('input[type="search"], input[placeholder*="Buscar"], input[placeholder*="Search"], input[type="text"]').first();
+    await entrada.fill(`${pista.artista} ${pista.titulo}`);
+    await pagina.getByRole('button', { name: /buscar|search/i }).first().click();
+    const enlaces = pagina.locator('a').filter({ hasText: /^Descargar$|^Download$/i });
+    await enlaces.first().waitFor({ state: 'visible', timeout: 30000 });
+    const candidatos = [];
+    for (let i = 0, n = Math.min(await enlaces.count(), 80); i < n; i++) {
+      const enlace = enlaces.nth(i);
+      // El enlace esta dentro de la tarjeta de resultados. Subimos hasta el
+      // primer bloque que contiene titulo y artista, sin abarcar otras pistas.
+      for (let nivel = 1; nivel <= 5; nivel++) {
+        const bloque = enlace.locator('xpath=' + '../'.repeat(nivel).slice(0, -1));
+        const texto = await bloque.innerText().catch(() => '');
+        if (texto.length > 700) break;
+        if (coincide(texto, pista)) { candidatos.push(enlace); break }
+      }
+    }
+    if (candidatos.length !== 1)
+      throw new Error(candidatos.length ? 'Hay varias pistas con ese titulo y artista; escoja la correcta en Chrome' : 'La pista exacta no aparece en FLAC Downloader');
+    await candidatos[0].click();
+    await pagina.waitForURL(/\/download(?:[/?#]|$)/, { timeout: 30000 });
+    const cuerpo = await pagina.locator('body').innerText();
+    if (!coincide(cuerpo, pista) || !/FLAC/i.test(cuerpo))
+      throw new Error('No se pudo verificar la pista en la pantalla de formatos');
+    await pagina.bringToFront();
+    return { manual: true, titulo: pista.titulo, artista: pista.artista };
+  };
+  const actual = turno.then(preparar, preparar);
+  turno = actual.catch(() => {});
+  return actual;
+}
+
+module.exports = { buscar, abrir, coincide };

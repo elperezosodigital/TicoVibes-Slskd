@@ -1,0 +1,9 @@
+{
+  "name": "ticovibes-listas",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Servidor de TicoVibes Listas en Windows",
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

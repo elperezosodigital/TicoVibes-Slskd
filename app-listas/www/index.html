@@ -1119,7 +1119,7 @@ const probada=(k,r)=>!!(PROB[k]&&PROB[k][r.key]);
 async function pedirDe(i,r){const s=LIST[i],o=OPEN[i],k=keyOf(s);
   if(r.red=='slsk'&&r.lista){await api('/api/v0/transfers/downloads/'+encodeURIComponent(r.u),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(r.lista)});MINE[k]={username:r.u,filename:r.lista[0].filename};store('tv-mine',MINE)}
   else if(r.red=='slsk')await pedirDescarga(r,s);
-  else{await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});MINE[k]={red:r.red,n:r.n};store('tv-mine',MINE)}
+  else{const d=await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});await esperarFlac(d);MINE[k]={red:r.red,n:r.n};store('tv-mine',MINE)}
   if(o)o.ok[r.key]=1;delete ACK[k];store('tv-ack',ACK);marcarProbada(k,r)}
 /* Una canción que falta y que no se ha pedido (o cuya descarga falló) */
 function candidata(i){const s=LIST[i];if(!s)return false;const [cl0,tx]=estado(s);if(cl0!='falta')return false;return !MINE[keyOf(s)]||tx=='Falló'}
@@ -1343,7 +1343,7 @@ async function clicP2P(e){const b=e.target.closest('button[data-p]');if(!b)retur
   if(o.ok[k])return true;
   if(o.conf!==k){o.conf=k;pintarRes();setTimeout(()=>{if(P2P===o&&o.conf===k){o.conf=null;pintarRes()}},4000);return true}
   o.conf=null;b.disabled=true;b.textContent='Pidiendo…';
-  try{const d=await api(`/api/p2p/busquedas/${o.id}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k})});o.ok[k]=1;toast(d&&d.ya?'Ya estaba en descargas':'Agregada a descargas')}
+  try{const d=await api(`/api/p2p/busquedas/${o.id}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k})});await esperarFlac(d);o.ok[k]=1;toast(d&&d.trabajo?'FLAC descargado. Tocá Ordenar para llevarlo a la biblioteca':d&&d.ya?'Ya estaba en descargas':'Agregada a descargas')}
   catch(err){toast(msgErr(err)||'No se pudo pedir la descarga')}
   pintarRes();return true}
 /* ---------- Todas las redes a la vez: una sola lista, ordenada por calidad (la mejor primero) ----------
@@ -1411,7 +1411,13 @@ const slskRes=r=>Object.assign({},r,{red:'slsk',key:'slsk|'+r.u+'|'+r.fn,n:r.fn.
 function ordenRes(rs){const ls=rs.filter(r=>!r.carpeta&&r.len>0).map(r=>r.len).sort((a,b)=>a-b),lm=ls.length?ls[ls.length>>1]:0;
   for(const r of rs)if(!r.carpeta)r.lenRef=r.len>0?0:lm;
   const muerto=r=>TORR(r.red)&&!(r.fuentes>0);return rs.filter(r=>pasaCal(r)).sort((a,b)=>(muerto(a)-muerto(b))||porCalidad(a,b))}
-function fuentesDe(r){if(r.red=='flac')return 'navegador de Windows';if(r.red=='slsk')return r.libre||r.free?'libre':'cola '+(r.ql||0);if(TORR(r.red))return r.fuentes>0?`🌱 ${r.fuentes} semilla${r.fuentes==1?'':'s'}`:'sin semillas';return `${r.fuentes||0} fuente${r.fuentes==1?'':'s'}`}
+function fuentesDe(r){if(r.red=='flac')return 'Chrome de Windows';if(r.red=='slsk')return r.libre||r.free?'libre':'cola '+(r.ql||0);if(TORR(r.red))return r.fuentes>0?`🌱 ${r.fuentes} semilla${r.fuentes==1?'':'s'}`:'sin semillas';return `${r.fuentes||0} fuente${r.fuentes==1?'':'s'}`}
+async function esperarFlac(d){if(!d||!d.trabajo)return;
+  let anterior='';for(let inicio=Date.now();Date.now()-inicio<7*60000;){let t;try{t=await api('/api/p2p/flac/trabajos/'+d.trabajo)}catch(e){if(e.status==404)throw Error('Se perdió el trabajo FLAC; revisá el servidor');await dormir(2500);continue}
+    if(t.estado=='listo')return;
+    if(t.estado=='error')throw Error(t.mensaje||'Falló la descarga FLAC');
+    if(t.estado!=anterior){anterior=t.estado;toast(t.mensaje||'Descargando en Windows')}
+    await dormir(2500)}throw Error('Se agotó la espera del FLAC; revisá el servidor')}
 function estadoTodas(){if(!TODAS)return;const L=listaTodas().length;let sb=0;
   if(CAL=='b16'||CAL=='b24'){const c=CAL;CAL='ll';try{sb=sinBits(listaTodas())}finally{CAL=c}}
   $('#estadoBusq').textContent=`${L} resultado${L==1?'':'s'}${calTx()}${sb?` (y ${sb} FLAC/WAV que no dicen los bits: salen en «FLAC/WAV»)`:''} · `+Object.entries(TODAS.est).map(([r,e])=>`${NOMRED[r]||r}: ${e.txt=='listo'||e.n?e.n:''}${e.txt=='listo'?'':(e.n?' ':'')+e.txt}`).join(' · ')}
@@ -1422,7 +1428,7 @@ function calCorta(r){const b=bitsDe(r);if(r.carpeta)return (TORR(r.red)?'Torrent
 /* Al tocar un resultado se abren TODOS sus detalles */
 function detalle(r){const S=r.red=='slsk',T=TORR(r.red),fil=[];const add=(k,v)=>{if(v!==undefined&&v!==null&&v!=='')fil.push([k,v])};
   add('Nombre',r.n);add('Ruta completa',S?r.fn:'');add('Carpeta',r.dir);add('Red',NOMRED[r.red]||r.red);
-  if(r.red=='flac')add('Cómo descargar','El botón abre la búsqueda en el navegador del servidor Windows. Allí elegís la pista y el formato FLAC; después usá Ordenar. Puede pedir verificación.');
+  if(r.red=='flac')add('Cómo descargar','El botón busca esta pista y baja el FLAC en Chrome del servidor. Si aparece una verificación, completala allí; luego tocá Ordenar.');
   add('Usuario',S?r.u:'');add('Tipo',r.carpeta?(T?'Torrent (varios archivos)':'Carpeta completa'):'Archivo');
   add('Formato',(r.ext||'').toUpperCase()||(r.carpeta?'(según el nombre) '+(esFlac(r)?'FLAC/WAV':'otro'):''));
   add('Sin pérdida',r.ll?'Sí':'No');add('Bits',r.bd?r.bd+'-bit':'');add('Frecuencia',r.sr?(r.sr/1000)+' kHz':'');add('Bitrate',r.br?r.br+' kbps':'');
@@ -1446,7 +1452,7 @@ function pintarTodas(){const o=TODAS;if(!o){$('#resultados').innerHTML=ALB_LISTA
 /* Una fila de resultado (Buscar y lupa de Listas): red · calidad · fuentes/semillas · duración · tamaño, botón ↓ y detalles al tocar */
 function filaRes(r,o){const ok=o.ok[r.key],conf=o.conf===r.key,rj=rechDe(r),ya=!rj&&yaBajado(r);
     return `<div class="l1 ${o.abierto===r.key?'abierto':''} ${rj&&rj.fuerte?'rech':''}" data-v="${esc(r.key)}"><div class="tx"><div class="t">${esc(r.n)}</div><div class="a">${esc(NOMRED[r.red]||r.red)} · <b class="${r.ll?'ll':''}">${esc(calCorta(r))}</b> · <b class="${TORR(r.red)&&!(r.fuentes>0)?'mal':''}">${esc(fuentesDe(r))}</b> · ${esc(durDe(r))}${r.size?' · '+(r.size>=1073741824?(r.size/1073741824).toFixed(1)+' GB':mb(r.size)):''}</div>${rj?`<div class="rechav ${rj.fuerte?'':'suave'}">${esc(rechTx(rj))}</div>`:ya?'<div class="yabaj">✓ Ya lo tiene bajado (mismo archivo)</div>':''}</div>
-    <button data-t="${esc(r.key)}" class="dl1 ${conf?'pri':''}" ${ok?'disabled':''} aria-label="${r.red=='flac'?'Abrir en Windows':'Descargar'}">${ok?'✓':conf?(rj||ya?'¿Otra vez?':'¿Sí?'):r.red=='flac'?'↗':'↓'}</button></div>${o.abierto===r.key?detalle(r):''}`}
+    <button data-t="${esc(r.key)}" class="dl1 ${conf?'pri':''}" ${ok?'disabled':''} aria-label="Descargar">${ok?'✓':conf?(rj||ya?'¿Otra vez?':'¿Sí?'):'↓'}</button></div>${o.abierto===r.key?detalle(r):''}`}
 async function clicTodas(e){const bq=e.target.closest('button[data-quitarrech]');if(bq){const r=TODAS&&listaTodas().find(x=>x.key===bq.dataset.quitarrech);if(r){bq.disabled=true;await quitarRech(r);pintarRes()}return true}
   const b=e.target.closest('button[data-t]');
   if(!b){const f=e.target.closest('.l1[data-v]');if(!f||!TODAS)return false;const k=f.dataset.v;TODAS.abierto=TODAS.abierto===k?null:k;pintarRes();return true}const o=TODAS;if(!o)return true;const k=b.dataset.t;
@@ -1459,9 +1465,9 @@ async function clicTodas(e){const bq=e.target.closest('button[data-quitarrech]')
       if(fromSong){MINE[keyOf(fromSong)]={username:r.u,filename:r.lista[0].filename};store('tv-mine',MINE)}}
     else if(r.red=='slsk')await pedirDescarga({u:r.u,fn:r.fn,size:r.size},fromSong);
     else{const d=await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});
-      if(d.manual){toast('Se abrió FLAC Downloader en Windows. Elegí esta canción, bajá el FLAC allí y después tocá Ordenar.');pintarRes();return true}
+      await esperarFlac(d);
       if(fromSong){MINE[keyOf(fromSong)]={red:r.red,n:r.n};store('tv-mine',MINE)}}
-    o.ok[k]=1;if(fromSong)marcarProbada(keyOf(fromSong),r);toast('Agregada a descargas')}
+    o.ok[k]=1;if(fromSong)marcarProbada(keyOf(fromSong),r);toast(r.red=='flac'?'FLAC descargado. Tocá Ordenar para llevarlo a la biblioteca':'Agregada a descargas')}
   catch(err){toast(msgErr(err)||'No se pudo pedir la descarga')}
   pintarRes();return true}
 async function traerP2PDL(){if(!REDES.some(r=>r.instalado))return[];try{const x=arr(await api('/api/p2p/descargas'));PT=Date.now();return x}catch(e){return[]}}

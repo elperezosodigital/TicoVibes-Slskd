@@ -1,8 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { EventEmitter } = require('node:events');
-const { buscar, abrir } = require('../flacdownloader');
+const { buscar, descargar } = require('../flacdownloader');
 
 test('busqueda codifica la consulta y normaliza resultados limitados', async () => {
   const fetcher = async (url) => {
@@ -27,18 +26,6 @@ test('si la busqueda completa no devuelve resultados busca por titulo', async ()
   assert.equal(res[0].titulo, 'Scheming Weasel');
 });
 
-test('abre la busqueda en Windows sin afirmar que el archivo ya se bajo', async () => {
-  let invocacion;
-  const lanzar = (...args) => {
-    invocacion = args;
-    const hijo = new EventEmitter();
-    queueMicrotask(() => hijo.emit('close', 0));
-    return hijo;
-  };
-  assert.deepEqual(await abrir({ artista: 'Kevin MacLeod', titulo: 'Scheming Weasel' }, { lanzar }),
-    { manual: true, titulo: 'Scheming Weasel', artista: 'Kevin MacLeod' });
-  assert.equal(invocacion[0], process.env.ComSpec || 'cmd.exe');
-  assert.deepEqual(invocacion[1].slice(0, 3), ['/d', '/s', '/c']);
-  assert.equal(invocacion[2].windowsVerbatimArguments, true);
-  assert.equal(new URL(invocacion[1][3].match(/"(https:\/\/[^\"]+)"$/)[1]).searchParams.get('q'), 'Kevin MacLeod Scheming Weasel');
+test('rechaza una pista sin artista antes de abrir el navegador', async () => {
+  await assert.rejects(descargar({ titulo: 'Scheming Weasel' }), /cancion ya no esta disponible/);
 });

@@ -1,7 +1,7 @@
-// La descarga ocurre en el navegador de Windows: el sitio exige una sesion
-// interactiva y puede pedir verificacion. Abrirlo no significa haber bajado nada.
+// Descarga interactiva en Chrome del servidor. Las verificaciones quedan visibles
+// para que la persona pueda completarlas en Perezoso Remoto.
 'use strict';
-const { spawn } = require('child_process');
+const fs = require('fs').promises, path = require('path'), os = require('os'), crypto = require('crypto');
 
 const BASE = 'https://flacdownloader.com';
 
@@ -31,26 +31,94 @@ async function buscar(consulta, { fetcher = fetch } = {}) {
   }));
 }
 
-async function abrir(resultado, { lanzar = spawn } = {}) {
+const trabajos = new Map();
+let cola = Promise.resolve();
+const normal = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const igual = (texto, pista) => normal(texto).includes(normal(pista));
+function estado(id) { const t = trabajos.get(id); return t && { id: t.id, estado: t.estado, mensaje: t.mensaje, archivo: t.archivo }; }
+function cambiar(t, estado, mensaje) { t.estado = estado; t.mensaje = mensaje; t.fecha = Date.now(); }
+setInterval(() => { for (const [id, t] of trabajos) if (Date.now() - t.fecha > 6 * 3600e3 && !['cola', 'navegando', 'verificacion', 'descargando'].includes(t.estado)) trabajos.delete(id) }, 600000).unref();
+
+async function descargar(resultado, { log = () => {} } = {}) {
   const artista = String(resultado.artista || '').trim();
   if (!artista || !resultado.titulo) throw new Error('La cancion ya no esta disponible');
-  // La pagina no ofrece un enlace estable a una pista de la busqueda.
-  // Buscar por artista y titulo conserva la cancion elegida en el celular.
-  const url = new URL(BASE);
-  url.searchParams.set('q', `${artista} ${String(resultado.titulo).trim()}`);
-  // explorer.exe no siempre admite CreateProcess desde el proceso Node que
-  // ejecuta el servidor (spawn EPERM). "start" usa la asociacion de URL de
-  // Windows para abrir el navegador predeterminado en la sesion interactiva.
-  // cmd.exe interpreta sus propias comillas. El escape automatico de Node
-  // produce \" en la linea de comandos y deja "start" esperando sin abrir nada.
-  const hijo = lanzar(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `start "" "${url.href}"`],
-    { stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
-  await new Promise((resolve, reject) => {
-    const limite = setTimeout(() => { hijo.kill(); reject(new Error('Windows tardo demasiado en abrir el navegador')) }, 10000);
-    hijo.once('error', e => { clearTimeout(limite); reject(e) });
-    hijo.once('close', code => { clearTimeout(limite); code === 0 ? resolve() : reject(new Error(`Windows no pudo abrir el navegador (${code})`)) });
+  try { require.resolve('playwright-core') } catch { throw new Error('Falta Playwright: ejecute npm install en soulseek-movil') }
+  const t = { id: crypto.randomUUID(), estado: 'cola', mensaje: 'En espera del navegador', fecha: Date.now(), archivo: '' };
+  trabajos.set(t.id, t);
+  cola = cola.catch(() => {}).then(async () => {
+    try { await ejecutar(t, { artista, titulo: String(resultado.titulo).trim() }); }
+    catch (e) { cambiar(t, 'error', e.message || 'No se pudo descargar'); log(`FLAC Downloader fallo: ${e.message}`) }
   });
-  return { manual: true, titulo: resultado.titulo, artista };
+  return { trabajo: t.id };
 }
 
-module.exports = { buscar, abrir };
+async function ejecutar(t, pista) {
+  const { chromium } = require('playwright-core');
+  const chrome = process.env.TV_FLAC_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+  const perfil = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'TicoVibes', 'Chrome-FLAC');
+  const destino = process.env.TV_DESCARGAS || path.join(process.env.USERPROFILE || os.homedir(), 'Downloads');
+  await fs.mkdir(destino, { recursive: true });
+  cambiar(t, 'navegando', 'Buscando la pista en Chrome del servidor');
+  const context = await chromium.launchPersistentContext(perfil, { executablePath: chrome, headless: false, acceptDownloads: true });
+  try {
+    const page = context.pages()[0] || await context.newPage();
+    const url = new URL(BASE); url.searchParams.set('q', `${pista.artista} ${pista.titulo}`);
+    await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    const limite = Date.now() + 6 * 60000;
+    let elegido = false, formato = false, descarga;
+    while (Date.now() < limite) {
+      const texto = await page.locator('body').innerText().catch(() => '');
+      if (/verify you are human|verifica que eres humano|checking your browser|just a moment|cloudflare/i.test(texto)) {
+        cambiar(t, 'verificacion', 'Completá la verificación en Chrome del servidor; continuaré automáticamente');
+        await page.waitForTimeout(2000); continue;
+      }
+      if (!elegido) {
+        const botones = page.getByRole('button', { name: /^Descargar$/i });
+        const n = await botones.count();
+        for (let i = 0; i < Math.min(n, 50); i++) {
+          const boton = botones.nth(i);
+          // Se verifica el texto del bloque de la pista; nunca se descarga
+          // una coincidencia distinta solo porque sea el primer resultado.
+          const bloque = await boton.evaluate(el => {
+            let p = el.parentElement;
+            for (let j = 0; p && j < 5; j++, p = p.parentElement) {
+              const s = p.innerText || '';
+              if (s.length > 20 && s.length < 700) return s;
+            }
+            return '';
+          }).catch(() => '');
+          if (igual(bloque, pista.artista) && igual(bloque, pista.titulo)) {
+            await boton.click(); elegido = true; cambiar(t, 'navegando', 'Pista encontrada; eligiendo FLAC'); break;
+          }
+        }
+        if (!elegido && /no results|sin resultados|no se encontraron/i.test(texto)) throw new Error('La pista no aparece en la búsqueda de FLAC Downloader');
+      } else if (!formato) {
+        const flac = page.getByRole('button', { name: /flac/i }).first();
+        if (await flac.isVisible().catch(() => false)) {
+          descarga = page.waitForEvent('download', { timeout: 6 * 60000 });
+          descarga.catch(() => {});
+          await flac.click(); formato = true; cambiar(t, 'descargando', 'Solicitando el archivo FLAC');
+        }
+      } else {
+        const d = await Promise.race([descarga.then(x => ({ d: x }), e => ({ error: e })), page.waitForTimeout(2000).then(() => null)]);
+        if (d && d.error) throw new Error('El sitio no entregó el archivo FLAC');
+        if (d && d.d) {
+          const error = await d.d.failure(); if (error) throw new Error('La descarga falló: ' + error);
+          const nombre = path.basename(d.d.suggestedFilename()).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+          if (!/\.flac$/i.test(nombre)) throw new Error('El sitio entregó otro formato en vez de FLAC');
+          let archivo = path.join(destino, nombre);
+          for (let i = 2; await fs.stat(archivo).then(() => true, () => false); i++) archivo = path.join(destino, nombre.replace(/\.flac$/i, ` (${i}).flac`));
+          await d.d.saveAs(archivo);
+          const fd = await fs.open(archivo, 'r'); let firma = Buffer.alloc(4);
+          try { await fd.read(firma, 0, 4, 0) } finally { await fd.close() }
+          if (firma.toString() !== 'fLaC') throw new Error('El archivo recibido no tiene cabecera FLAC; revise ' + archivo);
+          t.archivo = path.basename(archivo); cambiar(t, 'listo', 'FLAC descargado en Windows. Ya podés tocar Ordenar'); return;
+        }
+      }
+      await page.waitForTimeout(1000);
+    }
+    throw new Error('Se agotó la espera. Revisá Chrome del servidor y volvé a intentar');
+  } finally { await context.close().catch(() => {}) }
+}
+
+module.exports = { buscar, descargar, estado };

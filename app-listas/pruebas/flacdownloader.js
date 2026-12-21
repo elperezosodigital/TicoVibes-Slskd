@@ -1,8 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { EventEmitter } = require('node:events');
-const { buscar, abrir } = require('../flacdownloader');
+const { buscar, abrir, coincide } = require('../flacdownloader');
 
 test('busqueda codifica la consulta y normaliza resultados limitados', async () => {
   const fetcher = async (url) => {
@@ -27,18 +26,38 @@ test('si la busqueda completa no devuelve resultados busca por titulo', async ()
   assert.equal(res[0].titulo, 'Scheming Weasel');
 });
 
-test('abre la busqueda en Windows sin afirmar que el archivo ya se bajo', async () => {
-  let invocacion;
-  const lanzar = (...args) => {
-    invocacion = args;
-    const hijo = new EventEmitter();
-    queueMicrotask(() => hijo.emit('close', 0));
-    return hijo;
+test('elige solo titulo y artista completos, no una coincidencia parcial', () => {
+  const pista = { titulo: 'NENA', artista: 'Alejo' };
+  assert.equal(coincide('NENA\nAlejo\n0:00\nDescargar', pista), true);
+  assert.equal(coincide('Nena Boba\nAlejo\nDescargar', pista), false);
+  assert.equal(coincide('NENA\nAlejo Gomez\nDescargar', pista), false);
+});
+
+test('deja la pista en la pantalla de formatos sin pulsar FLAC', async () => {
+  const acciones = [];
+  const pista = { artista: 'Alejo', titulo: 'NENA' };
+  const enlace = {
+    locator: () => ({ innerText: async () => 'NENA\nAlejo\n0:00\nDescargar' }),
+    click: async () => acciones.push('abrir pista')
   };
-  assert.deepEqual(await abrir({ artista: 'Kevin MacLeod', titulo: 'Scheming Weasel' }, { lanzar }),
-    { manual: true, titulo: 'Scheming Weasel', artista: 'Kevin MacLeod' });
-  assert.equal(invocacion[0], process.env.ComSpec || 'cmd.exe');
-  assert.deepEqual(invocacion[1].slice(0, 3), ['/d', '/s', '/c']);
-  assert.equal(invocacion[2].windowsVerbatimArguments, true);
-  assert.equal(new URL(invocacion[1][3].match(/"(https:\/\/[^\"]+)"$/)[1]).searchParams.get('q'), 'Kevin MacLeod');
+  const pagina = {
+    goto: async url => acciones.push('visitar ' + url),
+    locator: selector => selector === 'body'
+      ? { innerText: async () => 'NENA\nAlejo\nFLAC\nMP3 320K' }
+      : selector === 'a'
+        ? { filter: () => ({ first: () => ({ waitFor: async () => {} }), count: async () => 1, nth: () => enlace }) }
+        : { first: () => ({ fill: async q => acciones.push('buscar ' + q) }) },
+    getByRole: () => ({ first: () => ({ click: async () => acciones.push('enviar busqueda') }) }),
+    waitForURL: async () => acciones.push('pantalla /download'),
+    bringToFront: async () => acciones.push('mostrar Chrome')
+  };
+  const chromium = { launchPersistentContext: async () => ({
+    browser: () => ({ isConnected: () => true }),
+    newPage: async () => pagina
+  }) };
+  assert.deepEqual(await abrir(pista, { chromium }), { manual: true, ...pista });
+  assert.deepEqual(acciones, [
+    'visitar https://flacdownloader.com', 'buscar Alejo NENA', 'enviar busqueda',
+    'abrir pista', 'pantalla /download', 'mostrar Chrome'
+  ]);
 });

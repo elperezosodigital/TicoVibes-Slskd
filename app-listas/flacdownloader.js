@@ -71,7 +71,9 @@ async function ejecutar(t, pista) {
         await page.waitForTimeout(2000); continue;
       }
       if (!elegido) {
-        const enlaces = page.getByRole('link', { name: /^Descargar$/i });
+        // El sitio usa <a> sin href para navegar con JavaScript; no tiene
+        // rol accesible de enlace aunque muestre el texto "Descargar".
+        const enlaces = page.locator('a').filter({ hasText: /^Descargar$/i });
         const n = await enlaces.count();
         for (let i = 0; i < Math.min(n, 50); i++) {
           const enlace = enlaces.nth(i);

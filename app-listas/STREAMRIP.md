@@ -26,3 +26,7 @@ El servidor trabaja con una sola descarga activa. No convierte archivos con pér
 ## Prueba sin red
 
 `node --test pruebas/streamrip.js` (desde app-listas). Simula el proceso; no descarga música ni prueba credenciales.
+
+## Deezer
+
+En Buscar aparece un catálogo de metadatos de Deezer (título, artista, álbum, duración y enlace oficial a la pista), separado de los resultados de archivos descargables. No consulta audio, previews ni credenciales. No se incorpora a Bajar varias ni a las descargas de Streamrip. Se puede desactivar con `TV_DEEZER_CATALOGO=0`.

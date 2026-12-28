@@ -42,7 +42,7 @@ function coincide(texto, pista) {
   return lineas.includes(normal(pista.titulo)) && lineas.includes(normal(pista.artista));
 }
 
-let contexto;
+let contexto, motor;
 let turno = Promise.resolve();
 async function abrir(resultado, { chromium } = {}) {
   const pista = { titulo: String(resultado.titulo || '').trim(), artista: String(resultado.artista || '').trim() };
@@ -52,7 +52,8 @@ async function abrir(resultado, { chromium } = {}) {
     catch { throw new Error('Falta playwright-core en soulseek-movil; instale las dependencias antes de usar FLAC Downloader') }
   }
   const preparar = async () => {
-    if (!contexto || !contexto.browser()?.isConnected()) {
+    if (!contexto || !contexto.browser()?.isConnected() || motor !== chromium) {
+      motor = chromium;
       contexto = await chromium.launchPersistentContext(
         process.env.TV_FLAC_PERFIL || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'TicoVibes', 'Chrome-FLAC'),
         { executablePath: process.env.TV_FLAC_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', headless: false });
@@ -78,15 +79,20 @@ async function abrir(resultado, { chromium } = {}) {
         if (coincide(texto, pista)) { candidatos.push(enlace); break }
       }
     }
-    if (candidatos.length !== 1)
-      throw new Error(candidatos.length ? 'Hay varias pistas con ese titulo y artista; escoja la correcta en Chrome' : 'La pista exacta no aparece en FLAC Downloader');
+    if (!candidatos.length) throw new Error('La pista exacta no aparece en FLAC Downloader');
+    if (candidatos.length > 1) {
+      // Si hay varias versiones, la busqueda ya esta abierta en Chrome.
+      // No elegimos una pista distinta ni informamos una descarga fallida.
+      await pagina.bringToFront();
+      return { manual: true, preparado: false, titulo: pista.titulo, artista: pista.artista };
+    }
     await candidatos[0].click();
     await pagina.waitForURL(/\/download(?:[/?#]|$)/, { timeout: 30000 });
     const cuerpo = await pagina.locator('body').innerText();
     if (!coincide(cuerpo, pista) || !/FLAC/i.test(cuerpo))
       throw new Error('No se pudo verificar la pista en la pantalla de formatos');
     await pagina.bringToFront();
-    return { manual: true, titulo: pista.titulo, artista: pista.artista };
+    return { manual: true, preparado: true, titulo: pista.titulo, artista: pista.artista };
   };
   const actual = turno.then(preparar, preparar);
   turno = actual.catch(() => {});

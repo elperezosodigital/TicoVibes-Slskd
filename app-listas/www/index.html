@@ -1309,12 +1309,12 @@ async function probarSiguiente(b){const cod=b.dataset.sig,t=cod[0],x=t=='s'?XFER
 /* ---------- otras redes: AirDC++ (Direct Connect), qBittorrent (Torrents) y aMule (eMule) ----------
    El servidor las pone en fila igual que Soulseek. Nada se descarga solo: hay que tocar Descargar dos veces. */
 let RED='todas', REDES=[], P2P=null; // siempre busca en todas las redes a la vez
-const NOMRED={todas:'Todas',slsk:'Soulseek',airdc:'DC++',qbt:'Torrents',amule:'eMule',prowlarr:'Prowlarr',flac:'FLAC Downloader'};
+const NOMRED={todas:'Todas',slsk:'Soulseek',airdc:'DC++',qbt:'Torrents',amule:'eMule',prowlarr:'Prowlarr',deezer:'Deezer',flac:'Descargador anterior'};
 const TORR=r=>r=='qbt'||r=='prowlarr';
 const msgErr=e=>{try{return JSON.parse(e.message).error||''}catch(x){return ''}};
 async function cargarRedes(){try{REDES=arr(await api('/api/p2p/redes'))}catch(e){REDES=[]}pintarRedes()}
 function pintarRedes(){const el=$('#redes');el.style.display='none';RED='todas';return;
-  el.innerHTML=`<span class="chip ${RED=='todas'?'on':''}" data-red="todas">Todas</span><span class="chip ${RED=='slsk'?'on':''}" data-red="slsk">Soulseek</span>`+REDES.filter(r=>r.instalado).map(r=>`<span class="chip ${RED==r.id?'on':''} ${r.ok?'':'apagada'}" data-red="${esc(r.id)}">${esc(r.nombre)}</span>`).join('')}
+  el.innerHTML=`<span class="chip ${RED=='todas'?'on':''}" data-red="todas">Todas</span><span class="chip ${RED=='slsk'?'on':''}" data-red="slsk">Soulseek</span>`+REDES.filter(r=>r.instalado).map(r=>`<span class="chip ${RED==r.id?'on':''} ${r.ok?'':'apagada'}" data-red="${esc(r.id)}">${esc(r.id==='flac'||r.id==='deezer'?NOMRED[r.id]:r.nombre)}</span>`).join('')}
 $('#redes').onclick=e=>{const c=e.target.closest('.chip');if(!c||c.dataset.red==RED)return;RED=c.dataset.red;store('tv-red',RED);TODAS=null;pintarRedes();
   const info=REDES.find(x=>x.id==RED);if(info&&!info.ok)toast(info.nota||'Esa red no está lista');
   if(RED=='slsk'){$('#estadoBusq').textContent='';busq=null;RES=[]}

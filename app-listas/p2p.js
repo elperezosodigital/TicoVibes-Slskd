@@ -4,7 +4,7 @@
 // y NO se descarga nada solo: solo sale una descarga cuando usted la escoge en la pagina.
 // Solo se puede descargar un resultado que salio en una busqueda (la pagina no puede mandar enlaces propios).
 'use strict';
-const http = require('http'), crypto = require('crypto');
+const http = require('http'), crypto = require('crypto'), fs = require('fs'), path = require('path');
 // Las conexiones con cada programa se reusan (antes se abria una nueva en cada pedido)
 const AGENTE = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 16, maxFreeSockets: 4 });
 
@@ -311,6 +311,14 @@ const prowlarr = {
 
 // Adaptador de la interfaz P2P al servicio local de Deezer. El motor y su configuración no cambian.
 const deezerApi = require('./deezer-api');
+const tareasDeezer = new Map();
+let archivoDeezer = '';
+function guardarTareasDeezer() {
+  if (!archivoDeezer) return;
+  try { const tmp = archivoDeezer + '.tmp'; fs.writeFileSync(tmp, JSON.stringify([...tareasDeezer.values()]));
+    fs.renameSync(tmp, archivoDeezer) }
+  catch (e) { log('Deezer: no se pudo guardar el estado de sus descargas (' + e.message + ')') }
+}
 function resultadosDeezer(raw) {
   const resultados = [], vistos = new Set();
   function recoger(valor, tipo) {
@@ -327,7 +335,7 @@ function resultadosDeezer(raw) {
       const album = typeof valor.album === 'string' ? valor.album : (valor.album?.title || '');
       // FLAC es el formato solicitado por la configuración existente, no una medición del archivo.
       resultados.push({ k, n: artista ? artista + ' - ' + titulo : String(titulo),
-        dir: album, ext: 'flac', ll: true, carpeta: t !== 'track',
+        dir: album, ext: 'flac', ll: true, carpeta: t !== 'track', _artista: artista, _titulo: String(titulo),
         len: Number(valor.duration || 0) || 0, fuentes: 1, libre: true,
         _idDeezer: id, _tipoDeezer: t });
       return;
@@ -359,7 +367,25 @@ const deezer = {
         ['error','failed','fallo'].includes(String(resultado.status || '').toLowerCase())) {
       throw new ErrorRed('El servicio Deezer no confirmó la solicitud', 502);
     }
+    const id = String(resultado.task_id || '');
+    if (!id) throw new ErrorRed('Deezer no devolvió un identificador de descarga', 502);
+    tareasDeezer.set(id, { id, k:r.k, n:r.n, desde:Date.now(), estado:'cola', pct:0 });
+    guardarTareasDeezer();
     return { ya: !!resultado.ya };
+  },
+  async descargas() {
+    let cola;
+    try { cola = new Map((await deezerApi.getDownloadQueue()).map(x => [x.id, x])) } catch { cola = null }
+    let cambio = false;
+    for (const t of tareasDeezer.values()) {
+      const x = cola?.get(t.id); if (!x) continue;
+      const estado = x.status === 'completed' ? 'listo' : x.status === 'error' ? 'fallo'
+        : x.status === 'downloading' ? 'bajando' : 'cola';
+      if (t.estado !== estado || t.pct !== x.progress) { t.estado = estado; t.pct = x.progress; cambio = true }
+    }
+    if (cambio) guardarTareasDeezer();
+    return [...tareasDeezer.values()].map(t => ({ id:t.id, red:'deezer', n:t.n, estado:t.estado,
+      pct:t.pct, size:0, desde:t.desde }));
   }
 };
 const REDES = { airdc, qbt, amule, prowlarr, deezer };
@@ -430,6 +456,29 @@ async function descargarRes(b, r) {
   if (descargadas.has(dk)) return { code: 200, obj: { ok: true, repetida: true } };
   try { const o2 = (await red.descargar(r)) || {}; if (!o2.manual) { descargadas.add(dk); if (descargadas.size > 5000) descargadas.delete(descargadas.values().next().value) } log(`${o2.manual ? 'Abierto en navegador' : o2.ya ? 'Ya estaba en' : 'Descarga pedida en'} ${red.programa}: ${r.n}`); return { code: 200, obj: { ok: true, ya: !!o2.ya, manual: !!o2.manual, preparado: !!o2.preparado } } }
   catch (e) { log(`Descarga en ${red.programa} fallo: ${e && e.message} (${r.n})`); return { code: 502, obj: { error: e instanceof ErrorRed ? e.message : 'no se pudo pedir la descarga' } } } }
+const textoExacto = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+async function descargarDeezerExacta(artista, titulo, seguir = () => true) {
+  const q = `${artista} ${titulo}`.replace(/\s+/g, ' ').trim().slice(0, 150);
+  const nuevaBusqueda = nueva(deezer, q);
+  if (nuevaBusqueda.code !== 200) return nuevaBusqueda;
+  const id = nuevaBusqueda.obj.id, limite = Date.now() + 10 * 60e3;
+  let b;
+  while (seguir() && Date.now() < limite) {
+    b = busquedas.get(id);
+    if (!b) return { code: 404, obj: { error: 'La búsqueda de Deezer expiró' } };
+    if (b.estado === 'lista' || b.estado === 'error') break;
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  if (!seguir()) return { code: 409, obj: { error: 'Proceso detenido' } };
+  if (!b || b.estado !== 'lista') return { code: 502, obj: { error: b?.msg || 'Deezer no completó la búsqueda' } };
+  const a = textoExacto(artista.split(/,|&| y | x /i)[0]), t = textoExacto(titulo);
+  const r = b.res.find(x => x.k.startsWith('track:') && x.ext === 'flac' &&
+    textoExacto(x._artista) === a && textoExacto(x._titulo) === t);
+  if (!r) return { code: 404, obj: { error: 'El artista o título no coincide exactamente en Deezer' } };
+  if (!seguir()) return { code: 409, obj: { error: 'Proceso detenido' } };
+  const x = await descargarRes(b, r);
+  return Object.assign({}, x, { nombre: r.n });
+}
 async function descargarPorId(sid, k) {
   const b = busquedas.get(String(sid || '')); if (!b) return { code: 404, obj: { error: 'esa busqueda ya no existe; busque de nuevo' } };
   const r = b.res.find(x => x.k === String(k || '')); if (!r) return { code: 404, obj: { error: 'ese resultado ya no esta' } };
@@ -477,7 +526,16 @@ async function carpetas() {
     catch (e) { /* si el programa esta apagado, se usan las carpetas de siempre */ } }
   carpetasCache = r; carpetasT = Date.now(); return r; }
 
-module.exports = function (opciones) { if (opciones && opciones.log) log = opciones.log; return { atender, REDES, carpetas, estadoRedes, descargarPorId, descargasTodas, cancelar,
+module.exports = function (opciones) {
+  if (opciones && opciones.log) log = opciones.log;
+  if (opciones && opciones.root) {
+    archivoDeezer = path.join(opciones.root, 'deezer-tareas.json');
+    try { for (const t of JSON.parse(fs.readFileSync(archivoDeezer, 'utf8')) || []) {
+      if (!t || !t.id || !t.k || !t.n) continue;
+      tareasDeezer.set(String(t.id), t); descargadas.add('deezer|' + t.k);
+    } } catch (e) { if (e.code !== 'ENOENT') log('Deezer: no se pudo leer las tareas guardadas (' + e.message + ')') }
+  }
+  return { atender, REDES, carpetas, estadoRedes, descargarPorId, descargarDeezerExacta, descargasTodas, cancelar,
   // Para "Buscar las que faltan" en el servidor (buscartodas.js): solo BUSCA, con la misma fila de cada red
   redesListas: () => Object.values(REDES).filter(r => r.configurado() && r.cola.length < MAX_COLA - 10).map(r => r.id),
   nueva: (id, q) => { const red = REDES[id]; return red && red.configurado() ? nueva(red, q) : null } }; };

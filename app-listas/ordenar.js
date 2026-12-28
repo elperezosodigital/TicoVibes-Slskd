@@ -7,7 +7,7 @@
 //    GET  /api/ordenar/plan      -> solo mira (lo mismo, sin hacer nada). POST /api/ordenar/aplicar sigue existiendo.
 // 2) POST /api/ordenar/deshacer  -> devuelve a su lugar lo que movio la ultima vez (lo de la Papelera se recupera desde ahi).
 // Reglas:
-// - Revisa Descargas y Soulseek Downloads (NUNCA "incomplete"). Las carpetas de
+// - Revisa Descargas, Soulseek Downloads y Deezer (NUNCA "incomplete"). Las carpetas de
 //   qBittorrent, aMule y AirDC++ estan dentro de Descargas; sus incompletas no se tocan.
 // - Peliculas: D:\Movies\Titulo (Ano).mkv, sueltas. Series: D:\Series\Serie (Ano)\Season 01\Serie S01E01.mkv.
 //   Pedido (14 dic): "las peliculas si van a D:, si en D: ya existe esa pelicula la deja en la raiz, para que ticovibes no tenga
@@ -45,6 +45,7 @@ const E = process.env;
 const HOME = E.USERPROFILE || os.homedir();
 const DESCARGAS = E.TV_DESCARGAS || path.join(HOME, 'Downloads');
 const SOULSEEK = E.TV_SOULSEEK || path.join(HOME, 'Documents', 'Soulseek Downloads');
+const DEEZER_DESCARGAS = E.TV_DEEZER_DESCARGAS || 'C:\\Downloads\\Deezer';
 const PELIS = E.TV_PELIS || 'C:\\TicoVibes\\recursos\\Movies';
 const PELIS_VIEJA = E.TV_PELIS_VIEJA || path.join(DESCARGAS, 'Movies'); // donde iban antes; Ordenar las pasa a PELIS
 const SERIES = E.TV_SERIES || path.join(DESCARGAS, 'Series');
@@ -71,7 +72,7 @@ const MAX_OFICIAL = 120;            // nombres oficiales de artistas que se preg
 const ORIGENES = [DESCARGAS, SOULSEEK, PELIS]; // PELIS: lo que quedo en recursos\Movies pasa a D:
 // Nunca se entra a estas carpetas
 const FUERA = [path.join(SOULSEEK, 'incomplete'), path.join(DESCARGAS, 'qBittorrent', 'incompleto'), MUSIC, DUPS,
-  path.join(DESCARGAS, '_No era esta')]; // de antes: lo que se aparto en Descargas (ahora todo va a la Papelera)
+  path.join(DESCARGAS, '_No era esta'), path.join(DEEZER_DESCARGAS, 'zips'), path.join(DEEZER_DESCARGAS, 'youtubedl')]; // de antes: lo que se aparto en Descargas (ahora todo va a la Papelera)
 // Nunca se borran (aunque queden vacias)
 const FIJAS = [DESCARGAS, SOULSEEK, path.join(SOULSEEK, 'complete'), path.join(SOULSEEK, 'incomplete'), PELIS, PELIS_VIEJA, SERIES,
   path.join(DESCARGAS, 'qBittorrent'), path.join(DESCARGAS, 'qBittorrent', 'incompleto'), path.join(DESCARGAS, 'aMule'), path.join(DESCARGAS, 'AirDC++')];
@@ -108,7 +109,7 @@ const esFija = d => FIJAS.some(f => mismo(f, d));
 let carpetasRedes = async () => ({ listas: [], temp: [] });
 /* Pedido (8 dic): en Descargas (con sus carpetas de qBittorrent, aMule y AirDC++) Ordenar mueve y arregla canciones, y sigue
    ordenando peliculas y series (con sus subtitulos). Ahi no toca ningun otro archivo: ni imagenes ni restos, y no borra carpetas. */
-const SOLO_MUSICA = [DESCARGAS, PELIS];
+const SOLO_MUSICA = [DESCARGAS, PELIS, DEEZER_DESCARGAS];
 const EN_DESCARGAS = new Set(['album', 'sencillo', 'nuevo', 'duplicado', 'reemplazo', 'etiquetas', 'portada', 'pelicula', 'serie', 'subtitulo', 'noflac', 'resto', 'raiz', 'corta']);
 const enRedes = r => REDES.some(d => dentro(r, d) && !mismo(r, d)) || EXTRA_REDES.some(d => dentro(r, d));
 // En Descargas solo se tocan canciones, peliculas y series; dentro de las carpetas de las redes tambien sus restos
@@ -148,20 +149,25 @@ async function elegirBiblioteca() {
 async function actualizarOrigenes() {
   let c = { listas: [], temp: [] }; try { c = await carpetasRedes() } catch {}
   const extra = [], temp = [];
+  // Deezer: origen de archivos locales terminados, no una red de transferencias.
+  const dz = path.resolve(DEEZER_DESCARGAS);
+  const deezer = !ORIGENES_BASE.some(o => dentro(dz, o) || dentro(o, dz)) &&
+    !PROHIBIDAS().some(o => dentro(dz, o) || dentro(o, dz)) &&
+    path.parse(dz).root !== dz && !mismo(dz, HOME) && !mismo(dz, path.dirname(HOME)) && await existe(dz) ? [dz] : [];
   for (const { dir } of c.temp || []) temp.push(path.resolve(dir));
   for (const { dir } of c.listas || []) {
     const d = path.resolve(dir);
     if (path.parse(d).root === d || mismo(d, HOME) || mismo(d, path.dirname(HOME))) continue;          // nunca un disco entero ni la carpeta del usuario
     if (PROHIBIDAS().some(x => dentro(d, x) || dentro(x, d))) continue;                                // ni la biblioteca, ni peliculas/series
     if (temp.some(t => dentro(d, t))) continue;
-    if ([...ORIGENES_BASE, ...extra].some(o => dentro(d, o))) continue;                                  // ya se revisa (esta dentro de Descargas)
-    if (ORIGENES_BASE.some(o => dentro(o, d))) continue;
+    if ([...ORIGENES_BASE, ...deezer, ...extra].some(o => dentro(d, o))) continue;                                  // ya se revisa (esta dentro de Descargas)
+    if ([...ORIGENES_BASE, ...deezer].some(o => dentro(o, d))) continue;
     if (await existe(d)) extra.push(d); }
-  ORIGENES.length = 0; ORIGENES.push(...ORIGENES_BASE, ...extra);
+  ORIGENES.length = 0; ORIGENES.push(...ORIGENES_BASE, ...deezer, ...extra);
   EXTRA_REDES = extra;
   FUERA.length = 0; FUERA.push(...FUERA_BASE, ...TODAS_MUSICA, MUSIC_VIEJA, ...temp);
-  FIJAS.length = 0; FIJAS.push(...FIJAS_BASE, ...extra, ...temp);
-  return extra; }
+  FIJAS.length = 0; FIJAS.push(...FIJAS_BASE, DEEZER_DESCARGAS, path.join(DEEZER_DESCARGAS, 'songs'), path.join(DEEZER_DESCARGAS, 'albums'), path.join(DEEZER_DESCARGAS, 'playlists'), ...extra, ...temp);
+  return [...deezer, ...extra]; }
 const existe = async p => { try { await fsp.lstat(p); return true } catch { return false } };
 
 /* ---------- nombres ---------- */
@@ -960,7 +966,7 @@ function aPapelera(ruta) {
     async err => { if (await existe(ruta)) mal(new Error('no se pudo mandar a la Papelera' + (err ? ': ' + String(err.message).slice(0, 120) : ''))); else ok() })) }
 function corto(p) {
   const raices = [[PELIS_D, 'D:\\Movies'], [SERIES_D, 'D:\\Series'], [PELIS, 'recursos\\Movies'], [PELIS_VIEJA, 'Descargas\\Movies'], [SERIES, 'Descargas\\Series'], [MUSIC, 'Music'], [DUPS, '_Duplicados'],
-    [path.join(SOULSEEK, 'complete'), 'Soulseek'], [SOULSEEK, 'Soulseek'], [DESCARGAS, 'Descargas']];
+    [path.join(SOULSEEK, 'complete'), 'Soulseek'], [SOULSEEK, 'Soulseek'], [DEEZER_DESCARGAS, 'Deezer'], [DESCARGAS, 'Descargas']];
   for (const [r, n] of raices) if (dentro(p, r)) { const rel = path.relative(r, p); return rel ? n + '\\' + rel.split(path.sep).join('\\') : n }
   return p; }
 

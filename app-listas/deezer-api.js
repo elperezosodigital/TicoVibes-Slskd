@@ -82,45 +82,23 @@ async function downloadItem(itemId, type) {
   }
 }
 
+async function getDownloadQueue() {
+  const res = await deezerRequest('GET', '/queue');
+  if (res.statusCode !== 200 || !Array.isArray(res.data)) throw new Error('No se pudo leer la cola de Deezer');
+  return res.data.map(task => {
+    const state = String(task.state || '').toLowerCase();
+    const status = /mission accomplished|done/.test(state) ? 'completed'
+      : /error|exception|failed/.test(state) ? 'error'
+      : /working|downloading/.test(state) ? 'downloading' : 'queued';
+    const progress = Array.isArray(task.progress) && task.progress[1] > 0
+      ? Math.round(task.progress[0] / task.progress[1] * 100) : 0;
+    return { id:String(task.id), status, progress, result:task.result || null };
+  });
+}
+
 async function getDownloadStatus(taskId) {
-  try {
-    // RUTA CORREGIDA: /queue (devuelve todas las tareas, buscamos la nuestra)
-    const res = await deezerRequest('GET', '/queue');
-    if (res.statusCode === 200 && Array.isArray(res.data)) {
-      // Buscamos la tarea por su ID (en Python id(task) se convierte en string)
-      const task = res.data.find(t => String(t.id) === String(taskId));
-      
-      if (task) {
-        const state = (task.state || '').toLowerCase();
-        let status = 'queued';
-        
-        if (state.includes('mission accomplished') || state.includes('done')) {
-          status = 'completed';
-        } else if (state.includes('error') || state.includes('exception') || state.includes('failed')) {
-          status = 'error';
-        } else if (state.includes('working') || state.includes('downloading')) {
-          status = 'downloading';
-        }
-
-        // El progreso viene como [actual, máximo]
-        let progress = 0;
-        if (Array.isArray(task.progress) && task.progress[1] > 0) {
-          progress = Math.round((task.progress[0] / task.progress[1]) * 100);
-        }
-
-        return { 
-          id: taskId, 
-          status: status, 
-          progress: progress,
-          result: task.result || null
-        };
-      }
-    }
-    return { id: taskId, status: 'not_found' };
-  } catch (e) {
-    console.error('[Deezer API] Fallo al verificar estado:', e.message);
-    return { id: taskId, status: 'error' };
-  }
+  try { return (await getDownloadQueue()).find(t => t.id === String(taskId)) || { id:String(taskId), status:'not_found' } }
+  catch (e) { return { id:String(taskId), status:'error' } }
 }
 
 async function isServiceAvailable() {
@@ -155,5 +133,6 @@ module.exports = {
   searchDeezer,
   downloadItem,
   getDownloadStatus,
+  getDownloadQueue,
   isServiceAvailable
 };

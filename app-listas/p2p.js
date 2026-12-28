@@ -382,9 +382,12 @@ const deezer = {
       const estado = x.status === 'completed' ? 'listo' : x.status === 'error' ? 'fallo'
         : x.status === 'downloading' ? 'bajando' : 'cola';
       if (t.estado !== estado || t.pct !== x.progress) { t.estado = estado; t.pct = x.progress; cambio = true }
+      if (estado === 'fallo') descargadas.delete('deezer|' + t.k);
     }
     if (cambio) guardarTareasDeezer();
-    return [...tareasDeezer.values()].map(t => ({ id:t.id, red:'deezer', n:t.n, estado:t.estado,
+    const recientes = new Map();
+    for (const t of tareasDeezer.values()) recientes.set(t.k, t);
+    return [...recientes.values()].map(t => ({ id:t.id, red:'deezer', n:t.n, estado:t.estado,
       pct:t.pct, size:0, desde:t.desde }));
   }
 };
@@ -459,9 +462,16 @@ async function descargarRes(b, r) {
 const textoExacto = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 async function descargarDeezerExacta(artista, titulo, seguir = () => true) {
   const q = `${artista} ${titulo}`.replace(/\s+/g, ' ').trim().slice(0, 150);
-  const nuevaBusqueda = nueva(deezer, q);
-  if (nuevaBusqueda.code !== 200) return nuevaBusqueda;
-  const id = nuevaBusqueda.obj.id, limite = Date.now() + 10 * 60e3;
+  const limite = Date.now() + 10 * 60e3;
+  let nuevaBusqueda;
+  while (seguir() && Date.now() < limite) {
+    nuevaBusqueda = nueva(deezer, q);
+    if (nuevaBusqueda.code !== 429) break;
+    await new Promise(r => setTimeout(r, 5000));
+  }
+  if (!seguir()) return { code:409, obj:{ error:'Proceso detenido' } };
+  if (!nuevaBusqueda || nuevaBusqueda.code !== 200) return nuevaBusqueda || { code:429, obj:{ error:'Deezer tiene demasiadas búsquedas en espera' } };
+  const id = nuevaBusqueda.obj.id;
   let b;
   while (seguir() && Date.now() < limite) {
     b = busquedas.get(id);
@@ -532,7 +542,7 @@ module.exports = function (opciones) {
     archivoDeezer = path.join(opciones.root, 'deezer-tareas.json');
     try { for (const t of JSON.parse(fs.readFileSync(archivoDeezer, 'utf8')) || []) {
       if (!t || !t.id || !t.k || !t.n) continue;
-      tareasDeezer.set(String(t.id), t); descargadas.add('deezer|' + t.k);
+      tareasDeezer.set(String(t.id), t); if (t.estado !== 'fallo') descargadas.add('deezer|' + t.k);
     } } catch (e) { if (e.code !== 'ENOENT') log('Deezer: no se pudo leer las tareas guardadas (' + e.message + ')') }
   }
   return { atender, REDES, carpetas, estadoRedes, descargarPorId, descargarDeezerExacta, descargasTodas, cancelar,

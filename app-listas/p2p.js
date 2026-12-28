@@ -309,7 +309,60 @@ const prowlarr = {
   async descargas() { return [] },        // lo que se pide desde Prowlarr aparece en qBittorrent
 };
 
-const REDES = { airdc, qbt, amule, prowlarr };
+// Adaptador de la interfaz P2P al servicio local de Deezer. El motor y su configuración no cambian.
+const deezerApi = require('./deezer-api');
+function resultadosDeezer(raw) {
+  const resultados = [], vistos = new Set();
+  function recoger(valor, tipo) {
+    if (Array.isArray(valor)) { for (const x of valor) recoger(x, tipo); return }
+    if (!valor || typeof valor !== 'object') return;
+    const id = valor.id ?? valor.itemId ?? valor.track_id ?? valor.album_id ?? valor.playlist_id;
+    const t = String(valor.type || valor.itemType || tipo || 'track').toLowerCase();
+    const titulo = valor.title || valor.name || valor.title_short;
+    if (id != null && titulo && ['track','album','playlist'].includes(t)) {
+      const k = t + ':' + String(id);
+      if (vistos.has(k)) return;
+      vistos.add(k);
+      const artista = typeof valor.artist === 'string' ? valor.artist : (valor.artist?.name || valor.artist_name || '');
+      const album = typeof valor.album === 'string' ? valor.album : (valor.album?.title || '');
+      // FLAC es el formato solicitado por la configuración existente, no una medición del archivo.
+      resultados.push({ k, n: artista ? artista + ' - ' + titulo : String(titulo),
+        dir: album, ext: 'flac', ll: true, carpeta: t !== 'track',
+        len: Number(valor.duration || 0) || 0, fuentes: 1, libre: true,
+        _idDeezer: id, _tipoDeezer: t });
+      return;
+    }
+    for (const [campo, tipoCampo] of [['tracks','track'],['albums','album'],['playlists','playlist'],['data',tipo],['results',tipo],['items',tipo]]) {
+      if (valor[campo]) recoger(valor[campo], tipoCampo);
+    }
+  }
+  recoger(raw);
+  return resultados;
+}
+const deezer = {
+  id: 'deezer', nombre: 'Deezer', programa: 'Deezer Downloader', activas: 1, pausa: 3000,
+  configurado() { return E.TV_PRUEBA !== '1' },
+  async estado() {
+    const ok = await deezerApi.isServiceAvailable();
+    return { ok, nota: ok ? 'Servicio local disponible' : 'Servicio local no disponible' };
+  },
+  async buscar(b) {
+    if (!await deezerApi.isServiceAvailable()) throw new ErrorRed('Deezer no responde', 503);
+    const datos = await deezerApi.searchDeezer(b.q);
+    if (datos?.error) throw new ErrorRed('Deezer no pudo completar la búsqueda', 502);
+    b.res = resultadosDeezer(datos);
+  },
+  async descargar(r) {
+    const resultado = await deezerApi.downloadItem(r._idDeezer, r._tipoDeezer);
+    if (!resultado || typeof resultado !== 'object' || !Object.keys(resultado).length ||
+        resultado.error || resultado.success === false || resultado.ok === false ||
+        ['error','failed','fallo'].includes(String(resultado.status || '').toLowerCase())) {
+      throw new ErrorRed('El servicio Deezer no confirmó la solicitud', 502);
+    }
+    return { ya: !!resultado.ya };
+  }
+};
+const REDES = { airdc, qbt, amule, prowlarr, deezer };
 
 /* ---------- cola de busquedas (una por red) ---------- */
 const busquedas = new Map();   // id -> {id, red, q, estado, res, msg, t, pos}
@@ -343,7 +396,7 @@ setInterval(() => { for (const r of Object.values(REDES)) bombear(r) }, 1000).un
 function vista(b) {
   const red = REDES[b.red];
   return { id: b.id, red: b.red, q: b.q, estado: b.estado === 'cola_red' ? 'buscando' : b.estado, pos: b.estado === 'cola' ? red.cola.indexOf(b.id) + 1 : 0, msg: b.msg,
-    res: b.res.map(({ _url, _motor, _artista, _titulo, ...r }) => r) }; }
+    res: b.res.map(({ _url, _motor, _artista, _titulo, _idDeezer, _tipoDeezer, ...r }) => r) }; }
 
 /* ---------- estado de las redes (se guarda 20 s) ---------- */
 let estadoCache = null, estadoT = 0, estadoEnCurso = null;
@@ -397,7 +450,7 @@ async function atender(req, res, u) {
     if (!red || !red.cancelar || !red.configurado()) return enviar(res, 400, { error: 'esa red no deja cancelar' });
     try { await red.cancelar(String(o.id || '')); log(`Descarga cancelada en ${red.programa}: ${String(o.n || o.id).slice(0, 200)}`); return enviar(res, 200, { ok: true }) }
     catch (e) { log(`Cancelar en ${red.programa} fallo: ${e && e.message}`); return enviar(res, e instanceof ErrorRed ? (e.code || 400) : 502, { error: e instanceof ErrorRed ? e.message : 'no se pudo cancelar' }) } }
-  if ((mm = p.match(/^\/api\/p2p\/(airdc|qbt|amule|prowlarr)\/busquedas$/)) && m === 'POST') {
+  if ((mm = p.match(/^\/api\/p2p\/(airdc|qbt|amule|prowlarr|deezer)\/busquedas$/)) && m === 'POST') {
     const red = REDES[mm[1]]; if (!red.configurado()) return enviar(res, 409, { error: `Falta instalar ${red.programa} o guardar su clave` });
     const o = json(await leer(req, 16 * 1024)) || {}; const q = String(o.q || '').replace(/\s+/g, ' ').trim().slice(0, 150);
     if (!q) return enviar(res, 400, { error: 'busqueda vacia' });

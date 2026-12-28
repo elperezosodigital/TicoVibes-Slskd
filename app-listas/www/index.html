@@ -706,8 +706,8 @@ $('#nGuardar').onclick=async()=>{const n=EDITANDO||$('#nNombre').value.trim();if
   try{await api('/listas/'+encodeURIComponent(n),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(items)});$('#sheet').classList.remove('on');store('tv-lista',n);const ed=EDITANDO;EDITANDO='';await cargarListas();toast(ed?'Lista cambiada':'Lista guardada')}catch(e){toast('No se pudo guardar')}};
 
 /* ---------- buscar en slskd ---------- */
-const AUD=['flac','wav','aiff','aif','alac','ape','mp3','m4a','aac','ogg','opus','wma'], LL=['flac','wav','aiff','aif','alac','ape'];
-/* Hernán quiere solo FLAC y WAV (sin pérdida): el filtro deja pasar .flac y .wav, y en torrents/carpetas los que dicen FLAC o WAV en el nombre */
+const AUD=['flac','wav'], LL=AUD;
+/* Solo se ofrecen resultados con formato FLAC o WAV identificado; las carpetas sin formato comprobado quedan fuera. */
 /* Orden por calidad, siempre la mejor primero: FLAC/WAV; luego bits, kHz y kbps (y FLAC antes que WAV si empatan).
    En torrents y carpetas (sin esos datos) se lee el nombre: 24-bit, 96/192 kHz, 320 kbps. Si empatan: libre/más fuentes y velocidad. */
 /* ---------- Ya lo apartó antes ("No era esta", falso FLAC, mala calidad) ----------

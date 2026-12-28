@@ -600,7 +600,11 @@ function pintarLista(){
    - pintarFilas: si son los mismos renglones en el mismo orden, solo se cambian los renglones que cambiaron (un % que avanza, una lupa).
    Un toque dentro de la lista, del encabezado o de Descargas obliga a pintar de nuevo la próxima vez (por si un botón quedó en "Pidiendo…"). */
 const PUESTO={};let FILAS=null;
-function ponHTML(sel,h){if(PUESTO[sel]===h)return false;PUESTO[sel]=h;$(sel).innerHTML=h;return true}
+function ponHTML(sel,h){if(PUESTO[sel]===h)return false;
+  const el=$(sel),abiertas=sel=='#stats'&&el.querySelector('details.hint')?.open;
+  PUESTO[sel]=h;el.innerHTML=h;
+  if(abiertas)el.querySelector('details.hint')?.setAttribute('open','');
+  return true}
 function pintarFilas(rows){const el=$('#lista');
   if(!rows.length){FILAS=null;PUESTO['#lista']=null;el.innerHTML='<div class="empty">Nada que mostrar aquí.</div>';FILAS=[];return}
   const igual=FILAS&&FILAS.length==rows.length&&FILAS.length>0&&rows.every((r,j)=>FILAS[j].i===r.i);
@@ -1151,10 +1155,16 @@ async function estadoAuto(){const lista=LISTA;if(!lista)return;
     if(anterior?.activo&&!v.activo)toast('Deezer: '+v.pedidas.length+' pedidas · '+v.fallas.length+' omitidas');
     pintarLista()}catch(e){}}
 async function empezarAuto(){const lista=LISTA;if(!lista||!LIST.length)return;
-  const canciones=LIST.map(s=>({k:keyOf(s),a:s.a,t:s.t}));
-  try{const v=await api('/api/buscartodas/deezer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lista,canciones})});
-    if(LISTA!==lista)return;v.lista=lista;AUTO=v;pintarLista();toast('Deezer está procesando toda la lista en el servidor')}
-  catch(e){toast(msgErr(e)||'No se pudo empezar en Deezer')}}
+  try{
+    await Promise.all([cargarLib(true),traerXfers()]);
+    const pd=arr(await api('/api/p2p/descargas'));if(LISTA!==lista)return;
+    PDL=pd;PT=Date.now();
+    await estadoAuto();if(LISTA!==lista)return;
+    const canciones=LIST.filter(s=>estado(s)[0]=='falta').map(s=>({k:keyOf(s),a:s.a,t:s.t}));
+    if(!canciones.length){pintarLista();toast('No quedan canciones faltantes para Deezer');return}
+    const v=await api('/api/buscartodas/deezer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lista,canciones})});
+    if(LISTA!==lista)return;v.lista=lista;AUTO=v;pintarLista();toast('Deezer está procesando '+canciones.length+' faltantes en el servidor')
+  }catch(e){toast(msgErr(e)||'No se pudo empezar en Deezer')}}
 async function detenerAuto(){const lista=LISTA;try{const v=await api('/api/buscartodas/deezer/detener',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lista})});
     if(LISTA!==lista)return;v.lista=lista;AUTO=v;pintarLista();toast('Proceso de Deezer detenido')}
   catch(e){toast(msgErr(e)||'No se pudo detener')}}
@@ -1214,7 +1224,7 @@ function accionesHTML(){if(!LIST.length)return'';const cand=LIST.map((s,i)=>i).f
   if(BT&&BT.activa&&BT.lista===LISTA)h+=`<button id="btTodas">Buscando ${Math.min(BT.hechas,BT.total)} de ${BT.total} · Detener</button>`;
   else if(sin)h+=`<button id="btTodas">🔎 Buscar las ${sin} que faltan</button>`;
   if(listas)h+=`<button class="pri" id="btRepaso">Repasar ${listas}</button>`;
-  if(varias)h+='<button id="btVarias">Bajar varias</button>';
+  if(cand.length)h+='<button id="btVarias">Bajar varias</button>';
   if(AUTO?.activo&&AUTO.lista===LISTA)h+=`<button id="btAuto">Deezer: ${AUTO.pos} de ${AUTO.total} · Detener</button>`;
   else h+='<button id="btAuto">⬇ Deezer: bajar toda la lista</button>';
   const dz=PDL.filter(x=>x.red=='deezer'), archivos=dz.filter(x=>x.estado=='listo').length, enCurso=dz.filter(x=>x.estado=='cola'||x.estado=='bajando').length;
@@ -1276,30 +1286,60 @@ let VA=null;
 const VA_MODOS={deezer:'Deezer',b24:'24 bits',b16:'16 bits'};
 const opcionesVA=i=>opciones(i,'ll').filter(r=>VA.modo!='deezer'||r.red=='deezer');
 const opcionVA=i=>opcionesVA(i).find(r=>VA.modo=='deezer'||bitsDe(r)==(VA.modo=='b24'?24:16));
-function abrirVarias(){const orden=LIST.map((s,i)=>i).filter(lista4VA).map(i=>keyOf(LIST[i]));if(!orden.length){toast('Todavía no hay canciones con resultados');return}
-  VA={orden,marc:new Set(),conf:false,ocupado:false,hechas:0,fallas:0,modo:VA_MODOS[store('tv-va-bits')]?store('tv-va-bits'):'deezer'};$('#varias').classList.add('on');pintarVarias()}
+function abrirVarias(){const modo=VA_MODOS[store('tv-va-bits')]&&LIST.some((s,i)=>lista4VA(i))?store('tv-va-bits'):'deezer';
+  const orden=LIST.map((s,i)=>i).filter(i=>modo=='deezer'?candidata(i):lista4VA(i)).map(i=>keyOf(LIST[i]));
+  if(!orden.length){toast('No quedan canciones faltantes con resultados');return}
+  VA={orden,marc:new Set(),conf:false,ocupado:false,hechas:0,fallas:0,modo,deezerIntentados:new Set(),buscaDeezer:false};
+  $('#varias').classList.add('on');pintarVarias();if(modo=='deezer')buscarDeezerVA(VA)}
 function resumenRes(r){const rj=rechDe(r),ya=!rj&&yaBajado(r);
   return `${esc(NOMRED[r.red]||r.red)} · <b class="${r.ll?'ll':''}">${esc(calCorta(r))}</b> · ${esc(fuentesDe(r))} · ${esc(durDe(r))}${r.size?' · '+mb(r.size):''}${rj?`<div class="rechav ${rj.fuerte?'':'suave'}">${esc(rechTx(rj))}</div>`:ya?'<div class="yabaj">✓ Ya lo tiene bajado (mismo archivo)</div>':''}`}
 function pintarVarias(){const el=$('#vaCuerpo');if(!VA){el.innerHTML='';return}
-  if(!VA.ocupado)for(let i=0;i<LIST.length;i++){const k=keyOf(LIST[i]);if(lista4VA(i)&&!VA.orden.includes(k))VA.orden.push(k)} // las que el server va encontrando
-  const marcables=VA.orden.filter(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);return i>=0&&lista4VA(i)&&opcionVA(i)}),todas=marcables.length>0&&marcables.every(k=>VA.marc.has(k));
+  if(!VA.ocupado)for(let i=0;i<LIST.length;i++){const k=keyOf(LIST[i]);
+    if((VA.modo=='deezer'?candidata(i):lista4VA(i))&&!VA.orden.includes(k))VA.orden.push(k)} // las que el server va encontrando
+  const marcables=VA.orden.filter(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);return i>=0&&(VA.modo=='deezer'?candidata(i):lista4VA(i))&&opcionVA(i)}),todas=marcables.length>0&&marcables.every(k=>VA.marc.has(k));
   for(const k of VA.marc)if(!marcables.includes(k)){VA.marc.delete(k);VA.conf=false}
   const filas=VA.orden.map(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);if(i<0)return'';const s=LIST[i];
-    if(!lista4VA(i)){return VA.hechas||VA.fallas?`<div class="fila var" style="opacity:.55"><div class="vchk on">✓</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${MINE[k]?'Pedida':'Ya no tiene resultados para ofrecer'}</div></div></div>`:''}
-    const disponibles=opcionesVA(i);if(!disponibles.length)return'';
+    if(!lista4VA(i)&&VA.modo!='deezer'){return VA.hechas||VA.fallas?`<div class="fila var" style="opacity:.55"><div class="vchk on">✓</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${MINE[k]?'Pedida':'Ya no tiene resultados para ofrecer'}</div></div></div>`:''}
+    const disponibles=opcionesVA(i);
+    if(!disponibles.length)return VA.modo=='deezer'?`<div class="fila var" style="opacity:.55"><div class="vchk"></div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${VA.deezerIntentados.has(k)?'Sin resultados de Deezer':'Buscando en Deezer…'}</div></div></div>`:'';
     const r=opcionVA(i);
     if(!r){VA.marc.delete(k);return `<div class="fila var" style="opacity:.55"><div class="vchk"></div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">No encontré de ${esc(VA_MODOS[VA.modo])} · la mejor que hay: ${resumenRes(disponibles[0])}</div></div></div>`}
     const on=VA.marc.has(k);
     return `<div class="fila var" data-va="${esc(k)}"><div class="vchk ${on?'on':''}">${on?'✓':''}</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${resumenRes(r)}</div>${VA.modo=='deezer'?'':avisoSlsk(i)}</div></div>`}).join('');
   const n=VA.marc.size;
+  const scroll=el.scrollTop;
   el.innerHTML=`<div class="chips" id="vaModos" style="margin:6px 0 10px">${Object.entries(VA_MODOS).map(([k,t])=>`<span class="chip ${VA.modo==k?'on':''}" data-va-modo="${k}">${t}</span>`).join('')}</div>
     ${marcables.length?`<button id="vaTodas" style="width:100%;margin:0 0 10px" ${VA.ocupado?'disabled':''}>${todas?'Quitar todas':`Marcar todas (${marcables.length})`}</button>`:''}
     <div class="hint" style="margin:0 4px 14px">Toque las que quiere. De cada una se pide ${VA.modo=='deezer'?'la mejor que encontré en Deezer':`la mejor de ${VA_MODOS[VA.modo]}`}. Las que no tienen de esa clase salen apagadas. Para escoger otra, use Repasar.</div>
     <div class="grupo">${filas||`<div class="fila"><div class="tx"><div class="a">${VA.modo=='deezer'?'No hay canciones con resultados de Deezer.':'No quedan canciones con resultados.'}</div></div></div>`}</div>
     <div class="varbar"><button class="pri" id="vaBajar" ${!n||VA.ocupado?'disabled':''}>${VA.ocupado?`Pidiendo ${VA.hechas+VA.fallas} de ${VA.total}…`:VA.conf?`¿Seguro? Bajar ${n} ${n==1?'canción':'canciones'}`:`Bajar ${n} ${n==1?'marcada':'marcadas'}`}</button></div>`;
-  observarPortadas()}
+  el.scrollTop=scroll;observarPortadas()}
+async function buscarDeezerVA(v){
+  if(v.buscaDeezer)return;v.buscaDeezer=true;
+  try{for(const k of v.orden){
+    if(VA!==v||v.modo!='deezer')break;
+    const i=LIST.findIndex(s=>keyOf(s)==k);if(i<0||!candidata(i))continue;
+    let o=OPEN[i];if(o?.res?.some(r=>r.red=='deezer')||v.deezerIntentados.has(k))continue;
+    if(!o)o=OPEN[i]={res:[],slsk:[],p2p:{},ok:{},sFin:true,done:false};
+    let id=o.p2p?.deezer?.fin?null:o.p2p?.deezer?.id;
+    if(!id)for(let intento=0;intento<12&&VA===v&&v.modo=='deezer';intento++){
+      try{id=(await api('/api/p2p/deezer/busquedas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q:qDe(LIST[i])})})).id;break}
+      catch(e){if(e.status!=429)break;await dormir(5000)}
+    }
+    if(!id){v.deezerIntentados.add(k);pintarVarias();continue}
+    o.p2p.deezer={id,res:[],fin:false};
+    for(const inicio=Date.now();VA===v&&v.modo=='deezer'&&Date.now()-inicio<10*60e3;){
+      let r;try{r=await api('/api/p2p/busquedas/'+id)}catch(e){if(e.status==404)break;await dormir(2500);continue}
+      if(OPEN[i]!==o)break;
+      o.p2p.deezer.res=arr(r.res);o.p2p.deezer.fin=r.estado=='lista'||r.estado=='error';
+      juntarO(o);pintarVarias();
+      if(o.p2p.deezer.fin)break;await dormir(2500)
+    }
+    v.deezerIntentados.add(k);if(VA===v)pintarVarias()
+  }}finally{v.buscaDeezer=false}
+}
 $('#vaCuerpo').onclick=async e=>{if(!VA||VA.ocupado)return;
-  const cm=e.target.closest('[data-va-modo]');if(cm){if(VA.modo!=cm.dataset.vaModo){VA.modo=cm.dataset.vaModo;store('tv-va-bits',VA.modo);VA.marc.clear();VA.conf=false;pintarVarias()}return}
+  const cm=e.target.closest('[data-va-modo]');if(cm){if(VA.modo!=cm.dataset.vaModo){VA.modo=cm.dataset.vaModo;store('tv-va-bits',VA.modo);VA.marc.clear();VA.conf=false;pintarVarias();if(VA.modo=='deezer')buscarDeezerVA(VA)}return}
   if(e.target.id=='vaTodas'){const ms=VA.orden.filter(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);return i>=0&&lista4VA(i)&&opcionVA(i)});
     if(ms.length&&ms.every(k=>VA.marc.has(k)))VA.marc.clear();else ms.forEach(k=>VA.marc.add(k));VA.conf=false;pintarVarias();return}
   const f=e.target.closest('[data-va]');if(f){const k=f.dataset.va;if(VA.marc.has(k))VA.marc.delete(k);else VA.marc.add(k);VA.conf=false;pintarVarias();return}

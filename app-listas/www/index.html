@@ -1459,7 +1459,7 @@ async function clicTodas(e){const bq=e.target.closest('button[data-quitarrech]')
       if(fromSong){MINE[keyOf(fromSong)]={username:r.u,filename:r.lista[0].filename};store('tv-mine',MINE)}}
     else if(r.red=='slsk')await pedirDescarga({u:r.u,fn:r.fn,size:r.size},fromSong);
     else{const d=await api(`/api/p2p/busquedas/${r.sid}/descargar`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k:r.k})});
-      if(d.manual){toast('Se abrió FLAC Downloader en Windows. Elegí esta canción, bajá el FLAC allí y después tocá Ordenar.');pintarRes();return true}
+      if(d.manual){toast(d.preparado?'La canción está lista en Chrome de Windows. Pulsá FLAC allí y después tocá Ordenar.':'Hay varias versiones en Chrome de Windows. Elegí la correcta, pulsá FLAC y después tocá Ordenar.');pintarRes();return true}
       if(fromSong){MINE[keyOf(fromSong)]={red:r.red,n:r.n};store('tv-mine',MINE)}}
     o.ok[k]=1;if(fromSong)marcarProbada(keyOf(fromSong),r);toast('Agregada a descargas')}
   catch(err){toast(msgErr(err)||'No se pudo pedir la descarga')}

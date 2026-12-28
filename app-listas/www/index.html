@@ -1237,29 +1237,35 @@ let VA=null;
    24 bits: lo dice el archivo (Soulseek) o el nombre (24-bit, hi-res). 16 bits: lo dice el archivo o el nombre,
    o es FLAC/WAV de 44,1 o 48 kHz sin decir bits. Si una canción no tiene de esa clase, no se puede marcar (no se cambia sola por otra). */
 const VA_BITS={mejor:'La mejor',b24:'24 bits',b16:'16 bits'};
+const VA_REDES={todas:'Todas las redes',deezer:'Deezer'};
 function deBits(r,b){if(b=='mejor')return true;return bitsDe(r)==(b=='b24'?24:16)}
-const opcionVA=i=>opciones(i).find(r=>deBits(r,VA.bits));
+const opcionesVA=i=>opciones(i).filter(r=>VA.red=='todas'||r.red==VA.red);
+const opcionVA=i=>opcionesVA(i).find(r=>deBits(r,VA.bits));
 function abrirVarias(){const orden=LIST.map((s,i)=>i).filter(lista4).map(i=>keyOf(LIST[i]));if(!orden.length){toast('Todavía no hay canciones con resultados');return}
-  VA={orden,marc:new Set(),conf:false,ocupado:false,hechas:0,fallas:0,bits:VA_BITS[store('tv-va-bits')]?store('tv-va-bits'):'mejor'};$('#varias').classList.add('on');pintarVarias()}
+  VA={orden,marc:new Set(),conf:false,ocupado:false,hechas:0,fallas:0,bits:VA_BITS[store('tv-va-bits')]?store('tv-va-bits'):'mejor',red:VA_REDES[store('tv-va-red')]?store('tv-va-red'):'todas'};$('#varias').classList.add('on');pintarVarias()}
 function resumenRes(r){const rj=rechDe(r),ya=!rj&&yaBajado(r);
   return `${esc(NOMRED[r.red]||r.red)} · <b class="${r.ll?'ll':''}">${esc(calCorta(r))}</b> · ${esc(fuentesDe(r))} · ${esc(durDe(r))}${r.size?' · '+mb(r.size):''}${rj?`<div class="rechav ${rj.fuerte?'':'suave'}">${esc(rechTx(rj))}</div>`:ya?'<div class="yabaj">✓ Ya lo tiene bajado (mismo archivo)</div>':''}`}
 function pintarVarias(){const el=$('#vaCuerpo');if(!VA){el.innerHTML='';return}
   if(!VA.ocupado)for(let i=0;i<LIST.length;i++){const k=keyOf(LIST[i]);if(lista4(i)&&!VA.orden.includes(k))VA.orden.push(k)} // las que el server va encontrando
   const marcables=VA.orden.filter(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);return i>=0&&lista4(i)&&opcionVA(i)}),todas=marcables.length>0&&marcables.every(k=>VA.marc.has(k));
+  for(const k of VA.marc)if(!marcables.includes(k))VA.marc.delete(k);
   const filas=VA.orden.map(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);if(i<0)return'';const s=LIST[i];
     if(!lista4(i)){return VA.hechas||VA.fallas?`<div class="fila var" style="opacity:.55"><div class="vchk on">✓</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${MINE[k]?'Pedida':'Ya no tiene resultados para ofrecer'}</div></div></div>`:''}
+    const disponibles=opcionesVA(i);if(!disponibles.length)return'';
     const r=opcionVA(i);
-    if(!r){VA.marc.delete(k);return `<div class="fila var" style="opacity:.55"><div class="vchk"></div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">No encontré de ${esc(VA_BITS[VA.bits])} · la mejor que hay: ${resumenRes(opciones(i)[0])}</div></div></div>`}
+    if(!r){VA.marc.delete(k);return `<div class="fila var" style="opacity:.55"><div class="vchk"></div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">No encontré de ${esc(VA_BITS[VA.bits])} · la mejor que hay: ${resumenRes(disponibles[0])}</div></div></div>`}
     const on=VA.marc.has(k);
-    return `<div class="fila var" data-va="${esc(k)}"><div class="vchk ${on?'on':''}">${on?'✓':''}</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${resumenRes(r)}</div>${avisoSlsk(i)}</div></div>`}).join('');
+    return `<div class="fila var" data-va="${esc(k)}"><div class="vchk ${on?'on':''}">${on?'✓':''}</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${resumenRes(r)}</div>${VA.red=='deezer'?'':avisoSlsk(i)}</div></div>`}).join('');
   const n=VA.marc.size;
-  el.innerHTML=`<div class="chips" id="vaBits" style="margin:6px 0 10px">${Object.entries(VA_BITS).map(([k,t])=>`<span class="chip ${VA.bits==k?'on':''}" data-bits="${k}">${t}</span>`).join('')}</div>
+  el.innerHTML=`<div class="chips" id="vaRedes" style="margin:6px 0 10px">${Object.entries(VA_REDES).map(([k,t])=>`<span class="chip ${VA.red==k?'on':''}" data-va-red="${k}">${t}</span>`).join('')}</div>
+    <div class="chips" id="vaBits" style="margin:6px 0 10px">${Object.entries(VA_BITS).map(([k,t])=>`<span class="chip ${VA.bits==k?'on':''}" data-bits="${k}">${t}</span>`).join('')}</div>
     ${marcables.length?`<button id="vaTodas" style="width:100%;margin:0 0 10px" ${VA.ocupado?'disabled':''}>${todas?'Quitar todas':`Marcar todas (${marcables.length})`}</button>`:''}
-    <div class="hint" style="margin:0 4px 14px">Toque las que quiere. De cada una se pide ${VA.bits=='mejor'?'la mejor que encontré (la primera de su lupa)':`la mejor de ${VA_BITS[VA.bits]}`}. Las que no tienen de esa clase salen apagadas. Para escoger otra, use Repasar.</div>
-    <div class="grupo">${filas||'<div class="fila"><div class="tx"><div class="a">No quedan canciones con resultados.</div></div></div>'}</div>
+    <div class="hint" style="margin:0 4px 14px">Toque las que quiere. De cada una se pide ${VA.bits=='mejor'?VA.red=='deezer'?'la mejor que encontré en Deezer':'la mejor que encontré (la primera de su lupa)':`la mejor de ${VA_BITS[VA.bits]}${VA.red=='deezer'?' en Deezer':''}`}. Las que no tienen de esa clase salen apagadas. Para escoger otra, use Repasar.</div>
+    <div class="grupo">${filas||`<div class="fila"><div class="tx"><div class="a">${VA.red=='deezer'?'No hay canciones con resultados de Deezer.':'No quedan canciones con resultados.'}</div></div></div>`}</div>
     <div class="varbar"><button class="pri" id="vaBajar" ${!n||VA.ocupado?'disabled':''}>${VA.ocupado?`Pidiendo ${VA.hechas+VA.fallas} de ${VA.total}…`:VA.conf?`¿Seguro? Bajar ${n} ${n==1?'canción':'canciones'}`:`Bajar ${n} ${n==1?'marcada':'marcadas'}`}</button></div>`;
   observarPortadas()}
 $('#vaCuerpo').onclick=async e=>{if(!VA||VA.ocupado)return;
+  const cr=e.target.closest('[data-va-red]');if(cr){if(VA.red!=cr.dataset.vaRed){VA.red=cr.dataset.vaRed;store('tv-va-red',VA.red);VA.marc.clear();VA.conf=false;pintarVarias()}return}
   const cb=e.target.closest('[data-bits]');if(cb){VA.bits=cb.dataset.bits;store('tv-va-bits',VA.bits);VA.conf=false;pintarVarias();return}
   if(e.target.id=='vaTodas'){const ms=VA.orden.filter(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);return i>=0&&lista4(i)&&opcionVA(i)});
     if(ms.length&&ms.every(k=>VA.marc.has(k)))VA.marc.clear();else ms.forEach(k=>VA.marc.add(k));VA.conf=false;pintarVarias();return}
@@ -1268,7 +1274,7 @@ $('#vaCuerpo').onclick=async e=>{if(!VA||VA.ocupado)return;
   if(!VA.conf){VA.conf=true;pintarVarias();const v=VA;setTimeout(()=>{if(VA===v&&v.conf&&!v.ocupado){v.conf=false;pintarVarias()}},4000);return}
   /* Se mandan TODAS de una vez al servidor y él las pide una por una: sigue aunque cierre la app o salga a otro menú (Hernán, 12 dic) */
   const v=VA,items=[],usadas=[];
-  for(const k of v.marc){const i=LIST.findIndex(s=>keyOf(s)==k),r=i>=0&&lista4(i)&&opcionVA(i);if(!r)continue;
+  for(const k of v.marc){const i=LIST.findIndex(s=>keyOf(s)==k),r=i>=0&&lista4(i)&&opcionVA(i);if(!r||v.red=='deezer'&&r.red!='deezer')continue;
     items.push(r.red=='slsk'?{red:'slsk',u:r.u,files:r.lista||[{filename:r.fn,size:r.size}],c:k}:{red:r.red,sid:r.sid,k:r.k,c:k});usadas.push([i,k,r])}
   if(!items.length){toast('Esas ya no tienen resultados');v.conf=false;pintarVarias();return}
   v.conf=false;v.ocupado=true;v.total=items.length;v.hechas=0;v.fallas=0;pintarVarias();

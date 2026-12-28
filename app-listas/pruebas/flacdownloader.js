@@ -66,7 +66,7 @@ test('deja la pista en la pantalla de formatos sin pulsar FLAC', async () => {
 test('varias versiones dejan la busqueda abierta para escoger a mano', async () => {
   const acciones = [];
   const enlace = () => ({
-    locator: () => ({ innerText: async () => 'Game of Thrones\\n40 Fingers\\nDescargar' }),
+    locator: () => ({ innerText: async () => 'Game of Thrones\n40 Fingers\nDescargar' }),
     click: async () => acciones.push('abrir pista')
   });
   const pagina = {

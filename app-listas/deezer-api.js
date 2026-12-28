@@ -92,7 +92,8 @@ async function getDownloadQueue() {
       : /working|downloading/.test(state) ? 'downloading' : 'queued';
     const progress = Array.isArray(task.progress) && task.progress[1] > 0
       ? Math.round(task.progress[0] / task.progress[1] * 100) : 0;
-    return { id:String(task.id), status, progress, result:task.result || null };
+    return { id:String(task.id), status, progress, result:task.result || null,
+      reason:String(task.exception || '').replace(/&#39;/g, "'").slice(0,180) };
   });
 }
 

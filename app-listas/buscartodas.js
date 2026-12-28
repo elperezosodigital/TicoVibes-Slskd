@@ -11,7 +11,7 @@ const TANDA = 5, CADA = 11000;
 const GUARDAR_HORAS = 6;            // las búsquedas viven 6 h en el servidor; después se olvidan
 const MAX_CANCIONES = 3000;
 
-module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJson, leerCuerpo, slskBajar, p2pBajar, slskd, p2pDescargas, p2pCancelar }) {
+module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJson, leerCuerpo, slskBajar, p2pBajar, deezerBajarExacta, slskd, p2pDescargas, p2pCancelar }) {
   const ARCHIVO = path.join(root, 'buscartodas.json');
   // lista -> { cola:[{k,q}], hechas:{k:{s, p:{red:id}, t}}, total, activa, t }
   // T y "hechas" no heredan nada (una lista llamada "__proto__" o "constructor" no puede dañar nada).
@@ -79,6 +79,48 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
     log(`Bajar varias: pedidas ${lote.hechas} de ${lote.total}${lote.fallas.length ? `, ${lote.fallas.length} no se pudieron` : ''}`) }
   for (const x of lotes.values()) if (!x.fin && Array.isArray(x.items)) {
     log(`Bajar varias: sigo con el lote que iba (${x.pos} de ${x.total})`); correrLote(x).catch(e => log('Bajar varias: ' + (e && e.message))) }
+
+  // Descarga automática de una lista desde Deezer: un trabajo por lista, persistido antes de responder.
+  // Solo se pide una pista cuando artista y título coinciden; los demás quedan en fallas.
+  const DEEZER_LISTAS = path.join(root, 'deezer-listas.json');
+  const trabajos = new Map();
+  try { for (const j of JSON.parse(fs.readFileSync(DEEZER_LISTAS, 'utf8')) || []) {
+    if (!esObj(j) || typeof j.lista !== 'string' || !Array.isArray(j.items)) continue;
+    j.pos = Math.min(j.items.length, Math.max(0, +j.pos || 0));
+    j.pedidas = Array.isArray(j.pedidas) ? j.pedidas : [];
+    j.fallas = Array.isArray(j.fallas) ? j.fallas : [];
+    j.activo = !!j.activo && j.pos < j.items.length; j.fin = !j.activo;
+    trabajos.set(j.lista, j);
+  } } catch (e) { if (e.code !== 'ENOENT') log('Deezer listas: no pude leer el trabajo guardado (' + e.message + ')') }
+  function guardarDeezer() {
+    const tmp = DEEZER_LISTAS + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify([...trabajos.values()]));
+    fs.renameSync(tmp, DEEZER_LISTAS);
+  }
+  const vistaDeezer = j => j ? ({ id:j.id, lista:j.lista, total:j.items.length, pos:j.pos, pedidas:j.pedidas,
+    fallas:j.fallas, activo:j.activo, fin:j.fin, actual:j.activo && j.items[j.pos] ? j.items[j.pos].t : '' })
+    : ({ total:0, pos:0, pedidas:[], fallas:[], activo:false, fin:false });
+  let deezerCorriendo = false;
+  async function correrDeezer() {
+    if (deezerCorriendo) return;
+    deezerCorriendo = true;
+    try { for (;;) {
+      const j = [...trabajos.values()].find(x => x.activo && x.pos < x.items.length);
+      if (!j) break;
+      const it = j.items[j.pos]; let r;
+      try { r = await deezerBajarExacta(it.a, it.t, () => j.activo); }
+      catch (e) { r = { code:502, obj:{ error:e.message } }; }
+      if (!j.activo) continue;
+      if (r && r.code < 300) j.pedidas.push({ k:it.k, n:String(r.nombre || (it.a + ' - ' + it.t)).slice(0, 300) });
+      else j.fallas.push({ k:it.k, t:it.t, motivo:String(r?.obj?.error || 'No se pudo pedir').slice(0, 180) });
+      j.pos++;
+      if (j.pos >= j.items.length) { j.activo = false; j.fin = true;
+        log(`Deezer lista ${j.lista}: pedidas ${j.pedidas.length} de ${j.items.length}; omitidas ${j.fallas.length}`) }
+      guardarDeezer();
+      await new Promise(ok => setTimeout(ok, 300));
+    } } finally { deezerCorriendo = false }
+  }
+  setTimeout(() => correrDeezer().catch(e => log('Deezer listas: ' + e.message)), 1000).unref();
 
   // Trabajos de Descargas que antes hacía la página paso a paso (y se cortaban al cerrar la app): ahora los hace el servidor.
   const FALLO = /Errored|Rejected|Failed|TimedOut|Cancelled|Aborted/;
@@ -188,6 +230,7 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
   async function atender(req, res, u) {
     const p = u.pathname, m = req.method;
     let mm; if ((mm = p.match(/^\/api\/buscartodas\/bajar\/([0-9a-f-]{36})$/)) && m === 'GET') { const x = lotes.get(mm[1]); return x ? enviarJson(res, 200, vistaLote(x)) : enviarJson(res, 404, { error: 'no existe' }) }
+    if (p === '/api/buscartodas/deezer' && m === 'GET') return enviarJson(res, 200, vistaDeezer(trabajos.get(String(u.searchParams.get('lista') || ''))));
     if (p === '/api/buscartodas/trabadas' && m === 'GET') return enviarJson(res, 200, { horas: TRABADA / 3600e3, minFallida: QUITAR_FALLIDA / 60e3, canceladas: Object.keys(canceladas) });
     if (p === '/api/buscartodas/estado' && m === 'GET') return enviarJson(res, 200, vista(String(u.searchParams.get('lista') || '')));
     if (m !== 'POST') return enviarJson(res, 405, { error: 'no permitido' });
@@ -203,6 +246,25 @@ module.exports = function ({ log, root, nuevaSlsk, p2pNueva, p2pRedes, enviarJso
       reintentar(u, files).catch(e => log('Reintentar álbum: ' + (e && e.message)));
       return enviarJson(res, 200, { n: files.length }); }
     const l = String(b.lista || '').slice(0, 60); if (!l) return enviarJson(res, 400, { error: 'falta la lista' });
+    if (p === '/api/buscartodas/deezer/detener') {
+      const j = trabajos.get(l);
+      if (j && j.activo) { j.activo = false; j.fin = true; guardarDeezer(); log('Deezer lista ' + l + ': detenida') }
+      return enviarJson(res, 200, vistaDeezer(j)); }
+    if (p === '/api/buscartodas/deezer') {
+      const raw = Array.isArray(b.canciones) ? b.canciones : [];
+      if (!raw.length || raw.length > MAX_CANCIONES) return enviarJson(res, 400, { error:'lista vacía o demasiado grande' });
+      const vistas = new Set(), items = raw.map(x => ({
+        k:String(x?.k || '').slice(0, 300), a:String(x?.a || '').trim().slice(0, 150), t:String(x?.t || '').trim().slice(0, 150)
+      })).filter(x => x.k && x.a && x.t && !vistas.has(x.k) && vistas.add(x.k));
+      if (!items.length) return enviarJson(res, 400, { error:'no hay canciones válidas' });
+      const previo = trabajos.get(l);
+      if (previo?.activo) return enviarJson(res, 200, vistaDeezer(previo));
+      const j = { id:crypto.randomUUID(), lista:l, items, pos:0, pedidas:[], fallas:[], activo:true, fin:false, t:Date.now() };
+      trabajos.set(l, j);
+      try { guardarDeezer() } catch (e) { trabajos.delete(l); return enviarJson(res, 500, { error:'No se pudo guardar el trabajo' }) }
+      log(`Deezer lista ${l}: empieza con ${items.length} canciones`);
+      correrDeezer().catch(e => log('Deezer listas: ' + e.message));
+      return enviarJson(res, 200, vistaDeezer(j)); }
     if (p === '/api/buscartodas/empezar') {
       const ya = T[l] && T[l].hechas || Object.create(null), vistas = new Set();
       const cola = (Array.isArray(b.canciones) ? b.canciones : []).slice(0, MAX_CANCIONES)

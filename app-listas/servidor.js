@@ -436,7 +436,7 @@ async function atender(req, res) {
   if (p === '/api/fallas' || p.startsWith('/api/fallas/')) return fallas.atender(req, res, u, { enviarJson, enviar });
   
   // Rutas para Deezer (DEBE IR ANTES DEL P2P GENÉRICO)
-  if (p.startsWith('/api/p2p/deezer/')) {
+  if (p.startsWith('/api/p2p/deezer/') && p !== '/api/p2p/deezer/busquedas') {
     const subPath = p.replace('/api/p2p/deezer/', '');
     
     if (subPath === 'buscar' && m === 'POST') {

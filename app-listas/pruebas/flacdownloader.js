@@ -55,9 +55,36 @@ test('deja la pista en la pantalla de formatos sin pulsar FLAC', async () => {
     browser: () => ({ isConnected: () => true }),
     newPage: async () => pagina
   }) };
-  assert.deepEqual(await abrir(pista, { chromium }), { manual: true, ...pista });
+  assert.deepEqual(await abrir(pista, { chromium }), { manual: true, preparado: true, ...pista });
   assert.deepEqual(acciones, [
     'visitar https://flacdownloader.com', 'buscar Alejo NENA', 'enviar busqueda',
     'abrir pista', 'pantalla /download', 'mostrar Chrome'
   ]);
+});
+
+
+test('varias versiones dejan la busqueda abierta para escoger a mano', async () => {
+  const acciones = [];
+  const enlace = () => ({
+    locator: () => ({ innerText: async () => 'Game of Thrones\\n40 Fingers\\nDescargar' }),
+    click: async () => acciones.push('abrir pista')
+  });
+  const pagina = {
+    goto: async () => {},
+    locator: selector => selector === 'body'
+      ? { innerText: async () => 'Resultados' }
+      : selector === 'a'
+        ? { filter: () => ({ first: () => ({ waitFor: async () => {} }), count: async () => 2, nth: () => enlace() }) }
+        : { first: () => ({ fill: async () => {} }) },
+    getByRole: () => ({ first: () => ({ click: async () => {} }) }),
+    bringToFront: async () => acciones.push('mostrar Chrome')
+  };
+  const chromium = { launchPersistentContext: async () => ({
+    browser: () => ({ isConnected: () => true }),
+    newPage: async () => pagina
+  }) };
+  assert.deepEqual(await abrir({ artista: '40 Fingers', titulo: 'Game of Thrones' }, { chromium }), {
+    manual: true, preparado: false, artista: '40 Fingers', titulo: 'Game of Thrones'
+  });
+  assert.deepEqual(acciones, ['mostrar Chrome']);
 });

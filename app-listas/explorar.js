@@ -3,7 +3,7 @@
 // No descarga nada: para bajar, la pagina usa la misma ruta de siempre (POST /api/v0/transfers/downloads/{u}) y con dos toques.
 'use strict';
 module.exports = ({ log, slskd, enviarJson }) => {
-  const AUDIO = /\.(flac|wav|mp3|m4a|aiff?|alac|ogg|opus|aac|ape|wv|wma)$/i;
+  const AUDIO = /\.(flac|wav)$/i;
   const LL = /^(flac|wav|aif|aiff|alac|ape|wv)$/;
   const RECORDAR = 15 * 60e3;   // la lista de un usuario se recuerda 15 minutos
   const ESPERA = 4 * 60e3;      // un usuario con muchisimos archivos puede tardar; mas de 4 minutos se da por fallido

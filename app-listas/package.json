@@ -2,11 +2,5 @@
   "name": "ticovibes-listas",
   "private": true,
   "version": "1.0.0",
-  "description": "Servidor de la pagina movil de TicoVibes",
-  "dependencies": {
-    "playwright-core": "1.66.1"
-  },
-  "scripts": {
-    "test:flac": "node --test pruebas/flacdownloader.js"
-  }
+  "description": "Servidor de la pagina movil de TicoVibes"
 }

@@ -6,6 +6,7 @@
 'use strict';
 const http = require('http'), crypto = require('crypto');
 const flacdownloader = require('./flacdownloader');
+const streamrip = require('./streamrip')();
 // Las conexiones con cada programa se reusan (antes se abria una nueva en cada pedido)
 const AGENTE = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 16, maxFreeSockets: 4 });
 
@@ -322,7 +323,7 @@ const flac = {
   },
   async descargar(r) { return flacdownloader.abrir({ artista: r._artista, titulo: r._titulo }) }
 };
-const REDES = { airdc, qbt, amule, prowlarr, flac };
+const REDES = { airdc, qbt, amule, prowlarr, flac, streamrip };
 
 /* ---------- cola de busquedas (una por red) ---------- */
 const busquedas = new Map();   // id -> {id, red, q, estado, res, msg, t, pos}
@@ -387,8 +388,8 @@ const descargadas = new Set();  // red|clave ya pedidas (para no pedir dos veces
 // Pedir la descarga de un resultado (la usa el boton de la pagina y "Bajar varias" del servidor). Solo lo que el usuario escogio.
 async function descargarRes(b, r) {
   const red = REDES[b.red], dk = red.id + '|' + r.k;
-  if (descargadas.has(dk)) return { code: 200, obj: { ok: true, repetida: true } };
-  try { const o2 = (await red.descargar(r)) || {}; if (!o2.manual) { descargadas.add(dk); if (descargadas.size > 5000) descargadas.delete(descargadas.values().next().value) } log(`${o2.manual ? 'Abierto en navegador' : o2.ya ? 'Ya estaba en' : 'Descarga pedida en'} ${red.programa}: ${r.n}`); return { code: 200, obj: { ok: true, ya: !!o2.ya, manual: !!o2.manual, preparado: !!o2.preparado } } }
+  if (red.id !== 'streamrip' && descargadas.has(dk)) return { code: 200, obj: { ok: true, repetida: true } };
+  try { const o2 = (await red.descargar(r)) || {}; if (!o2.manual && red.id !== 'streamrip') { descargadas.add(dk); if (descargadas.size > 5000) descargadas.delete(descargadas.values().next().value) } log(`${o2.manual ? 'Abierto en navegador' : o2.ya ? 'Ya estaba en' : 'Descarga pedida en'} ${red.programa}: ${r.n}`); return { code: 200, obj: { ok: true, ya: !!o2.ya, manual: !!o2.manual, preparado: !!o2.preparado } } }
   catch (e) { log(`Descarga en ${red.programa} fallo: ${e && e.message} (${r.n})`); return { code: 502, obj: { error: e instanceof ErrorRed ? e.message : 'no se pudo pedir la descarga' } } } }
 async function descargarPorId(sid, k) {
   const b = busquedas.get(String(sid || '')); if (!b) return { code: 404, obj: { error: 'esa busqueda ya no existe; busque de nuevo' } };
@@ -410,7 +411,7 @@ async function atender(req, res, u) {
     if (!red || !red.cancelar || !red.configurado()) return enviar(res, 400, { error: 'esa red no deja cancelar' });
     try { await red.cancelar(String(o.id || '')); log(`Descarga cancelada en ${red.programa}: ${String(o.n || o.id).slice(0, 200)}`); return enviar(res, 200, { ok: true }) }
     catch (e) { log(`Cancelar en ${red.programa} fallo: ${e && e.message}`); return enviar(res, e instanceof ErrorRed ? (e.code || 400) : 502, { error: e instanceof ErrorRed ? e.message : 'no se pudo cancelar' }) } }
-  if ((mm = p.match(/^\/api\/p2p\/(airdc|qbt|amule|prowlarr|flac)\/busquedas$/)) && m === 'POST') {
+  if ((mm = p.match(/^\/api\/p2p\/(airdc|qbt|amule|prowlarr|flac|streamrip)\/busquedas$/)) && m === 'POST') {
     const red = REDES[mm[1]]; if (!red.configurado()) return enviar(res, 409, { error: `Falta instalar ${red.programa} o guardar su clave` });
     const o = json(await leer(req, 16 * 1024)) || {}; const q = String(o.q || '').replace(/\s+/g, ' ').trim().slice(0, 150);
     if (!q) return enviar(res, 400, { error: 'busqueda vacia' });

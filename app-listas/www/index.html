@@ -986,7 +986,7 @@ function pintarDescargas(xs,pd){
   for(const [g,v] of grp)if(v.length<2)grp.delete(g);const hechos=new Set();
   const slsk=xs.map(x=>{const g=FALLO.test(x.state)&&carpetaDe(x);if(g&&grp.has(g)){if(hechos.has(g))return'';hechos.add(g);return htmlAlbFallo(g,grp.get(g),xs)}
     const k=IX.get(x);const mal=FALLO.test(x.state);
-    return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(mal&&TRAB.has(x.id)?`Falló: ${TRABH} h sin avanzar`:txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}${infoSlsk(x)}
+    return `<div class="res"><div class="t">${esc(x.filename.split(/[\\/]/).pop())}</div><div class="row"><span class="a" style="flex:1">de ${esc(x.username)} · ${x.red=='streamrip'&&!x.size?'Tamaño pendiente':mb(x.size||0)}</span><span class="badge ${/Succeeded/.test(x.state)?'ok':mal?'falta':'dl'}">${esc(mal&&TRAB.has(x.id)?`Falló: ${TRABH} h sin avanzar`:txEstado(x.state))}</span></div>${/InProgress/.test(x.state)?`<div class="bar"><i style="width:${x.percentComplete}%"></i></div>`:''}${infoSlsk(x)}
     ${mal?`<div class="row" style="margin-top:10px"><button data-re="${k}" style="flex:1">Reintentar</button><button data-otra="${k}" style="flex:1">Buscar otra</button></div>${botonSiguiente(cancionDe(x),'s'+k)}`:''}
     ${/Succeeded/.test(x.state)?`<div class="oirbtn"><button data-oir="s${k}">▶ Escuchar</button></div>`:''}
     ${!/Succeeded/.test(x.state)&&!mal&&x.id?botonCancelar('s|'+x.username+'|'+x.id,'s'+k):''}</div>`}).join('');
@@ -1309,7 +1309,7 @@ async function probarSiguiente(b){const cod=b.dataset.sig,t=cod[0],x=t=='s'?XFER
 /* ---------- otras redes: AirDC++ (Direct Connect), qBittorrent (Torrents) y aMule (eMule) ----------
    El servidor las pone en fila igual que Soulseek. Nada se descarga solo: hay que tocar Descargar dos veces. */
 let RED='todas', REDES=[], P2P=null; // siempre busca en todas las redes a la vez
-const NOMRED={todas:'Todas',slsk:'Soulseek',airdc:'DC++',qbt:'Torrents',amule:'eMule',prowlarr:'Prowlarr',flac:'FLAC Downloader'};
+const NOMRED={todas:'Todas',slsk:'Soulseek',airdc:'DC++',qbt:'Torrents',amule:'eMule',prowlarr:'Prowlarr',flac:'FLAC Downloader',streamrip:'Streamrip'};
 const TORR=r=>r=='qbt'||r=='prowlarr';
 const msgErr=e=>{try{return JSON.parse(e.message).error||''}catch(x){return ''}};
 async function cargarRedes(){try{REDES=arr(await api('/api/p2p/redes'))}catch(e){REDES=[]}pintarRedes()}
@@ -1411,7 +1411,7 @@ const slskRes=r=>Object.assign({},r,{red:'slsk',key:'slsk|'+r.u+'|'+r.fn,n:r.fn.
 function ordenRes(rs){const ls=rs.filter(r=>!r.carpeta&&r.len>0).map(r=>r.len).sort((a,b)=>a-b),lm=ls.length?ls[ls.length>>1]:0;
   for(const r of rs)if(!r.carpeta)r.lenRef=r.len>0?0:lm;
   const muerto=r=>TORR(r.red)&&!(r.fuentes>0);return rs.filter(r=>pasaCal(r)).sort((a,b)=>(muerto(a)-muerto(b))||porCalidad(a,b))}
-function fuentesDe(r){if(r.red=='flac')return 'navegador de Windows';if(r.red=='slsk')return r.libre||r.free?'libre':'cola '+(r.ql||0);if(TORR(r.red))return r.fuentes>0?`🌱 ${r.fuentes} semilla${r.fuentes==1?'':'s'}`:'sin semillas';return `${r.fuentes||0} fuente${r.fuentes==1?'':'s'}`}
+function fuentesDe(r){if(r.red=='streamrip')return 'catálogo autorizado';if(r.red=='flac')return 'navegador de Windows';if(r.red=='slsk')return r.libre||r.free?'libre':'cola '+(r.ql||0);if(TORR(r.red))return r.fuentes>0?`🌱 ${r.fuentes} semilla${r.fuentes==1?'':'s'}`:'sin semillas';return `${r.fuentes||0} fuente${r.fuentes==1?'':'s'}`}
 function estadoTodas(){if(!TODAS)return;const L=listaTodas().length;let sb=0;
   if(CAL=='b16'||CAL=='b24'){const c=CAL;CAL='ll';try{sb=sinBits(listaTodas())}finally{CAL=c}}
   $('#estadoBusq').textContent=`${L} resultado${L==1?'':'s'}${calTx()}${sb?` (y ${sb} FLAC/WAV que no dicen los bits: salen en «FLAC/WAV»)`:''} · `+Object.entries(TODAS.est).map(([r,e])=>`${NOMRED[r]||r}: ${e.txt=='listo'||e.n?e.n:''}${e.txt=='listo'?'':(e.n?' ':'')+e.txt}`).join(' · ')}
@@ -1422,6 +1422,7 @@ function calCorta(r){const b=bitsDe(r);if(r.carpeta)return (TORR(r.red)?'Torrent
 /* Al tocar un resultado se abren TODOS sus detalles */
 function detalle(r){const S=r.red=='slsk',T=TORR(r.red),fil=[];const add=(k,v)=>{if(v!==undefined&&v!==null&&v!=='')fil.push([k,v])};
   add('Nombre',r.n);add('Ruta completa',S?r.fn:'');add('Carpeta',r.dir);add('Red',NOMRED[r.red]||r.red);
+  if(r.red=='streamrip')add('Cómo descargar','El servidor procesa la pista autorizada. Revisá Descargas y usá Ordenar al terminar.');
   if(r.red=='flac')add('Cómo descargar','El botón abre la búsqueda en el navegador del servidor Windows. Allí elegís la pista y el formato FLAC; después usá Ordenar. Puede pedir verificación.');
   add('Usuario',S?r.u:'');add('Tipo',r.carpeta?(T?'Torrent (varios archivos)':'Carpeta completa'):'Archivo');
   add('Formato',(r.ext||'').toUpperCase()||(r.carpeta?'(según el nombre) '+(esFlac(r)?'FLAC/WAV':'otro'):''));
@@ -1466,7 +1467,7 @@ async function clicTodas(e){const bq=e.target.closest('button[data-quitarrech]')
   pintarRes();return true}
 async function traerP2PDL(){if(!REDES.some(r=>r.instalado))return[];try{const x=arr(await api('/api/p2p/descargas'));PT=Date.now();return x}catch(e){return[]}}
 const velTx=v=>v>=1048576?(v/1048576).toFixed(1)+' MB/s':Math.round(v/1024)+' KB/s', etaTx=s=>s>=3600?Math.floor(s/3600)+' h '+Math.round(s%3600/60)+' min':s>=60?Math.round(s/60)+' min':s+' s';
-function infoP2P(x){if(x.estado=='listo'||x.estado=='fallo')return'';const f=x.fuentes,p=[];let mal=false,av='';
+function infoP2P(x){if(x.red=='streamrip')return x.txt?`<div class="dinfo${x.estado=='fallo'?' mal':''}">${esc(x.txt)}</div>`:'';if(x.estado=='listo'||x.estado=='fallo')return'';const f=x.fuentes,p=[];let mal=false,av='';
   if(x.red=='qbt'){if(f)p.push(`🌱 ${f.conectadas} de ${f.total} semillas conectadas · ${f.pares} ${f.pares==1?"par":"pares"}`);
     if(x.txt=='queuedDL')av=x.puesto?`En espera en la cola de qBittorrent: puesto ${x.puesto}`:'En espera en la cola de qBittorrent';
     else if(x.txt=='metaDL')av='Buscando los datos del torrent';
@@ -1478,8 +1479,8 @@ function infoSlsk(x){if(/Succeeded/.test(x.state)||FALLO.test(x.state))return'';
   if(/Queued/.test(x.state))return `<div class="dinfo">${x.puesto?`Puesto ${x.puesto} en la cola de ${esc(x.username)} (Soulseek no dice cuántos hay en total)`:`En la cola de ${esc(x.username)}: todavía no dice el puesto`}</div>`;
   return x.vel>0?`<div class="dinfo">${esc(velTx(x.vel))}</div>`:''}
 function htmlP2PDL(pd){if(!pd.length)return'';const oir=x=>x.estado=='listo'?`<div class="oirbtn"><button data-oir="p${PDL.indexOf(x)}">▶ Escuchar</button></div>`:'';const TX={listo:'Listo',fallo:'Falló',bajando:'Bajando',cola:'En cola'};
-  const canc=x=>x.estado!='listo'&&x.id&&['airdc','qbt','amule'].includes(x.red)?botonCancelar('p|'+x.red+'|'+x.id,'p'+PDL.indexOf(x)):'';
-  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${x.estado=='bajando'&&x.pct<100?x.pct+'% de ':''}${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}${infoP2P(x)}${x.estado=='fallo'||sinFuentes(x)?botonSiguiente(cancionP2P(x),'p'+PDL.indexOf(x)):''}${oir(x)}${canc(x)}</div>`).join('')}
+  const canc=x=>x.estado!='listo'&&x.id&&['airdc','qbt','amule','streamrip'].includes(x.red)?botonCancelar('p|'+x.red+'|'+x.id,'p'+PDL.indexOf(x)):'';
+  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${x.red!='streamrip'&&x.estado=='bajando'&&x.pct<100?x.pct+'% de ':''}${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}${infoP2P(x)}${x.estado=='fallo'||sinFuentes(x)?botonSiguiente(cancionP2P(x),'p'+PDL.indexOf(x)):''}${oir(x)}${canc(x)}</div>`).join('')}
 setInterval(()=>{if($('#s-buscar').classList.contains('on')||$('#s-desc').classList.contains('on'))cargarRedes()},60000);
 
 /* ---------- Explorar los archivos de un usuario de Soulseek ----------

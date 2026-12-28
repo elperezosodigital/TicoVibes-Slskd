@@ -1,0 +1,38 @@
+; Copia de la configuración del servidor, sin credenciales.
+[DEFAULT]
+
+[mpd]
+host = localhost
+port = 6600
+music_dir =
+use_mpd = False
+
+[download_dirs]
+base = C:\Downloads\Deezer
+songs = C:\Downloads\Deezer\songs
+albums = C:\Downloads\Deezer\albums
+zips = C:\Downloads\Deezer\zips
+playlists = C:\Downloads\Deezer\playlists
+youtubedl = C:\Downloads\Deezer\youtubedl
+
+[debug]
+level = INFO
+
+[http]
+host = 127.0.0.1
+port = 5000
+api_root = /api/v0
+static_root = /static
+
+[proxy]
+server =
+
+[threadpool]
+workers = 4
+
+[deezer]
+cookie_arl =
+quality = flac
+
+[youtubedl]
+command = C:\Windows\System32\config\systemprofile\AppData\Roaming\Python\Python313\Scripts\yt-dlp.exe

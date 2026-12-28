@@ -49,6 +49,8 @@ logRotar();
 fallas = require('./fallas')({ root: ROOT, log });
 // Otras redes (AirDC++, qBittorrent, aMule): todo vive en p2p.js, bajo /api/p2p/
 const p2p = require('./p2p')({ log });
+// Integracion con Deezer downloader (usa http nativo)
+const deezerApi = require('./deezer-api');
 // Ordenar descargas (como la skill ordenar-descargas-ticovibes): todo vive en ordenar.js, bajo /api/ordenar/
 // La biblioteca de musica de Ordenar: la de TicoVibes (libraries.json), la misma que lee Listas
 const ordenar = require('./ordenar')({ log, carpetas: p2p.carpetas, bibliotecas: () => carpetasMusica(), listas: LISTAS });
@@ -432,7 +434,42 @@ async function atender(req, res) {
   if (m !== 'GET' && m !== 'HEAD' && origenAjeno(req)) { log(`Pedido rechazado: ${m} ${p.slice(0, 80)} venia de otra pagina (${String(req.headers.origin).slice(0, 80)})`); return enviarJson(res, 403, { error: 'ese pedido no viene de TicoVibes Listas' }) }
   let mm;
   if (p === '/api/fallas' || p.startsWith('/api/fallas/')) return fallas.atender(req, res, u, { enviarJson, enviar });
+  
+  // Rutas para Deezer (DEBE IR ANTES DEL P2P GENÉRICO)
+  if (p.startsWith('/api/p2p/deezer/')) {
+    const subPath = p.replace('/api/p2p/deezer/', '');
+    
+    if (subPath === 'buscar' && m === 'POST') {
+      const body = json(await leerCuerpo(req, 64 * 1024)) || {};
+      try {
+        const results = await deezerApi.searchDeezer(body.query);
+        return enviarJson(res, 200, { results, source: 'Deezer' });
+      } catch (e) {
+        return enviarJson(res, 500, { error: e.message });
+      }
+    }
+    
+    if (subPath === 'descargar' && m === 'POST') {
+      const body = json(await leerCuerpo(req, 64 * 1024)) || {};
+      try {
+        const result = await deezerApi.downloadItem(body.itemId, body.type);
+        return enviarJson(res, 200, result);
+      } catch (e) {
+        return enviarJson(res, 500, { error: e.message });
+      }
+    }
+
+    if (subPath === 'servicio' && m === 'GET') {
+      const available = await deezerApi.isServiceAvailable();
+      return enviarJson(res, 200, { available, host: '127.0.0.1', port: 5000 });
+    }
+    
+    return enviarJson(res, 404, { error: 'ruta deezer no encontrada' });
+  }
+
+  // ESTA LÍNEA DEBE QUEDAR DESPUÉS
   if (p.startsWith('/api/p2p/')) return p2p.atender(req, res, u);
+  
   if (p.startsWith('/api/ordenar/')) return ordenar.atender(req, res, u);
   if (p.startsWith('/api/cine/')) return cine.atender(req, res, u);
   if (p.startsWith('/api/buscartodas/')) return buscartodas.atender(req, res, u);
@@ -451,16 +488,13 @@ async function atender(req, res) {
     return enviarJson(res, r.code, r.obj, r.code === 429 ? { 'Retry-After': '5' } : null); }
   if ((mm = p.match(/^\/api\/v0\/searches\/([0-9a-fA-F-]{36})(\/responses)?$/)) && m === 'GET') {
     const r = noJson(await estadoBusqueda(mm[1], !!mm[2])); return enviar(res, r.code, JT, r.bytes); }
-  // Estado de slskd (conectado a Soulseek, sesion iniciada): solo lectura, para el panel del engranaje
   if (p === '/api/v0/server' && m === 'GET') { const r = noJson(await slskd('GET', '/api/v0/server')); return enviar(res, r.code, JT, r.bytes) }
   if (p === '/api/v0/transfers/downloads' && m === 'GET') { const r = await descargasPagina(), tiene = req.headers['if-none-match'];
     const c = r.etag && tiene && tiene !== r.etag && req.headers['x-cambios'] === '1' ? descargasCambios(tiene) : null;
-    // Los "cambios" nunca se guardan en el navegador (no-store) y llevan la marca nueva en X-Marca, no en ETag
     return c ? enviar(res, 200, JT, c, { 'X-Marca': r.etag, 'X-Sin-Marca': '1' }) : enviar(res, r.code, JT, r.bytes, r.etag ? { ETag: r.etag } : null) }
   if (/^\/api\/v0\/transfers\/downloads\/[^/]+$/.test(p) && m === 'POST') {
     const b = await leerCuerpo(req, 256 * 1024); const r = await slskd('POST', p, b); return enviar(res, r.code, JT, r.bytes) }
   if (/^\/api\/v0\/transfers\/downloads\/[^/]+\/[0-9a-fA-F-]{36}$/.test(p) && m === 'DELETE') {
-    // Quitar de la lista una descarga fallida para poder pedirla de nuevo (no borra archivos)
     const r = await slskd('DELETE', p + '?remove=true'); return enviar(res, r.code, JT, r.bytes) }
   if (p === '/lib' && m === 'GET') { const b = await biblioteca(u.searchParams.get('nuevo') === '1'); return enviar(res, 200, JT, b, { ETag: libEtag }) }
   if (p === '/listas' && m === 'GET') {

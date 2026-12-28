@@ -313,6 +313,20 @@ const prowlarr = {
 const deezerApi = require('./deezer-api');
 const tareasDeezer = new Map();
 let archivoDeezer = '';
+let configDeezer = '';
+function cancionesDeezerDir() {
+  if (!configDeezer) return '';
+  let ini; try { ini = fs.readFileSync(configDeezer, 'utf8') } catch { return '' }
+  let seccion = '';
+  for (const linea of ini.split(/\r?\n/)) {
+    const encabezado = linea.match(/^\s*\[([^\]]+)\]/);
+    if (encabezado) { seccion = encabezado[1].toLowerCase(); continue }
+    if (seccion !== 'download_dirs') continue;
+    const clave = linea.match(/^\s*songs\s*=/i);
+    if (clave) return linea.slice(linea.indexOf('=') + 1).trim();
+  }
+  return '';
+}
 function guardarTareasDeezer() {
   if (!archivoDeezer) return;
   try { const tmp = archivoDeezer + '.tmp'; fs.writeFileSync(tmp, JSON.stringify([...tareasDeezer.values()]));
@@ -360,6 +374,7 @@ const deezer = {
     if (datos?.error) throw new ErrorRed('Deezer no pudo completar la búsqueda', 502);
     b.res = resultadosDeezer(datos);
   },
+  async carpetas() { const dir = cancionesDeezerDir(); return { listas: dir ? [dir] : [], temp: [] } },
   async descargar(r) {
     const resultado = await deezerApi.downloadItem(r._idDeezer, r._tipoDeezer);
     if (!resultado || typeof resultado !== 'object' || !Object.keys(resultado).length ||
@@ -377,18 +392,44 @@ const deezer = {
     let cola;
     try { cola = new Map((await deezerApi.getDownloadQueue()).map(x => [x.id, x])) } catch { cola = null }
     let cambio = false;
-    for (const t of tareasDeezer.values()) {
-      const x = cola?.get(t.id); if (!x) continue;
-      const estado = x.status === 'completed' ? 'listo' : x.status === 'error' ? 'fallo'
+    if (cola) for (const t of tareasDeezer.values()) {
+      const x = cola.get(t.id);
+      // La cola del servicio vive en memoria: al reiniciar, una tarea ausente ya no está bajando.
+      const estado = !x ? (Date.now() - t.desde > 15000 && ['cola','bajando'].includes(t.estado) ? 'fallo' : t.estado)
+        : x.status === 'completed' ? 'listo' : x.status === 'error' ? 'fallo'
         : x.status === 'downloading' ? 'bajando' : 'cola';
-      if (t.estado !== estado || t.pct !== x.progress) { t.estado = estado; t.pct = x.progress; cambio = true }
+      const pct = x ? x.progress : t.pct;
+      const motivo = x?.reason || (!x && estado === 'fallo' ? 'La cola de Deezer se reinició' : t.motivo);
+      if (t.estado !== estado || t.pct !== pct || t.motivo !== motivo) {
+        t.estado = estado; t.pct = pct; t.motivo = motivo; cambio = true;
+      }
       if (estado === 'fallo') descargadas.delete('deezer|' + t.k);
     }
     if (cambio) guardarTareasDeezer();
     const recientes = new Map();
     for (const t of tareasDeezer.values()) recientes.set(t.k, t);
-    return [...recientes.values()].map(t => ({ id:t.id, red:'deezer', n:t.n, estado:t.estado,
-      pct:t.pct, size:0, desde:t.desde }));
+    const salida = [...recientes.values()].map(t => ({ id:t.id, red:'deezer', n:t.n, estado:t.estado,
+      pct:t.pct, size:0, desde:t.desde, motivo:t.motivo }));
+    // Los archivos terminados siguen visibles aunque el servicio haya vaciado su historial.
+    const dir = cancionesDeezerDir();
+    if (dir) try {
+      const nombres = new Set(salida.filter(x => x.estado === 'listo').map(x => x.n.toLowerCase()));
+      for (const f of fs.readdirSync(dir, { withFileTypes:true })) {
+        if (!f.isFile() || !/\.(flac|wav)$/i.test(f.name)) continue;
+        const ruta = path.join(dir, f.name), cab = Buffer.alloc(12);
+        let fd; try { fd = fs.openSync(ruta, 'r'); fs.readSync(fd, cab, 0, 12, 0) }
+        catch { continue } finally { if (fd !== undefined) fs.closeSync(fd) }
+        const valido = /\.flac$/i.test(f.name) ? cab.toString('ascii',0,4) === 'fLaC'
+          : cab.toString('ascii',0,4) === 'RIFF' && cab.toString('ascii',8,12) === 'WAVE';
+        if (!valido) continue;
+        const n = f.name.replace(/\.(flac|wav)$/i, '');
+        if (nombres.has(n.toLowerCase())) continue;
+        const st = fs.statSync(ruta);
+        salida.push({ id:'archivo:'+f.name, red:'deezer', n, estado:'listo', pct:100,
+          size:st.size, desde:st.mtimeMs });
+      }
+    } catch (e) { log('Deezer: no se pudo listar la carpeta de canciones (' + e.message + ')') }
+    return salida;
   }
 };
 const REDES = { airdc, qbt, amule, prowlarr, deezer };
@@ -540,6 +581,7 @@ module.exports = function (opciones) {
   if (opciones && opciones.log) log = opciones.log;
   if (opciones && opciones.root) {
     archivoDeezer = path.join(opciones.root, 'deezer-tareas.json');
+    configDeezer = process.env.TV_DEEZER_CONFIG || path.resolve(opciones.root, '..', 'deezer', 'config.ini');
     try { for (const t of JSON.parse(fs.readFileSync(archivoDeezer, 'utf8')) || []) {
       if (!t || !t.id || !t.k || !t.n) continue;
       tareasDeezer.set(String(t.id), t); if (t.estado !== 'fallo') descargadas.add('deezer|' + t.k);

@@ -1136,7 +1136,17 @@ let AUTO=null;
 async function estadoAuto(){const lista=LISTA;if(!lista)return;
   try{const v=await api('/api/buscartodas/deezer?lista='+encodeURIComponent(lista));if(LISTA!==lista)return;
     v.lista=lista;const anterior=AUTO;AUTO=v;
-    let cambio=false;for(const p of v.pedidas||[]){if(!MINE[p.k]){MINE[p.k]={red:'deezer',n:p.n};cambio=true}}
+    // "Pedida" solo significa que el servicio aceptó la solicitud. Conciliar con la cola
+    // y los archivos reales antes de contarla como descarga en curso o terminada.
+    const actuales=arr(await api('/api/p2p/descargas')).filter(x=>x.red=='deezer');
+    PDL=arr(PDL).filter(x=>x.red!='deezer').concat(actuales);PT=Date.now();
+    let cambio=false;
+    for(const p of v.pedidas||[]){
+      const x=actuales.find(x=>x.estado!='fallo'&&nn(x.n)==nn(p.n));
+      const m=MINE[p.k];
+      if(x){if(!m||m.red!='deezer'){MINE[p.k]={red:'deezer',n:x.n};cambio=true}}
+      else if(m?.red=='deezer'){delete MINE[p.k];cambio=true}
+    }
     if(cambio)store('tv-mine',MINE);
     if(anterior?.activo&&!v.activo)toast('Deezer: '+v.pedidas.length+' pedidas · '+v.fallas.length+' omitidas');
     pintarLista()}catch(e){}}
@@ -1207,7 +1217,8 @@ function accionesHTML(){if(!LIST.length)return'';const cand=LIST.map((s,i)=>i).f
   if(varias)h+='<button id="btVarias">Bajar varias</button>';
   if(AUTO?.activo&&AUTO.lista===LISTA)h+=`<button id="btAuto">Deezer: ${AUTO.pos} de ${AUTO.total} · Detener</button>`;
   else h+='<button id="btAuto">⬇ Deezer: bajar toda la lista</button>';
-  const resumen=AUTO?.lista===LISTA&&AUTO.fin?`<div class="hint">Deezer: ${AUTO.pedidas.length} pedidas · ${AUTO.fallas.length} omitidas.</div>`:'';
+  const dz=PDL.filter(x=>x.red=='deezer'), archivos=dz.filter(x=>x.estado=='listo').length, enCurso=dz.filter(x=>x.estado=='cola'||x.estado=='bajando').length;
+  const resumen=AUTO?.lista===LISTA&&AUTO.fin?`<div class="hint">Deezer: ${archivos} archivos visibles · ${enCurso} en proceso · ${AUTO.pedidas.length} solicitudes · ${AUTO.fallas.length} omitidas.</div>`:'';
   const fallas=AUTO?.lista===LISTA&&AUTO.fallas?.length?`<details class="hint"><summary>Ver omitidas (${AUTO.fallas.length})</summary>${AUTO.fallas.map(x=>`<div>${esc(x.t)}: ${esc(x.motivo)}</div>`).join('')}</details>`:'';
   return `<div class="acciones">${h}</div>${resumen}${fallas}`}
 $('#stats').addEventListener('click',e=>{
@@ -1492,7 +1503,7 @@ async function clicTodas(e){const bq=e.target.closest('button[data-quitarrech]')
   pintarRes();return true}
 async function traerP2PDL(){if(!REDES.some(r=>r.instalado))return[];try{const x=arr(await api('/api/p2p/descargas'));PT=Date.now();return x}catch(e){return[]}}
 const velTx=v=>v>=1048576?(v/1048576).toFixed(1)+' MB/s':Math.round(v/1024)+' KB/s', etaTx=s=>s>=3600?Math.floor(s/3600)+' h '+Math.round(s%3600/60)+' min':s>=60?Math.round(s/60)+' min':s+' s';
-function infoP2P(x){if(x.estado=='listo'||x.estado=='fallo')return'';const f=x.fuentes,p=[];let mal=false,av='';
+function infoP2P(x){if(x.estado=='fallo'&&x.red=='deezer'&&x.motivo)return `<div class="dinfo mal">${esc(x.motivo)}</div>`;if(x.estado=='listo'||x.estado=='fallo')return'';const f=x.fuentes,p=[];let mal=false,av='';
   if(x.red=='qbt'){if(f)p.push(`🌱 ${f.conectadas} de ${f.total} semillas conectadas · ${f.pares} ${f.pares==1?"par":"pares"}`);
     if(x.txt=='queuedDL')av=x.puesto?`En espera en la cola de qBittorrent: puesto ${x.puesto}`:'En espera en la cola de qBittorrent';
     else if(x.txt=='metaDL')av='Buscando los datos del torrent';
@@ -1505,7 +1516,7 @@ function infoSlsk(x){if(/Succeeded/.test(x.state)||FALLO.test(x.state))return'';
   return x.vel>0?`<div class="dinfo">${esc(velTx(x.vel))}</div>`:''}
 function htmlP2PDL(pd){if(!pd.length)return'';const oir=x=>x.estado=='listo'?`<div class="oirbtn"><button data-oir="p${PDL.indexOf(x)}">▶ Escuchar</button></div>`:'';const TX={listo:'Listo',fallo:'Falló',bajando:'Bajando',cola:'En cola'};
   const canc=x=>x.estado!='listo'&&x.id&&['airdc','qbt','amule'].includes(x.red)?botonCancelar('p|'+x.red+'|'+x.id,'p'+PDL.indexOf(x)):'';
-  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)}${x.size?' · '+(x.estado=='bajando'&&x.pct<100?x.pct+'% de ':'')+mb(x.size):''}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}${infoP2P(x)}${x.estado=='fallo'||sinFuentes(x)?botonSiguiente(cancionP2P(x),'p'+PDL.indexOf(x)):''}${oir(x)}${canc(x)}</div>`).join('')}
+  return '<div class="sub">Otras redes</div>'+(pd.some(x=>x.red=='deezer')?'<div class="hint">Archivos de Deezer: C:\\Downloads\\Deezer\\songs. Ordenar los pasa a la biblioteca.</div>':'')+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)}${x.size?' · '+(x.estado=='bajando'&&x.pct<100?x.pct+'% de ':'')+mb(x.size):''}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}${infoP2P(x)}${x.estado=='fallo'||sinFuentes(x)?botonSiguiente(cancionP2P(x),'p'+PDL.indexOf(x)):''}${oir(x)}${canc(x)}</div>`).join('')}
 setInterval(()=>{if($('#s-buscar').classList.contains('on')||$('#s-desc').classList.contains('on'))cargarRedes()},60000);
 
 /* ---------- Explorar los archivos de un usuario de Soulseek ----------

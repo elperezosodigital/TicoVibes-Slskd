@@ -46,11 +46,17 @@ function deezerRequest(method, path, body) {
 
 async function searchDeezer(query) {
   try {
-    const res = await deezerRequest('GET', `/api/search?q=${encodeURIComponent(query)}`);
-    return res.data || [];
+    const grupos = await Promise.all(['track', 'album'].map(async type => {
+      const res = await deezerRequest('POST', '/search', { type, query });
+      if (res.statusCode !== 200 || !Array.isArray(res.data)) {
+        throw new Error('Respuesta de búsqueda de Deezer no válida (HTTP ' + res.statusCode + ')');
+      }
+      return res.data.map(item => ({ ...item, type, title: item.title || item.album }));
+    }));
+    return grupos.flat();
   } catch (e) {
     console.error('[Deezer API] Fallo en búsqueda:', e.message);
-    return [];
+    throw e;
   }
 }
 

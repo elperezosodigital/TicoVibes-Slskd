@@ -1319,7 +1319,7 @@ async function buscarDeezerVA(v){
   try{for(const k of v.orden){
     if(VA!==v||v.modo!='deezer')break;
     const i=LIST.findIndex(s=>keyOf(s)==k);if(i<0||!candidata(i))continue;
-    let o=OPEN[i];if(o?.res?.some(r=>r.red=='deezer')||v.deezerIntentados.has(k))continue;
+    let o=OPEN[i];if(o?.res?.some(r=>r.red=='deezer'&&esFlac(r))||v.deezerIntentados.has(k))continue;
     if(!o)o=OPEN[i]={res:[],slsk:[],p2p:{},ok:{},sFin:true,done:false};
     let id=o.p2p?.deezer?.fin?null:o.p2p?.deezer?.id;
     if(!id)for(let intento=0;intento<12&&VA===v&&v.modo=='deezer';intento++){

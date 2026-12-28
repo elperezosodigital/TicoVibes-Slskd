@@ -569,7 +569,7 @@ function estado(s){
 let LISTAS=[],LISTA='';
 async function cargarListas(){LISTAS=arr(await api('/listas'));const prev=store('tv-lista');
   LISTA=prev&&LISTAS.includes(prev)?prev:(LISTAS[0]||''); await abrirLista()}
-async function abrirLista(){BT=null;for(const k in OPEN)delete OPEN[k];const n=LISTA;store('tv-lista',n);LIST=n?arr(await api('/listas/'+encodeURIComponent(n))):[];pintarLista();retomarLupas();estadoBT()}
+async function abrirLista(){BT=null;AUTO=null;for(const k in OPEN)delete OPEN[k];const n=LISTA;store('tv-lista',n);LIST=n?arr(await api('/listas/'+encodeURIComponent(n))):[];pintarLista();retomarLupas();estadoBT();estadoAuto()}
 function pintarLista(){
   const q=norm($('#filtro').value); let c={ok:0,falta:0,dl:0,ord:0}; const rows=[];
   for(let i=0;i<LIST.length;i++){const s=LIST[i];const [cl0,tx]=estado(s);const k=keyOf(s);
@@ -1132,6 +1132,24 @@ function opciones(i,cal=CAL){const o=OPEN[i];if(!o)return[];const k=keyOf(LIST[i
    había lupas verdes que no salían en Bajar varias (Hernán, 12 dic). */
 const lista4=i=>candidata(i)&&!!OPEN[i]&&opciones(i).length>0;
 const lista4VA=i=>candidata(i)&&!!OPEN[i]&&opciones(i,'ll').length>0;
+let AUTO=null;
+async function estadoAuto(){const lista=LISTA;if(!lista)return;
+  try{const v=await api('/api/buscartodas/deezer?lista='+encodeURIComponent(lista));if(LISTA!==lista)return;
+    v.lista=lista;const anterior=AUTO;AUTO=v;
+    let cambio=false;for(const p of v.pedidas||[]){if(!MINE[p.k]){MINE[p.k]={red:'deezer',n:p.n};cambio=true}}
+    if(cambio)store('tv-mine',MINE);
+    if(anterior?.activo&&!v.activo)toast('Deezer: '+v.pedidas.length+' pedidas · '+v.fallas.length+' omitidas');
+    pintarLista()}catch(e){}}
+async function empezarAuto(){const lista=LISTA;if(!lista||!LIST.length)return;
+  const canciones=LIST.map(s=>({k:keyOf(s),a:s.a,t:s.t}));
+  try{const v=await api('/api/buscartodas/deezer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lista,canciones})});
+    if(LISTA!==lista)return;v.lista=lista;AUTO=v;pintarLista();toast('Deezer está procesando toda la lista en el servidor')}
+  catch(e){toast(msgErr(e)||'No se pudo empezar en Deezer')}}
+async function detenerAuto(){const lista=LISTA;try{const v=await api('/api/buscartodas/deezer/detener',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lista})});
+    if(LISTA!==lista)return;v.lista=lista;AUTO=v;pintarLista();toast('Proceso de Deezer detenido')}
+  catch(e){toast(msgErr(e)||'No se pudo detener')}}
+setInterval(()=>{if(!document.hidden&&LISTA&&AUTO?.activo)estadoAuto()},4000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&LISTA)estadoAuto()});
 const slskPend=i=>{const o=OPEN[i];return !!o&&!(o.done||o.slDone)};
 const avisoSlsk=i=>slskPend(i)?'<div class="dinfo">Soulseek todavía buscando: puede aparecer una mejor</div>':'';
 
@@ -1187,11 +1205,16 @@ function accionesHTML(){if(!LIST.length)return'';const cand=LIST.map((s,i)=>i).f
   else if(sin)h+=`<button id="btTodas">🔎 Buscar las ${sin} que faltan</button>`;
   if(listas)h+=`<button class="pri" id="btRepaso">Repasar ${listas}</button>`;
   if(varias)h+='<button id="btVarias">Bajar varias</button>';
-  return h?`<div class="acciones">${h}</div>`:''}
+  if(AUTO?.activo&&AUTO.lista===LISTA)h+=`<button id="btAuto">Deezer: ${AUTO.pos} de ${AUTO.total} · Detener</button>`;
+  else h+='<button id="btAuto">⬇ Deezer: bajar toda la lista</button>';
+  const resumen=AUTO?.lista===LISTA&&AUTO.fin?`<div class="hint">Deezer: ${AUTO.pedidas.length} pedidas · ${AUTO.fallas.length} omitidas.</div>`:'';
+  const fallas=AUTO?.lista===LISTA&&AUTO.fallas?.length?`<details class="hint"><summary>Ver omitidas (${AUTO.fallas.length})</summary>${AUTO.fallas.map(x=>`<div>${esc(x.t)}: ${esc(x.motivo)}</div>`).join('')}</details>`:'';
+  return `<div class="acciones">${h}</div>${resumen}${fallas}`}
 $('#stats').addEventListener('click',e=>{
   if(e.target.closest('#btTodas')){if(BT&&BT.activa&&BT.lista===LISTA)detenerBT();else empezarBT();return}
   if(e.target.closest('#btRepaso')){abrirRepaso();return}
-  if(e.target.closest('#btVarias')){abrirVarias();return}});
+  if(e.target.closest('#btVarias')){abrirVarias();return}
+  if(e.target.closest('#btAuto')){if(AUTO?.activo&&AUTO.lista===LISTA)detenerAuto();else empezarAuto();return}});
 
 /* --- Repaso rápido: una canción a la vez con la mejor ya escogida. Bajar (dos toques), Ver otras o Saltar --- */
 let RP=null;
@@ -1482,7 +1505,7 @@ function infoSlsk(x){if(/Succeeded/.test(x.state)||FALLO.test(x.state))return'';
   return x.vel>0?`<div class="dinfo">${esc(velTx(x.vel))}</div>`:''}
 function htmlP2PDL(pd){if(!pd.length)return'';const oir=x=>x.estado=='listo'?`<div class="oirbtn"><button data-oir="p${PDL.indexOf(x)}">▶ Escuchar</button></div>`:'';const TX={listo:'Listo',fallo:'Falló',bajando:'Bajando',cola:'En cola'};
   const canc=x=>x.estado!='listo'&&x.id&&['airdc','qbt','amule'].includes(x.red)?botonCancelar('p|'+x.red+'|'+x.id,'p'+PDL.indexOf(x)):'';
-  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)} · ${x.estado=='bajando'&&x.pct<100?x.pct+'% de ':''}${mb(x.size||0)}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}${infoP2P(x)}${x.estado=='fallo'||sinFuentes(x)?botonSiguiente(cancionP2P(x),'p'+PDL.indexOf(x)):''}${oir(x)}${canc(x)}</div>`).join('')}
+  return '<div class="sub">Otras redes</div>'+[...pd].reverse().map(x=>`<div class="res"><div class="t">${esc(x.n)}</div><div class="row"><span class="a" style="flex:1">${esc(NOMRED[x.red]||x.red)}${x.size?' · '+(x.estado=='bajando'&&x.pct<100?x.pct+'% de ':'')+mb(x.size):''}</span><span class="badge ${x.estado=='listo'?'ok':x.estado=='fallo'?'falta':'dl'}">${esc(TX[x.estado]||x.estado)}</span></div>${x.estado=='bajando'||(x.pct>0&&x.pct<100)?`<div class="bar"><i style="width:${x.pct}%"></i></div>`:''}${infoP2P(x)}${x.estado=='fallo'||sinFuentes(x)?botonSiguiente(cancionP2P(x),'p'+PDL.indexOf(x)):''}${oir(x)}${canc(x)}</div>`).join('')}
 setInterval(()=>{if($('#s-buscar').classList.contains('on')||$('#s-desc').classList.contains('on'))cargarRedes()},60000);
 
 /* ---------- Explorar los archivos de un usuario de Soulseek ----------

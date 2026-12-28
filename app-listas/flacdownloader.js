@@ -79,7 +79,8 @@ async function abrir(resultado, { chromium } = {}) {
         if (coincide(texto, pista)) { candidatos.push(enlace); break }
       }
     }
-    if (candidatos.length !== 1) {
+    if (!candidatos.length) throw new Error('La pista exacta no aparece en FLAC Downloader');
+    if (candidatos.length > 1) {
       // Si hay varias versiones, la busqueda ya esta abierta en Chrome.
       // No elegimos una pista distinta ni informamos una descarga fallida.
       await pagina.bringToFront();

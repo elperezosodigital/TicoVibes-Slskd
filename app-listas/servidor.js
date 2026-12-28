@@ -48,7 +48,7 @@ function logRotar() { fs.stat(LOG, (e, st) => { if (!e && st.size > 5 * 1048576)
 logRotar();
 fallas = require('./fallas')({ root: ROOT, log });
 // Otras redes (AirDC++, qBittorrent, aMule): todo vive en p2p.js, bajo /api/p2p/
-const p2p = require('./p2p')({ log });
+const p2p = require('./p2p')({ log, root: ROOT });
 // Integracion con Deezer downloader (usa http nativo)
 const deezerApi = require('./deezer-api');
 // Ordenar descargas (como la skill ordenar-descargas-ticovibes): todo vive en ordenar.js, bajo /api/ordenar/
@@ -243,7 +243,7 @@ const buscartodas = require('./buscartodas')({ log, root: ROOT, nuevaSlsk: (id, 
     const lista = files.map(f => ({ filename: String(f && f.filename || ''), size: +(f && f.size) || 0 })).filter(f => f.filename);
     const r = await slskd('POST', '/api/v0/transfers/downloads/' + encodeURIComponent(usuario), Buffer.from(JSON.stringify(lista)));
     if (r.code < 300) log(`Descarga pedida en Soulseek: ${lista[0].filename.split(/[\\/]/).pop()}${lista.length > 1 ? ` (+${lista.length - 1})` : ''}`); return r; },
-  p2pBajar: (sid, k) => p2p.descargarPorId(sid, k), slskd, p2pDescargas: () => p2p.descargasTodas(), p2pCancelar: (red, id) => p2p.cancelar(red, id) });
+  p2pBajar: (sid, k) => p2p.descargarPorId(sid, k), deezerBajarExacta: (a, t, seguir) => p2p.descargarDeezerExacta(a, t, seguir), slskd, p2pDescargas: () => p2p.descargasTodas(), p2pCancelar: (red, id) => p2p.cancelar(red, id) });
 escuchar.usarQuitarSlsk(buscartodas.quitarSlsk); // apartar (No era esta) quita la descarga de Soulseek en el server
 const explorar = require('./explorar')({ log, slskd, enviarJson: (...a) => enviarJson(...a) });
 

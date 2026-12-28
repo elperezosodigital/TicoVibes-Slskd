@@ -1248,7 +1248,7 @@ function resumenRes(r){const rj=rechDe(r),ya=!rj&&yaBajado(r);
 function pintarVarias(){const el=$('#vaCuerpo');if(!VA){el.innerHTML='';return}
   if(!VA.ocupado)for(let i=0;i<LIST.length;i++){const k=keyOf(LIST[i]);if(lista4(i)&&!VA.orden.includes(k))VA.orden.push(k)} // las que el server va encontrando
   const marcables=VA.orden.filter(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);return i>=0&&lista4(i)&&opcionVA(i)}),todas=marcables.length>0&&marcables.every(k=>VA.marc.has(k));
-  for(const k of VA.marc)if(!marcables.includes(k))VA.marc.delete(k);
+  for(const k of VA.marc)if(!marcables.includes(k)){VA.marc.delete(k);VA.conf=false}
   const filas=VA.orden.map(k=>{const i=LIST.findIndex(s=>keyOf(s)==k);if(i<0)return'';const s=LIST[i];
     if(!lista4(i)){return VA.hechas||VA.fallas?`<div class="fila var" style="opacity:.55"><div class="vchk on">✓</div><div class="tx"><div class="t">${esc(s.t)} — ${esc(s.a)}</div><div class="a">${MINE[k]?'Pedida':'Ya no tiene resultados para ofrecer'}</div></div></div>`:''}
     const disponibles=opcionesVA(i);if(!disponibles.length)return'';

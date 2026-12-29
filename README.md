@@ -108,3 +108,11 @@ La página vive en `www/index.html`; los trabajos que deben sobrevivir al cierre
   - `node romper-pagina.js <página> <falso slskd>` — 7 maneras de romper la página en un navegador de verdad.
   - `node medir.js <página> [falso slskd]` y `node medir-pagina.js <página>` — peso y tiempo de cada cosa, y datos y procesador que gasta la página abierta.
   - `node igual-que-antes.js <anterior> <nueva> <falso slskd>` — comprueba que la página nueva muestra exactamente lo mismo que la anterior.
+
+### Revisión de rendimiento y seguridad (29 dic 2026)
+
+- Las listas grandes se indexan una vez y muestran inicialmente 150 filas, con **Mostrar más**. **Marcar todas** sigue incluyendo todas las canciones elegibles, incluso las que no se han pintado.
+- La lista aparece sin esperar a la biblioteca ni a las redes externas. El servidor comparte consultas, lecturas y compresiones concurrentes, limita las respuestas externas y persiste los trabajos aceptados antes de responder. Las tareas ya aceptadas continúan sin el móvil.
+- El acceso HTTP requiere LAN, loopback o Tailscale; se verifica el Host y el Origin exacto (incluido el puerto). Solo se confía en cabeceras de proxy desde loopback. Si se usa un alias DNS propio (incluido MagicDNS directo), agregar el nombre exacto, sin esquema ni puerto, a `TV_HOSTS_PERMITIDOS` (separar varios con comas). No exponer el servicio por Internet: sigue siendo un servicio para una red privada de confianza, no autenticación individual.
+- El respaldo PowerShell recibe protecciones de red equivalentes; instalar su archivo actualizado si se usa (el actualizador web está pensado para Node).
+- Pruebas locales sin servicios reales: desde la raíz del repo, `node app-listas/pruebas/robustez.js` y `node app-listas/pruebas/busquedas-segundo-plano.js`. Ver [reporte de la revisión](REPORTE-ROBUSTEZ-2026-12-29.md).

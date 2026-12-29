@@ -4,6 +4,7 @@ const httpNative = require('http');
 
 const DEEZER_HOST = '127.0.0.1';
 const DEEZER_PORT = 5000;
+const AGENTE=new httpNative.Agent({keepAlive:true,maxSockets:4,maxFreeSockets:2});
 const TIMEOUT_MS = 5000; // Aumentado a 5s para dar tiempo a la respuesta
 
 function deezerRequest(method, path, body) {
@@ -13,22 +14,24 @@ function deezerRequest(method, path, body) {
       port: DEEZER_PORT,
       path: path,
       method: method,
-      timeout: TIMEOUT_MS,
+      timeout: TIMEOUT_MS, agent:AGENTE,
       headers: { 'Content-Type': 'application/json' }
     };
 
     const req = httpNative.request(options, (res) => {
-      let data = '';
-      res.on('data', chunk => data += chunk);
+      const chunks=[];let n=0;
+      res.on('data',chunk=>{n+=chunk.length;if(n>8*1048576){res.destroy(new Error('respuesta demasiado grande'));return}chunks.push(chunk)});
+      res.on('error',reject);res.on('aborted',()=>reject(new Error('respuesta cortada')));
       res.on('end', () => {
         try {
-          resolve({ statusCode: res.statusCode, data: JSON.parse(data) });
+          resolve({ statusCode: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) });
         } catch {
           resolve({ statusCode: res.statusCode, data: null });
         }
       });
     });
 
+    const plazo=setTimeout(()=>req.destroy(new Error('Timeout al conectar con Deezer')),TIMEOUT_MS);req.once('close',()=>clearTimeout(plazo));
     req.on('error', (e) => {
       console.error(`[Deezer API] Error en ${method} ${path}:`, e.message);
       reject(e);
@@ -46,6 +49,7 @@ function deezerRequest(method, path, body) {
 
 async function searchDeezer(query) {
   try {
+    if(typeof query!=='string'||!query.trim()||query.length>200)throw new Error('Consulta no válida');
     const grupos = await Promise.all(['track', 'album'].map(async type => {
       const res = await deezerRequest('POST', '/search', { type, query });
       if (res.statusCode !== 200 || !Array.isArray(res.data)) {
@@ -63,7 +67,7 @@ async function searchDeezer(query) {
 async function downloadItem(itemId, type) {
   try {
     // Convertimos itemId a número entero para que Python no lo rechace
-    const musicIdInt = parseInt(itemId, 10);
+    const musicIdInt=Number(itemId);if(!/^[1-9]\d{0,14}$/.test(String(itemId))||!Number.isSafeInteger(musicIdInt)||!['track','album'].includes(type))throw new Error('Identificador o tipo no válido');
     
     const res = await deezerRequest('POST', '/download', { 
       type: type, 
@@ -102,32 +106,16 @@ async function getDownloadStatus(taskId) {
   catch (e) { return { id:String(taskId), status:'error' } }
 }
 
-async function isServiceAvailable() {
-  try {
-    const statusCode = await new Promise((resolve) => {
-      const req = httpNative.request({
-        hostname: DEEZER_HOST,
-        port: DEEZER_PORT,
-        path: '/',
-        method: 'GET',
-        timeout: TIMEOUT_MS
-      }, (res) => {
-        resolve(res.statusCode);
-      });
-      
-      req.on('error', () => resolve(500));
-      req.on('timeout', () => {
-        req.destroy();
-        resolve(500);
-      });
-      
-      req.end();
-    });
-    
-    return statusCode === 200;
-  } catch (e) {
-    return false;
-  }
+let salud=null,saludT=0,saludEnCurso=null;
+function isServiceAvailable(){
+  if(salud!==null&&Date.now()-saludT<10000)return Promise.resolve(salud);
+  if(saludEnCurso)return saludEnCurso;
+  saludEnCurso=new Promise(resolve=>{
+    const req=httpNative.request({hostname:DEEZER_HOST,port:DEEZER_PORT,path:'/',method:'GET',agent:AGENTE,timeout:TIMEOUT_MS},res=>{res.resume();resolve(res.statusCode===200)});
+    const plazo=setTimeout(()=>req.destroy(new Error('timeout')),TIMEOUT_MS);
+    req.once('close',()=>clearTimeout(plazo));req.on('error',()=>resolve(false));req.on('timeout',()=>req.destroy(new Error('timeout')));req.end()
+  }).then(ok=>{salud=ok;saludT=Date.now();return ok}).finally(()=>{saludEnCurso=null});
+  return saludEnCurso
 }
 
 module.exports = {

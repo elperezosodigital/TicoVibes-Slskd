@@ -1341,6 +1341,19 @@ async function buscarDeezerVA(v){
             const r=await api('/api/p2p/busquedas/'+x.id);if(!vivo())return;
             const res=arr(r.res).map(y=>Object.assign({},y,{red:'deezer',sid:x.id,key:'deezer|'+y.k}));
             v.deezerDatos.set(x.k,{id:x.id,res});
+            // Conserva los resultados para Repasar y las lupas, sin borrar lo hallado en otras redes.
+            const i=LIST.findIndex(s=>keyOf(s)==x.k);
+            if(i>=0){
+              let o=OPEN[i];
+              if(!o)o=OPEN[i]={res:[],slsk:[],p2p:{},sFin:true,slDone:true,done:true,open:false,ok:{}};
+              if(o.p2p&&Array.isArray(o.slsk)&&!o.vivo){
+                o.p2p.deezer={id:x.id,res:arr(r.res),fin:true};
+                juntarO(o);
+              }else if(!o.vivo&&o.done){
+                o.res=arr(o.res).filter(y=>y.red!='deezer').concat(res).sort(porCalidad);
+                o.msg=msgDe(o.res,o.done,0);
+              }
+            }
           }catch(e){if(e.status==404&&vivo()){v.deezerDatos.set(x.k,{id:x.id,res:[]});v.deezerEstado.set(x.k,{estado:'error',msg:'Resultados vencidos. Vuelva a abrir Bajar varias.'})}}
         }));
       }

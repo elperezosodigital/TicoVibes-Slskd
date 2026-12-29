@@ -36,15 +36,15 @@ function servidor() {
   assert.equal(r.obj.total,3);
   assert.equal(r.obj.activo,true);
   assert.equal(s.buscadas.length,0); // cola llena
-  s.tick(1000);
+  await s.tick(1000);
   assert.equal(s.buscadas.length,0);
   s.liberar();
-  s.tick(1000);s.tick(1000); // una canción terminada; nadie volvió a consultar
+  await s.tick(1000);await s.tick(1000); // una canción terminada; nadie volvió a consultar
   assert.equal(s.buscadas.length,1);
   assert.equal(JSON.parse(fs.readFileSync(path.join(root,'deezer-busquedas.json')))[0].items.filter(x=>x.estado==='lista').length,1);
   // Reinicio: los ids anteriores eran de memoria, se recupera todo el trabajo sin el celular.
   s = servidor();s.liberar();
-  for(let i=0;i<8;i++)s.tick(1000);
+  for(let i=0;i<8;i++)await s.tick(1000);
   assert.deepEqual(s.buscadas,canciones.map(x=>x.q));
   r = await s.call('GET', ruta+'?lista='+lista);
   assert.equal(r.obj.hechas,3);assert.equal(r.obj.activo,false);

@@ -34,7 +34,7 @@ function Slskd([string]$method, [string]$pathq, [byte[]]$body) {
       if (-not $script:token) { Login }
       $req = [Net.HttpWebRequest]::Create("$slskd$pathq")
       $req.Method = $method; $req.Headers.Add('Authorization', "Bearer $($script:token)"); $req.Accept = 'application/json'
-      $req.Timeout = $espera; $req.ReadWriteTimeout = $espera; $req.KeepAlive = $false
+      $req.Timeout = $espera; $req.ReadWriteTimeout = $espera; $req.KeepAlive = $true
       if ($body -and $body.Length) { $req.ContentType = 'application/json; charset=utf-8'; $req.ContentLength = $body.Length; $s = $req.GetRequestStream(); $s.Write($body, 0, $body.Length); $s.Close() }
       $resp = $req.GetResponse()
     } catch [Net.WebException] {
@@ -43,7 +43,8 @@ function Slskd([string]$method, [string]$pathq, [byte[]]$body) {
       if (-not $resp) { return @{ code = 502; bytes = $utf8.GetBytes('{"error":"slskd no responde"}') } }
     } catch { $script:token = $null; return @{ code = 502; bytes = $utf8.GetBytes('{"error":"no se pudo entrar a slskd"}') } }
     try {
-      $ms = New-Object IO.MemoryStream; $rs = $resp.GetResponseStream(); $rs.CopyTo($ms); $rs.Close()
+      $ms = New-Object IO.MemoryStream; $rs = $resp.GetResponseStream(); $buf = New-Object byte[] 65536
+      try { while (($k = $rs.Read($buf, 0, $buf.Length)) -gt 0) { if ($ms.Length + $k -gt 32MB) { throw 'Respuesta demasiado grande' }; $ms.Write($buf, 0, $k) } } finally { $rs.Close() }
       return @{ code = [int]$resp.StatusCode; bytes = $ms.ToArray() }
     } catch { return @{ code = 502; bytes = $utf8.GetBytes('{"error":"slskd tardo demasiado"}') } }
     finally { try { $resp.Close() } catch {} } }
@@ -67,6 +68,11 @@ function Biblioteca {
 
 function Send($ctx, [int]$code, [string]$type, [byte[]]$bytes) {
   $r = $ctx.Response; $r.StatusCode = $code; $r.ContentType = $type; $r.Headers.Add('Cache-Control', 'no-store')
+  $r.Headers['X-Content-Type-Options'] = 'nosniff'
+  $r.Headers['X-Frame-Options'] = 'DENY'
+  $r.Headers['Referrer-Policy'] = 'no-referrer'
+  $r.Headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+  $r.Headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
   if ($bytes) { $r.ContentLength64 = $bytes.Length; $r.OutputStream.Write($bytes, 0, $bytes.Length) }
   $r.OutputStream.Close() }
 function SendJson($ctx, [int]$code, $obj) { Send $ctx $code 'application/json; charset=utf-8' $utf8.GetBytes((ConvertTo-Json $obj -Compress -Depth 5)) }
@@ -82,9 +88,47 @@ $apiOk = '^/api/v0/(searches(/[0-9a-fA-F-]{36}(/responses)?)?|transfers/download
 $static = @{ '/' = 'index.html'; '/index.html' = 'index.html'; '/manifest.json' = 'manifest.json'; '/icon.png' = 'icon.png'; '/icon-512.png' = 'icon-512.png' }
 $types  = @{ '.html' = 'text/html; charset=utf-8'; '.json' = 'application/json; charset=utf-8'; '.png' = 'image/png' }
 
+# Mismo limite de red privada del servidor Node. No se confia en cabeceras de un proxy remoto.
+function IPPrivada([string]$h) {
+  $ip = $null
+  if (-not [Net.IPAddress]::TryParse($h, [ref]$ip)) { return $false }
+  if ($ip.IsIPv4MappedToIPv6) { $ip = $ip.MapToIPv4() }
+  if ([Net.IPAddress]::IsLoopback($ip)) { return $true }
+  $b = $ip.GetAddressBytes()
+  if ($b.Length -eq 4) {
+    return ($b[0] -eq 10 -or ($b[0] -eq 192 -and $b[1] -eq 168) -or ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) -or ($b[0] -eq 100 -and $b[1] -ge 64 -and $b[1] -le 127) -or ($b[0] -eq 169 -and $b[1] -eq 254))
+  }
+  return ($ip.IsIPv6LinkLocal -or ($b[0] -band 254) -eq 252)
+}
+function HostPrivado([string]$h, [bool]$proxy) {
+  $h = $h.Trim('[',']').TrimEnd('.').ToLowerInvariant()
+  $pc = [Net.Dns]::GetHostName().ToLowerInvariant()
+  $alias = @(([string]$env:TV_HOSTS_PERMITIDOS).ToLowerInvariant() -split '[;,]' | ForEach-Object { $_.Trim() })
+  return ($h -eq 'localhost' -or $h -eq $pc -or $h -eq "$pc.local" -or ($h -and $alias -contains $h) -or (IPPrivada $h) -or ($proxy -and $h.EndsWith('.ts.net')))
+}
+function AccesoPrivado($req) {
+  $remote = $req.RemoteEndPoint.Address
+  if (-not (IPPrivada $remote.ToString())) { return $false }
+  $proxy = [Net.IPAddress]::IsLoopback($remote) -or ($remote.IsIPv4MappedToIPv6 -and [Net.IPAddress]::IsLoopback($remote.MapToIPv4()))
+  if (-not (HostPrivado $req.Url.Host $proxy)) { return $false }
+  $dest = $req.Url
+  if ($proxy -and $req.Headers['X-Forwarded-Host']) {
+    $scheme = 'http'; if ($req.Headers['X-Forwarded-Proto'] -eq 'https') { $scheme = 'https' }
+    try { $fd = [uri]("$scheme" + '://' + $req.Headers['X-Forwarded-Host'])
+      if ($fd.UserInfo -or $fd.AbsolutePath -ne '/' -or $fd.Query -or $fd.Fragment -or -not (HostPrivado $fd.Host $true)) { return $false }
+      $dest = $fd } catch { return $false }
+  }
+  if ($req.Headers['Origin']) {
+    try { $o = [uri]$req.Headers['Origin']; if ($o.GetLeftPart([UriPartial]::Authority) -ne $dest.GetLeftPart([UriPartial]::Authority)) { return $false } } catch { return $false }
+  }
+  if ($req.Headers['Sec-Fetch-Site'] -in 'cross-site','same-site' -and ($req.Url.AbsolutePath -match '^/(api/|listas|lib)' -or $req.HttpMethod -notin 'GET','HEAD')) { return $false }
+  return $true
+}
+
 # Atiende una peticion. Ojo: aqui se usa "return", nunca "continue" (en PowerShell "continue" dentro de una funcion salta el ciclo de afuera).
 function Atender($ctx) {
   $req = $ctx.Request; $path = $req.Url.AbsolutePath; $m = $req.HttpMethod
+  if (-not (AccesoPrivado $req)) { SendJson $ctx 403 @{ error = 'origen o direccion no permitidos' }; return }
   if ($m -eq 'DELETE' -and $path -match '^/api/v0/transfers/downloads/[^/]+/[0-9a-fA-F-]{36}$') {
     # Quitar de la lista una descarga fallida para poder pedirla de nuevo (no borra archivos)
     $r = Slskd 'DELETE' ($path + '?remove=true') $null
@@ -105,7 +149,7 @@ function Atender($ctx) {
     SendJson $ctx 200 @(Get-ChildItem -LiteralPath $listas -File | ? { $_.Extension -eq '.json' } | Sort-Object Name | % { $_.BaseName })
   } elseif ($path -like '/listas/*') {
     $name = [uri]::UnescapeDataString($path.Substring(8))
-    if ($name -notmatch '^[\p{L}\p{N} _-]{1,60}$') { SendJson $ctx 400 @{ error = 'nombre no valido' }; return }
+    if ($name -notmatch '^[\p{L}\p{N} _-]{1,60}$' -or $name -ne $name.Trim() -or $name -match '^(con|prn|aux|nul|com\d|lpt\d)$') { SendJson $ctx 400 @{ error = 'nombre no valido' }; return }
     $file = Join-Path $listas "$name.json"
     if ($m -eq 'GET') {
       if (Test-Path -LiteralPath $file) { Send $ctx 200 'application/json; charset=utf-8' ([IO.File]::ReadAllBytes($file)) } else { SendJson $ctx 404 @{ error = 'no existe' } }

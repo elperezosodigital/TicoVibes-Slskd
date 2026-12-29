@@ -18,10 +18,11 @@ const sinFeat = s => String(s || '').replace(/\s*[\(\[](feat\.?|ft\.?|featuring|
 const primerArtista = a => String(a || '').split(/,|&| x | y | feat\.? /i)[0].trim();
 const clave = (a, t) => norm(primerArtista(a)) + '|' + norm(sinFeat(t));
 
-let cache = {}, cargada = false, sucio = false;
-async function cargar() { if (cargada) return; cargada = true; try { cache = JSON.parse(await fsp.readFile(CACHE, 'utf8')) || {} } catch { cache = {} } }
-setInterval(async () => { if (!sucio) return; sucio = false;
-  try { await fsp.writeFile(CACHE + '.tmp', JSON.stringify(cache), 'utf8'); await fsp.rename(CACHE + '.tmp', CACHE) } catch (e) { log('Portadas: no pude guardar la cache: ' + e.message) } }, 10e3).unref();
+let cache=Object.create(null),carga=null,sucio=false,guardando=false,cacheN=0;
+function urlSegura(u){try{const x=new URL(String(u));return x.protocol==='https:'&&!x.username&&!x.password&&/(^|\.)dzcdn\.net$|(^|\.)mzstatic\.com$/i.test(x.hostname)?x.href:null}catch{return null}}
+function cargar(){if(!carga)carga=(async()=>{try{const st=await fsp.stat(CACHE);if(st.size>50*1048576)return;const x=JSON.parse(await fsp.readFile(CACHE,'utf8'));if(x&&typeof x==='object'&&!Array.isArray(x))for(const [k,v] of Object.entries(x).slice(-50000))if(v&&typeof v==='object')cache[k]={u:urlSegura(v.u),f:Number(v.f)||0};cacheN=Object.keys(cache).length}catch{}})();return carga}
+setInterval(async () => { if(!sucio||guardando)return;sucio=false;guardando=true;
+  try { await fsp.writeFile(CACHE + '.tmp', JSON.stringify(cache), 'utf8'); await fsp.rename(CACHE + '.tmp', CACHE) } catch (e) { sucio=true;log('Portadas: no pude guardar la cache: ' + e.message) }finally{guardando=false} }, 10e3).unref();
 
 function puntaje(art, tit, xArt, xTit) { const a = norm(art), t = norm(sinFeat(tit)), xa = norm(xArt), xt = norm(sinFeat(xTit)); let p = 0;
   if (a && xa && (a === xa || xa.includes(a) || a.includes(xa))) p += 2;
@@ -29,7 +30,7 @@ function puntaje(art, tit, xArt, xTit) { const a = norm(art), t = norm(sinFeat(t
   return p; }
 async function buscar(a, t) {
   const art = primerArtista(a), tit = sinFeat(t);
-  const elegir = (lista, f) => { let b = null; for (const x of lista || []) { const v = f(x); if (v.url && v.p >= 3 && (!b || v.p > b.p)) b = v } return b && b.url };
+  const elegir = (lista, f) => { let b = null; for (const x of lista || []) { const v=f(x);v.url=urlSegura(v.url);if(v.url && v.p >= 3 && (!b || v.p > b.p)) b = v } return b && b.url };
   const dz = await web(`${DEEZER}/search?limit=8&q=${encodeURIComponent(`artist:"${art}" track:"${tit}"`)}`);
   let u = elegir(dz && dz.data, x => ({ url: x.album && (x.album.cover_medium || x.album.cover_big), p: puntaje(art, tit, x.artist && x.artist.name, x.title) }));
   if (u) return u;
@@ -42,13 +43,13 @@ async function buscar(a, t) {
 // Una sola fila de busquedas, una cada 250 ms, para no molestar a Deezer ni a iTunes
 const cola = [], esperando = new Map(); let corriendo = false;
 async function correr() { if (corriendo) return; corriendo = true;
-  try { while (cola.length) { const k = cola.shift(); const { a, t, fs: fns } = esperando.get(k); esperando.delete(k);
+  try { while (cola.length) { const k = cola.shift(); const { a, t, fs: fns } = esperando.get(k);
       let url = null; try { url = await buscar(a, t) } catch {}
-      cache[k] = { u: url, f: Date.now() }; sucio = true; for (const f of fns) f(url);
+      if(!Object.hasOwn(cache,k))cacheN++;cache[k]={u:url,f:Date.now()};if(cacheN>50000){for(const key of Object.keys(cache).slice(0,5000)){delete cache[key];cacheN--}}sucio=true;esperando.delete(k);for(const f of fns)f(url);
       await new Promise(r => setTimeout(r, ESPACIO)) } }
   finally { corriendo = false } }
 function pedir(a, t) { const k = clave(a, t);
-  return new Promise(ok => { if (esperando.has(k)) return esperando.get(k).fs.push(ok);
+  return new Promise(ok => { if(esperando.has(k)){const fns=esperando.get(k).fs;if(fns.length>=100)return ok(undefined);return fns.push(ok)}
     if (cola.length >= MAX_COLA) { const viejo = cola.shift(); const w = esperando.get(viejo); esperando.delete(viejo); for (const f of w.fs) f(undefined) }
     esperando.set(k, { a, t, fs: [ok] }); cola.push(k); correr() }); }
 

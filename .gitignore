@@ -8,3 +8,22 @@ reportes/
 *.xlsx
 *.csv
 *-cred.xml
+# Configuración local, secretos y archivos de ejecución
+.env
+.env.*
+!.env.example
+node_modules/
+*.pem
+*.key
+*.pfx
+*.p12
+config.ini
+deezer-tareas.json
+deezer-listas.json
+deezer-busquedas.json
+buscartodas.json
+buscartodas-lotes.json
+etiquetas-biblioteca.json
+portadas-cache.json
+trabadas.json
+*.tmp

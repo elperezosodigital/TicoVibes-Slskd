@@ -12,6 +12,7 @@ const E = process.env;
 const ESPERA = 12000;              // tiempo maximo de cada llamada a un programa
 const RECORDAR = 6 * 3600e3;       // misma busqueda en menos de 6 horas: se reusan los resultados
 const MAX_COLA = 100;              // busquedas esperando por red
+const MAX_BUSQUEDAS=12000; // límite de memoria, no se desalojan búsquedas activas
 const MAX_RES = 150;               // resultados que se guardan por busqueda
 // Que se busca: musica (Listas y Buscar) o video (pestaña Cine). Solo qBittorrent y Prowlarr buscan video.
 const CATS = { musica: { qbt: 'music', prowlarr: '3000' }, peliculas: { qbt: 'movies', prowlarr: '2000' }, series: { qbt: 'tv', prowlarr: '5000' } };
@@ -31,13 +32,14 @@ function pedir(base, method, p, { body, headers = {}, tipo, espera: limite = ESP
     const b = body == null ? null : Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
     const h = Object.assign({ Accept: 'application/json' }, b ? { 'Content-Type': tipo || 'application/json; charset=utf-8', 'Content-Length': b.length } : {}, headers);
     const r = http.request({ host: base.hostname, port: base.port || 80, path: base.pathname.replace(/\/$/, '') + p, method, headers: h, timeout: limite, agent: AGENTE }, resp => {
-      const ch = []; resp.on('data', c => ch.push(c));
+      const ch=[];let n=0;resp.on('data',c=>{n+=c.length;if(n>16*1048576){resp.destroy(new Error('respuesta demasiado grande'));return}ch.push(c)});
       resp.on('end', () => res({ code: resp.statusCode, bytes: Buffer.concat(ch), headers: resp.headers }));
       resp.on('error', () => res({ code: 502, bytes: Buffer.alloc(0), headers: {} })); });
+    const plazo=setTimeout(()=>r.destroy(new Error('timeout')),limite);r.once('close',()=>clearTimeout(plazo));
     r.on('timeout', () => r.destroy(new Error('timeout')));
     r.on('error', e => {
       // conexion reusada que el programa ya habia cerrado: se pide otra vez por una nueva
-      if (r.reusedSocket && e.code === 'ECONNRESET' && intento === 0) return res(pedir(base, method, p, { body: b, headers, tipo, espera: limite }, 1));
+      if (method==='GET' && r.reusedSocket && e.code === 'ECONNRESET' && intento === 0) return res(pedir(base, method, p, { body: b, headers, tipo, espera: limite }, 1));
       res({ code: e.message === 'timeout' ? 504 : 503, bytes: Buffer.alloc(0), headers: {} }) });
     if (b) r.write(b); r.end(); }); }
 const form = o => Object.entries(o).map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');
@@ -441,12 +443,13 @@ for (const r of Object.values(REDES)) { r.cola = []; r.corriendo = 0; r.ultimo =
 
 function limpiar() {
   const ahora = Date.now();
-  for (const [id, b] of busquedas) if (ahora - b.t > RECORDAR && b.estado !== 'cola') { busquedas.delete(id); if (porTexto.get(b.k) === id) porTexto.delete(b.k) } }
+  for (const [id, b] of busquedas) if (ahora - b.t > RECORDAR && ['lista','error'].includes(b.estado)) { busquedas.delete(id); if (porTexto.get(b.k) === id) porTexto.delete(b.k) } }
 setInterval(limpiar, 10 * 60e3).unref();
 
 function nueva(red, q, cat = 'musica') {
   const k = red.id + '|' + (cat === 'musica' ? '' : cat + '|') + clave(q), prev = porTexto.get(k), pb = prev && busquedas.get(prev);
   if (pb && pb.estado !== 'error' && Date.now() - pb.t < RECORDAR) return { code: 200, obj: { id: pb.id, reusada: true } };
+  if(busquedas.size>=MAX_BUSQUEDAS){limpiar();if(busquedas.size>=MAX_BUSQUEDAS)return {code:429,obj:{error:'demasiadas búsquedas recientes; espere a que venzan'}}}
   if (red.cola.length >= MAX_COLA) return { code: 429, obj: { error: 'hay demasiadas busquedas esperando en ' + red.nombre } };
   const b = { id: crypto.randomUUID(), red: red.id, q, cat, k, estado: 'cola', res: [], msg: '', t: Date.now() };
   // Las de Cine las pide usted a mano: pasan delante de "Buscar las que faltan" (que puede tener la fila llena)
@@ -457,7 +460,7 @@ function bombear(red) {
   while (red.corriendo < red.activas && red.cola.length && Date.now() - red.ultimo >= red.pausa) {
     const b = busquedas.get(red.cola.shift()); if (!b) continue;
     red.corriendo++; red.ultimo = Date.now(); b.estado = 'buscando'; b.t = Date.now();
-    red.buscar(b).then(() => { b.estado = 'lista' }, e => {
+    Promise.resolve().then(()=>red.buscar(b)).then(() => { b.estado = 'lista' }, e => {
       b.estado = b.res.length ? 'lista' : 'error'; b.msg = e instanceof ErrorRed ? e.message : 'Error buscando en ' + red.programa;
       log(`Busqueda en ${red.programa} fallo: ${e && e.message} (${b.q})`); })
       .finally(() => { b.t = Date.now(); b.res = b.res.slice(0, MAX_RES); red.corriendo--; bombear(red) }); } }
@@ -465,8 +468,10 @@ setInterval(() => { for (const r of Object.values(REDES)) bombear(r) }, 1000).un
 
 function vista(b) {
   const red = REDES[b.red];
-  return { id: b.id, red: b.red, q: b.q, estado: b.estado === 'cola_red' ? 'buscando' : b.estado, pos: b.estado === 'cola' ? red.cola.indexOf(b.id) + 1 : 0, msg: b.msg,
-    res: b.res.map(({ _url, _motor, _artista, _titulo, _idDeezer, _tipoDeezer, ...r }) => r) }; }
+  if(b.vista&&['lista','error'].includes(b.estado))return b.vista;
+  const x={ id: b.id, red: b.red, q: b.q, estado: b.estado === 'cola_red' ? 'buscando' : b.estado, pos: b.estado === 'cola' ? red.cola.indexOf(b.id) + 1 : 0, msg: b.msg,
+    res: b.res.map(({ _url, _motor, _artista, _titulo, _idDeezer, _tipoDeezer, ...r }) => r) };
+  if(['lista','error'].includes(b.estado))b.vista=x;return x; }
 
 /* ---------- estado de las redes (se guarda 20 s) ---------- */
 let estadoCache = null, estadoT = 0, estadoEnCurso = null;
@@ -491,14 +496,18 @@ function enviar(res, code, obj, extra) {
 function leer(req, max) {
   return new Promise((ok, mal) => { const ch = []; let n = 0;
     req.on('data', c => { n += c.length; if (n > max) { ch.length = 0; req.pause(); mal(Object.assign(new Error('muy grande'), { code413: true })) } else ch.push(c) });
-    req.on('end', () => ok(Buffer.concat(ch))); req.on('error', mal); }); }
+    req.on('end', () => ok(Buffer.concat(ch))); req.on('error', mal);req.on('aborted',()=>mal(Object.assign(new Error('cliente desconectado'),{abortado:true}))); }); }
 
-const descargadas = new Set();  // red|clave ya pedidas (para no pedir dos veces la misma por un doble toque)
+const descargadas = new Set(), descargando=new Map();  // red|clave ya pedidas (para no pedir dos veces la misma por un doble toque)
 // Pedir la descarga de un resultado (la usa el boton de la pagina y "Bajar varias" del servidor). Solo lo que el usuario escogio.
-async function descargarRes(b, r) {
+function descargarRes(b,r){
+  const dk=b.red+'|'+r.k;if(descargando.has(dk))return descargando.get(dk);
+  const p=descargarResReal(b,r).finally(()=>descargando.delete(dk));descargando.set(dk,p);return p
+}
+async function descargarResReal(b, r) {
   const red = REDES[b.red], dk = red.id + '|' + r.k;
   if (descargadas.has(dk)) return { code: 200, obj: { ok: true, repetida: true } };
-  try { const o2 = (await red.descargar(r)) || {}; if (!o2.manual) { descargadas.add(dk); if (descargadas.size > 5000) descargadas.delete(descargadas.values().next().value) } log(`${o2.manual ? 'Abierto en navegador' : o2.ya ? 'Ya estaba en' : 'Descarga pedida en'} ${red.programa}: ${r.n}`); return { code: 200, obj: { ok: true, ya: !!o2.ya, manual: !!o2.manual, preparado: !!o2.preparado } } }
+  try { const o2 = (await red.descargar(r)) || {}; descargasCache=null;if (!o2.manual) { descargadas.add(dk); if (descargadas.size > 5000) descargadas.delete(descargadas.values().next().value) } log(`${o2.manual ? 'Abierto en navegador' : o2.ya ? 'Ya estaba en' : 'Descarga pedida en'} ${red.programa}: ${r.n}`); return { code: 200, obj: { ok: true, ya: !!o2.ya, manual: !!o2.manual, preparado: !!o2.preparado } } }
   catch (e) { log(`Descarga en ${red.programa} fallo: ${e && e.message} (${r.n})`); return { code: 502, obj: { error: e instanceof ErrorRed ? e.message : 'no se pudo pedir la descarga' } } } }
 const textoExacto = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 async function descargarDeezerExacta(artista, titulo, seguir = () => true) {
@@ -535,26 +544,30 @@ async function descargarPorId(sid, k) {
   const r = b.res.find(x => x.k === String(k || '')); if (!r) return { code: 404, obj: { error: 'ese resultado ya no esta' } };
   return descargarRes(b, r); }
 // Todas las descargas de las otras redes. Una red que no responde se salta (sus descargas no se tocan).
-async function descargasTodas() {
-  const listas = await Promise.all(Object.values(REDES).filter(r => r.configurado() && r.descargas).map(r => r.descargas().catch(() => [])));
-  return [].concat(...listas); }
+let descargasCache=null,descargasEnCurso=null,descargasT=0;
+function descargasTodas(){
+  if(descargasCache&&Date.now()-descargasT<1500)return Promise.resolve(descargasCache);
+  if(!descargasEnCurso)descargasEnCurso=Promise.all(Object.values(REDES).filter(r=>r.configurado()&&r.descargas).map(r=>Promise.resolve().then(()=>r.descargas()).catch(()=>[])))
+    .then(xs=>{descargasT=Date.now();return descargasCache=[].concat(...xs)}).finally(()=>{descargasEnCurso=null});
+  return descargasEnCurso;
+}
 // Para el protocolo de Descargas (buscartodas.js): quita una descarga de su programa (sin borrar lo terminado)
-async function cancelar(id, did) { const red = REDES[id]; if (!red || !red.cancelar || !red.configurado()) throw new Error('esa red no deja cancelar'); await red.cancelar(String(did || '')) }
+async function cancelar(id, did) { const red = REDES[id]; if (!red || !red.cancelar || !red.configurado()) throw new Error('esa red no deja cancelar'); await red.cancelar(String(did || ''));descargasCache=null }
 async function atender(req, res, u) {
   const p = u.pathname, m = req.method; let mm;
   if (p === '/api/p2p/redes' && m === 'GET') return enviar(res, 200, await estadoRedes());
   if (p === '/api/p2p/descargas' && m === 'GET') {
     return enviar(res, 200, await descargasTodas()); }
   if (p === '/api/p2p/descargas/cancelar' && m === 'POST') {
-    const o = json(await leer(req, 4096)) || {}; const red = REDES[String(o.red || '')];
-    if (!red || !red.cancelar || !red.configurado()) return enviar(res, 400, { error: 'esa red no deja cancelar' });
-    try { await red.cancelar(String(o.id || '')); log(`Descarga cancelada en ${red.programa}: ${String(o.n || o.id).slice(0, 200)}`); return enviar(res, 200, { ok: true }) }
+    const o = json(await leer(req, 4096)) || {}; const red=typeof o.red==='string'&&Object.hasOwn(REDES,o.red)?REDES[o.red]:null;
+    if (!red || !red.cancelar || !red.configurado()||typeof o.id!=='string'||!o.id||o.id.length>300) return enviar(res, 400, { error: 'esa red no deja cancelar' });
+    try { await red.cancelar(o.id);descargasCache=null; log(`Descarga cancelada en ${red.programa}: ${String(o.n || o.id).slice(0, 200)}`); return enviar(res, 200, { ok: true }) }
     catch (e) { log(`Cancelar en ${red.programa} fallo: ${e && e.message}`); return enviar(res, e instanceof ErrorRed ? (e.code || 400) : 502, { error: e instanceof ErrorRed ? e.message : 'no se pudo cancelar' }) } }
   if ((mm = p.match(/^\/api\/p2p\/(airdc|qbt|amule|prowlarr|deezer)\/busquedas$/)) && m === 'POST') {
     const red = REDES[mm[1]]; if (!red.configurado()) return enviar(res, 409, { error: `Falta instalar ${red.programa} o guardar su clave` });
-    const o = json(await leer(req, 16 * 1024)) || {}; const q = String(o.q || '').replace(/\s+/g, ' ').trim().slice(0, 150);
+    const o = json(await leer(req, 16 * 1024)) || {}; const q = (typeof o.q==='string'?o.q:'').replace(/\s+/g, ' ').trim().slice(0, 150);
     if (!q) return enviar(res, 400, { error: 'busqueda vacia' });
-    const cat = String(o.cat || 'musica'); if (!CATS[cat] || (cat !== 'musica' && !CATS[cat][red.id])) return enviar(res, 400, { error: `${red.nombre} no busca eso` });
+    const cat = String(o.cat || 'musica'); if (!Object.hasOwn(CATS,cat) || (cat !== 'musica' && !CATS[cat][red.id])) return enviar(res, 400, { error: `${red.nombre} no busca eso` });
     const r = nueva(red, q, cat); return enviar(res, r.code, r.obj, r.code === 429 ? { 'Retry-After': '10' } : null); }
   if ((mm = p.match(/^\/api\/p2p\/busquedas\/([0-9a-f-]{36})$/)) && m === 'GET') {
     const b = busquedas.get(mm[1]); return b ? enviar(res, 200, vista(b)) : enviar(res, 404, { error: 'esa busqueda ya no existe' }); }
@@ -591,6 +604,6 @@ module.exports = function (opciones) {
   estadoBusqueda: id => { const b = busquedas.get(id); return b ? { estado:b.estado, msg:b.msg } : null },
   // Para "Buscar las que faltan" en el servidor (buscartodas.js): solo BUSCA, con la misma fila de cada red
   redesListas: (todas = false) => Object.values(REDES).filter(r => r.configurado() && (todas || r.cola.length < MAX_COLA - 10)).map(r => r.id),
-  nueva: (id, q) => { const red = REDES[id]; return red && red.configurado() ? nueva(red, q) : null } }; };
+  nueva: (id, q) => { const red = Object.hasOwn(REDES,id)?REDES[id]:null; return red && red.configurado() ? nueva(red, q) : null } }; };
 // Las claves ya se leyeron: se borran del ambiente para que no las vea ningun otro proceso.
 delete E.TV_AIRDC_PASS; delete E.TV_AMULE_PASS; delete E.TV_QBT_PASS; delete E.TV_PROWLARR_KEY;

@@ -5,7 +5,7 @@
 // (pocas a la vez y con pausa entre una y otra, para que Soulseek no las frene) y recuerda resultados por 6 horas.
 // No descarga nada solo: las descargas solo salen cuando usted toca "Descargar".
 'use strict';
-const http = require('http'), fs = require('fs'), fsp = fs.promises, path = require('path'), zlib = require('zlib'), crypto = require('crypto'), os = require('os');
+const http = require('http'), fs = require('fs'), fsp = fs.promises, path = require('path'), zlib = require('zlib'), crypto = require('crypto'), os = require('os'), net = require('net');
 
 const E = process.env;
 const ROOT = E.TV_ROOT || 'C:\\TicoVibes\\recursos\\soulseek-movil';
@@ -79,7 +79,7 @@ ordenar.usarVerificar(verificar.revisarUna, () => verificar.revisar('descargas')
 ordenar.usarReconocer(async p => identificar.reconocer(verificar.pcmParaReconocer(p)));
 
 /* ---------- hablar con slskd ---------- */
-let token = null, loginEnCurso = null;
+let token = null, loginEnCurso = null, loginFalloHasta=0;
 // Las conexiones con slskd se reusan (antes se abria una nueva en cada pedido: con la pagina abierta eran miles por hora).
 const AGENTE = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 24, maxFreeSockets: 8 });
 function pedir(method, p, body, headers = {}, espera = ESPERA, intento = 0) {
@@ -87,20 +87,22 @@ function pedir(method, p, body, headers = {}, espera = ESPERA, intento = 0) {
     const r = http.request({ host: SLSKD.hostname, port: SLSKD.port || 80, path: p, method,
       headers: Object.assign({ Accept: 'application/json' }, body ? { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': body.length } : {}, headers),
       timeout: espera, agent: AGENTE }, resp => {
-      const ch = []; resp.on('data', c => ch.push(c));
+      const ch = []; let n=0; resp.on('data', c => {n+=c.length;if(n>32*1048576){resp.destroy(new Error('respuesta demasiado grande'));return}ch.push(c)});
       resp.on('end', () => res({ code: resp.statusCode, bytes: Buffer.concat(ch) }));
       resp.on('error', () => res({ code: 502, bytes: Buffer.from('{"error":"slskd corto la respuesta"}') })); });
+    const plazo=setTimeout(()=>r.destroy(new Error('timeout')),espera);r.once('close',()=>clearTimeout(plazo));
     r.on('timeout', () => r.destroy(new Error('timeout')));
     r.on('error', e => {
       // Una conexion reusada que slskd ya habia cerrado: se pide otra vez por una nueva (el pedido no llego a slskd)
-      if (r.reusedSocket && e.code === 'ECONNRESET' && intento === 0) return res(pedir(method, p, body, headers, espera, 1));
+      if (method === 'GET' && r.reusedSocket && e.code === 'ECONNRESET' && intento === 0) return res(pedir(method, p, body, headers, espera, 1));
       res({ code: 502, bytes: Buffer.from(e.message === 'timeout' ? '{"error":"slskd tardo demasiado"}' : '{"error":"slskd no responde"}') }) });
     if (body) r.write(body); r.end(); }); }
 async function login() {
+  if(Date.now()<loginFalloHasta)return;
   if (!loginEnCurso) loginEnCurso = (async () => {
     const r = await pedir('POST', '/api/v0/session', Buffer.from(JSON.stringify({ username: USER, password: PASS })));
     try { token = r.code < 300 ? JSON.parse(r.bytes.toString('utf8')).token : null } catch { token = null }
-    if (!token) log(`No se pudo iniciar sesion en slskd (codigo ${r.code})`);
+    if (!token) {loginFalloHasta=Date.now()+3000;log(`No se pudo iniciar sesion en slskd (codigo ${r.code})`)}
   })().finally(() => { loginEnCurso = null });
   await loginEnCurso; }
 async function slskd(method, p, body, espera) {
@@ -162,23 +164,25 @@ async function estadoSoulseek() {
 /* ---------- cola de busquedas ---------- */
 const enCola = new Map();      // id -> {id, texto, estado, t}  (todavia no esta en slskd)
 const cola = [];               // ids en orden
+const idsPedidos=new Map();
 const alias = new Map();       // id que pidio la pagina -> id real (misma busqueda reciente)
 const porTexto = new Map();    // texto normalizado -> {id, t}
 const terminadas = new Set();  // ids reales ya terminados en slskd
 const cache = new Map();       // id real -> bytes de las respuestas (solo terminadas)
 let activas = 0, ultimo = 0;
 const clave = t => String(t || '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
-const esGuid = s => /^[0-9a-fA-F-]{36}$/.test(s || '');
+const esGuid = s => typeof s==='string' && /^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$/.test(s);
 
 function nuevaBusqueda(id, texto, prio) {
-  const k = clave(texto), ahora = Date.now();
+  const k=clave(texto),ahora=Date.now(),pedido=idsPedidos.get(id);
+  if(pedido&&ahora-pedido.t<RECORDAR){if(pedido.k!==k)return {code:409,obj:{error:'el id ya identifica otra búsqueda'}};return {code:200,obj:{id,searchText:texto,state:enCola.has(id)?'Queued':'InProgress',reusada:true}}}
   let prev = porTexto.get(k); if (prev && ahora - prev.t > RECORDAR) { porTexto.delete(k); prev = null }
   if (prev && prev.id !== id && (enCola.has(prev.id) || prev.estado !== 'error')) {
-    alias.set(id, prev.id); tope(alias, 20000);
+    alias.set(id,prev.id);tope(alias,20000);idsPedidos.set(id,{k,t:ahora});tope(idsPedidos,20000);
     if (prio) { const i = cola.indexOf(prev.id); if (i > 0) { cola.splice(i, 1); cola.unshift(prev.id) } }
     return { code: 200, obj: { id, searchText: texto, state: enCola.has(prev.id) ? 'Queued' : 'InProgress', reusada: true } }; }
   if (cola.length >= MAX_COLA) return { code: 429, obj: { error: 'hay demasiadas busquedas esperando' } };
-  enCola.set(id, { id, texto, estado: 'Queued', t: ahora });
+  enCola.set(id,{id,texto,estado:'Queued',t:ahora});idsPedidos.set(id,{k,t:ahora});tope(idsPedidos,20000);
   porTexto.set(k, { id, t: ahora });
   if (prio) cola.unshift(id); else cola.push(id);
   bombear();
@@ -191,6 +195,7 @@ function bombear() {
 setInterval(bombear, 500);
 // Limpieza cada 10 min (antes se recorria toda la memoria de busquedas en CADA busqueda nueva, y alias y terminadas crecian sin tope)
 setInterval(() => { const ahora = Date.now();
+  for(const [id,p] of idsPedidos)if(ahora-p.t>RECORDAR)idsPedidos.delete(id);
   for (const [k, v] of porTexto) if (ahora - v.t > RECORDAR) porTexto.delete(k);
   const vivos = new Set([...porTexto.values()].map(v => v.id));
   for (const [a, real] of alias) if (!vivos.has(real)) alias.delete(a);
@@ -297,7 +302,7 @@ async function biblioteca(nuevo) {
   // Ya hay una leida y toca leer de nuevo: se espera la lectura nueva hasta 1,5 s; si el disco tarda mas, se contesta con la que hay y la
   // nueva queda lista para el siguiente pedido (antes, cada minuto, un pedido esperaba toda la lectura del disco, tardara lo que tardara).
   // Con "Comparar con la biblioteca" (nuevo=1) siempre se espera la lectura nueva.
-  if (lib && !nuevo) { const l = leerBiblioteca(); l.catch(e => log('No pude leer la biblioteca: ' + e.message)); await Promise.race([l.catch(() => {}), espera(1500)]); return lib }
+  if (lib && !nuevo) { const l = leerBiblioteca(); l.catch(e => log('No pude leer la biblioteca: ' + e.message)); return lib }
   await leerBiblioteca(); return lib; }
 function leerBiblioteca() {
   if (!libEnCurso) libEnCurso = (async () => {
@@ -338,14 +343,15 @@ const nombreOk = n => NOMBRE.test(n) && n === n.trim() && !RESERVADO.test(n);
 
 /* Listas: se leen del disco una vez y se recuerdan mientras el archivo no cambie (tamaño y fecha). Lo que sale siempre es una lista
    valida de {t, a}: un archivo dañado, con BOM (guardado desde PowerShell) o con otra forma ya no llega tal cual a la pagina. */
-const listasMem = new Map();   // archivo -> { firma, bytes, etag }
-async function leerLista(file) {
-  let st; try { st = await fsp.stat(file) } catch { listasMem.delete(file); return null }
+const listasMem = new Map(), listaLecturas=new Map();   // archivo -> { firma, bytes, etag }
+function leerLista(file){if(listaLecturas.has(file))return listaLecturas.get(file);const x=leerListaReal(file).finally(()=>listaLecturas.delete(file));listaLecturas.set(file,x);return x}
+async function leerListaReal(file) {
+  let st; try { st = await fsp.lstat(file);if(!st.isFile()||st.size>2*1024*1024)return null } catch { listasMem.delete(file); return null }
   const firma = `${st.size}|${st.mtimeMs}`, m = listasMem.get(file); if (m && m.firma === firma) return m;
   let v; try { v = JSON.parse((await fsp.readFile(file, 'utf8')).replace(/^\uFEFF/, '')) } catch { return { mala: true } }
   const bytes = Buffer.from(JSON.stringify(limpiarLista(v))), x = { firma, bytes, etag: marca(bytes) };
   listasMem.set(file, x); tope(listasMem, 200); return x; }
-const limpiarLista = v => (Array.isArray(v) ? v : [v]).filter(x => x && typeof x === 'object' && x.t != null && x.t !== '').map(x => ({ t: String(x.t), a: x.a == null ? '' : String(x.a) }));
+const limpiarLista = v => (Array.isArray(v) ? v : [v]).filter(x => x && typeof x === 'object' && typeof x.t==='string' && x.t!=='' && (x.a==null||typeof x.a==='string')).map(x => ({ t:x.t.slice(0,500), a:(x.a||'').slice(0,500) }));
 // Guardar: de una en una por archivo y con un archivo temporal propio (antes dos guardados a la vez chocaban en el mismo .tmp y uno daba error 500)
 const guardando = new Map(); let nTmp = 0;
 function guardarLista(file, items) {
@@ -365,8 +371,8 @@ const JT = 'application/json; charset=utf-8';
    - si es de mas de 1 KB viaja comprimido (brotli o gzip), y lo comprimido se recuerda para no comprimir lo mismo otra vez;
    - HEAD se atiende como GET sin cuerpo. */
 const marca = b => '"' + crypto.createHash('sha1').update(b).digest('base64').slice(0, 22) + '"';
-const comprimidas = new Map(); let comprimidasBytes = 0;
-function recordarComp(k, z) { comprimidas.set(k, z); comprimidasBytes += z.length;
+const comprimidas = new Map(), compEnCurso=new Map(); let comprimidasBytes = 0;
+function recordarComp(k, z) { if(comprimidas.has(k))comprimidasBytes-=comprimidas.get(k).length;comprimidas.set(k, z); comprimidasBytes += z.length;
   while (comprimidasBytes > 24 * 1048576 || comprimidas.size > 300) { const [k0, z0] = comprimidas.entries().next().value; comprimidas.delete(k0); comprimidasBytes -= z0.length } }
 const LIVIANO = /json|html|javascript|^text\//;
 function aligerar(req, res) {
@@ -390,32 +396,63 @@ function aligerar(req, res) {
     let etag = '';
     if (!sinMarca) { etag = hs.ETag || marca(buf); hs.ETag = etag; hs['Cache-Control'] = 'no-cache'; hs.Vary = 'Accept-Encoding';
       if (req.headers['if-none-match'] === etag) { delete hs['Content-Length']; delete hs['Content-Type']; wh(304, hs); return end() } }
-    const ae = String(req.headers['accept-encoding'] || ''), enc = buf.length < 1024 ? '' : /\bbr\b/.test(ae) ? 'br' : /\bgzip\b/.test(ae) ? 'gzip' : '';
+    const ae=String(req.headers['accept-encoding']||'').toLowerCase().split(',').map(s=>s.trim().split(';'));
+    const admite=enc=>ae.some(([k,...ps])=>k.trim()===enc&&!ps.some(p=>/^\s*q\s*=\s*0(?:\.0*)?\s*$/.test(p)));
+    const enc=buf.length<1024?'':admite('br')?'br':admite('gzip')?'gzip':'';
     if (!enc) { wh(200, hs); return end(buf) }
     const mandar = z => { if (res.destroyed) return; hs['Content-Encoding'] = enc; hs['Content-Length'] = z.length; wh(200, hs); end(z) };
     const k = etag + enc, ya = etag && comprimidas.get(k);
     if (ya) { comprimidas.delete(k); comprimidas.set(k, ya); return mandar(ya) }
-    const listo = (e, z) => { if (e || !z) { if (!res.destroyed) { wh(200, hs); end(buf) } return } if (etag) recordarComp(k, z); mandar(z) };
-    if (enc === 'br') zlib.brotliCompress(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }, listo);
-    else zlib.gzip(buf, { level: 6 }, listo);
+    const entregar=(e,z)=>{if(res.destroyed)return;if(e||!z){wh(200,hs);end(buf)}else mandar(z)};
+    if(etag&&compEnCurso.has(k)){compEnCurso.get(k).then(z=>entregar(null,z),e=>entregar(e));return res}
+    // Una compresión por contenido, aun si llegan cientos de móviles a la vez.
+    const prom=new Promise((ok,mal)=>{const cb=(e,z)=>e?mal(e):ok(z);
+      if(enc==='br')zlib.brotliCompress(buf,{params:{[zlib.constants.BROTLI_PARAM_QUALITY]:4,[zlib.constants.BROTLI_PARAM_SIZE_HINT]:buf.length}},cb);
+      else zlib.gzip(buf,{level:4},cb)});
+    if(etag)compEnCurso.set(k,prom);
+    prom.then(z=>{if(etag)recordarComp(k,z);entregar(null,z)},e=>entregar(e)).finally(()=>{if(etag)compEnCurso.delete(k)});
     return res; }; }
 // Archivos de la pagina: se recuerdan mientras no cambien en el disco (se mira tamaño y fecha en cada pedido: cambiar index.html sigue sin pedir reinicio)
-const estaticos = new Map();
-async function estatico(f) {
+const estaticos = new Map(), estaticosEnCurso=new Map();
+function estatico(f){if(estaticosEnCurso.has(f))return estaticosEnCurso.get(f);const p=estaticoReal(f).finally(()=>estaticosEnCurso.delete(f));estaticosEnCurso.set(f,p);return p}
+async function estaticoReal(f) {
   const st = await fsp.stat(f), firma = `${st.size}|${st.mtimeMs}`, m = estaticos.get(f); if (m && m.firma === firma) return m;
   const bytes = await fsp.readFile(f), x = { firma, bytes, etag: marca(bytes) }; estaticos.set(f, x); return x; }
-/* Una pagina web cualquiera abierta en el mismo celular podia mandar ordenes a este server (guardar listas, pedir o quitar descargas):
-   el navegador las deja salir. Ahora, lo que cambia algo solo se acepta si viene de la propia pagina de TicoVibes Listas, de un
-   programa (la app TicoVibes no manda "Origin") o de una direccion de la casa o de Tailscale. */
-const NOMBRE_PC = os.hostname().toLowerCase();
-function origenAjeno(req) {
-  const o = req.headers.origin; if (!o) return false;
-  let h; try { h = new URL(o).hostname.toLowerCase().replace(/^\[|\]$/g, '') } catch { return true }
-  const propio = x => String(x || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
-  if (h === propio(req.headers.host) || h === propio(req.headers['x-forwarded-host'])) return false;
-  if (h === 'localhost' || h === NOMBRE_PC || h.endsWith('.ts.net') || h.endsWith('.local') || !h.includes('.') && !h.includes(':')) return false;
-  if (/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(h) || h === '::1' || /^f[cde]/.test(h) && h.includes(':')) return false;
-  return true; }
+/* Acceso privado: evita DNS rebinding y CSRF. Los programas nativos siguen sin necesitar Origin.
+   X-Forwarded-* solo se acepta de un proxy local (Tailscale Serve). Para un alias propio use TV_HOSTS_PERMITIDOS. */
+const NOMBRE_PC=os.hostname().toLowerCase().replace(/\.$/,'');
+const ALIAS_HOST=new Set(String(E.TV_HOSTS_PERMITIDOS||'').toLowerCase().split(/[;,]/).map(x=>x.trim()).filter(Boolean));
+function autoridad(v,proto='http:'){
+  if(typeof v!=='string'||!v||/[\s@/\\?#,]/.test(v))return null;
+  try{const x=new URL(proto+'//'+v);return {host:x.host.toLowerCase(),nombre:x.hostname.toLowerCase().replace(/^\[|\]$/g,'').replace(/\.$/,'')}}catch{return null}
+}
+function ipPrivada(h){
+  if(!h)return false;
+  if(h.startsWith('::ffff:'))h=h.slice(7);
+  if(net.isIP(h)===4){const [a,b]=h.split('.').map(Number);return a===127||a===10||a===192&&b===168||a===172&&b>=16&&b<=31||a===100&&b>=64&&b<=127||a===169&&b===254}
+  return net.isIP(h)===6&&(h==='::1'||/^f[cd][0-9a-f]{2}:|^fe[89ab][0-9a-f]:/i.test(h))
+}
+function loopback(h){return h==='::1'||/^127\./.test(h||'')||/^::ffff:127\./i.test(h||'')}
+function hostPermitido(h,proxy){return !!h&&(h==='localhost'||h===NOMBRE_PC||h===NOMBRE_PC+'.local'||ALIAS_HOST.has(h)||ipPrivada(h)||proxy&&h.endsWith('.ts.net'))}
+function acceso(req){
+  const headers=req.headers,proxy=loopback(req.socket?.remoteAddress),directo=autoridad(headers.host);
+  if(!ipPrivada(req.socket?.remoteAddress)||!directo||!hostPermitido(directo.nombre,proxy))return false;
+  const proto=proxy&&headers['x-forwarded-proto']==='https'?'https:':'http:';
+  const reenviado=proxy?autoridad(headers['x-forwarded-host'],proto):null;
+  if(proxy&&headers['x-forwarded-host']&&(!reenviado||!hostPermitido(reenviado.nombre,true)))return false;
+  const principal=reenviado||autoridad(headers.host,proto);
+  const origen=headers.origin;
+  const esApi=req.url.startsWith('/api/')||req.url.startsWith('/listas')||req.url.startsWith('/lib');
+  if(origen){try{const o=new URL(origen);if(o.origin!==origen||o.protocol!==proto||o.host.toLowerCase()!==principal.host)return false}catch{return false}}
+  if(['cross-site','same-site'].includes(headers['sec-fetch-site'])&&(esApi||req.method!=='GET'&&req.method!=='HEAD'))return false;
+  return true
+}
+function cabecerasSeguras(res){
+  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');
+  res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Cross-Origin-Resource-Policy','same-origin');
+  res.setHeader('Permissions-Policy','camera=(), geolocation=(), microphone=(self)');
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+}
 function enviar(res, code, tipo, bytes, extra) {
   if (res.headersSent || res.destroyed) return;
   res.writeHead(code, Object.assign({ 'Content-Type': tipo, 'Cache-Control': 'no-store', 'Content-Length': bytes ? bytes.length : 0 }, extra || {}));
@@ -425,13 +462,13 @@ function leerCuerpo(req, max) {
   return new Promise((ok, mal) => { const ch = []; let n = 0;
     // Si se pasa del tamaño: se deja de leer y se contesta 413 con un mensaje claro (antes se cortaba la conexion sin decir nada)
     req.on('data', c => { n += c.length; if (n > max) { ch.length = 0; req.pause(); mal(Object.assign(new Error('muy grande'), { code413: true })) } else ch.push(c) });
-    req.on('end', () => ok(Buffer.concat(ch))); req.on('error', mal); }); }
+    req.on('end', () => ok(Buffer.concat(ch))); req.on('error', mal);req.on('aborted',()=>mal(Object.assign(new Error('cliente desconectado'),{abortado:true}))); }); }
 
 async function atender(req, res) {
   let u; try { u = new URL(req.url.replace(/^\/{2,}/, '/'), 'http://x') } catch { return enviarJson(res, 400, { error: 'direccion no valida' }) }
   if (u.host !== 'x') return enviarJson(res, 400, { error: 'direccion no valida' });
   const p = u.pathname, m = req.method;
-  if (m !== 'GET' && m !== 'HEAD' && origenAjeno(req)) { log(`Pedido rechazado: ${m} ${p.slice(0, 80)} venia de otra pagina (${String(req.headers.origin).slice(0, 80)})`); return enviarJson(res, 403, { error: 'ese pedido no viene de TicoVibes Listas' }) }
+  if (!acceso(req)) return enviarJson(res,403,{error:'origen o dirección no permitidos'});
   let mm;
   if (p === '/api/fallas' || p.startsWith('/api/fallas/')) return fallas.atender(req, res, u, { enviarJson, enviar });
   
@@ -440,22 +477,22 @@ async function atender(req, res) {
     const subPath = p.replace('/api/p2p/deezer/', '');
     
     if (subPath === 'buscar' && m === 'POST') {
-      const body = json(await leerCuerpo(req, 64 * 1024)) || {};
+      const body=json(await leerCuerpo(req,64*1024))||{};if(typeof body.query!=='string'||!body.query.trim()||body.query.length>200)return enviarJson(res,400,{error:'consulta no válida'});
       try {
         const results = await deezerApi.searchDeezer(body.query);
         return enviarJson(res, 200, { results, source: 'Deezer' });
       } catch (e) {
-        return enviarJson(res, 500, { error: e.message });
+        return enviarJson(res, 502, { error:'El servicio Deezer no respondió correctamente' });
       }
     }
     
     if (subPath === 'descargar' && m === 'POST') {
-      const body = json(await leerCuerpo(req, 64 * 1024)) || {};
+      const body=json(await leerCuerpo(req,64*1024))||{};if(!/^[1-9]\d{0,14}$/.test(String(body.itemId))||!['track','album'].includes(body.type))return enviarJson(res,400,{error:'identificador o tipo no válido'});
       try {
         const result = await deezerApi.downloadItem(body.itemId, body.type);
         return enviarJson(res, 200, result);
       } catch (e) {
-        return enviarJson(res, 500, { error: e.message });
+        return enviarJson(res, 502, { error:'El servicio Deezer no respondió correctamente' });
       }
     }
 
@@ -483,7 +520,7 @@ async function atender(req, res) {
   if (p === '/api/v0/searches') {
     if (m !== 'POST') return enviarJson(res, 405, { error: 'no permitido' });
     const o = json(await leerCuerpo(req, 64 * 1024)) || {};
-    if (!esGuid(o.id) || !String(o.searchText || '').trim()) return enviarJson(res, 400, { error: 'busqueda no valida' });
+    if (!esGuid(o.id) || typeof o.searchText!=='string' || !o.searchText.trim()) return enviarJson(res, 400, { error: 'busqueda no valida' });
     const r = nuevaBusqueda(o.id, String(o.searchText).trim().slice(0, 200), !!o.prio);
     return enviarJson(res, r.code, r.obj, r.code === 429 ? { 'Retry-After': '5' } : null); }
   if ((mm = p.match(/^\/api\/v0\/searches\/([0-9a-fA-F-]{36})(\/responses)?$/)) && m === 'GET') {
@@ -493,7 +530,7 @@ async function atender(req, res) {
     const c = r.etag && tiene && tiene !== r.etag && req.headers['x-cambios'] === '1' ? descargasCambios(tiene) : null;
     return c ? enviar(res, 200, JT, c, { 'X-Marca': r.etag, 'X-Sin-Marca': '1' }) : enviar(res, r.code, JT, r.bytes, r.etag ? { ETag: r.etag } : null) }
   if (/^\/api\/v0\/transfers\/downloads\/[^/]+$/.test(p) && m === 'POST') {
-    const b = await leerCuerpo(req, 256 * 1024); const r = await slskd('POST', p, b); return enviar(res, r.code, JT, r.bytes) }
+    const b=await leerCuerpo(req,256*1024),datos=json(b);if(!Array.isArray(datos)||!datos.length||datos.length>200||datos.some(x=>!x||typeof x.filename!=='string'||!x.filename||!Number.isSafeInteger(x.size)||x.size<0))return enviarJson(res,400,{error:'archivos no válidos'});const r=await slskd('POST',p,Buffer.from(JSON.stringify(datos.map(({filename,size})=>({filename,size}))))); return enviar(res, r.code, JT, r.bytes) }
   if (/^\/api\/v0\/transfers\/downloads\/[^/]+\/[0-9a-fA-F-]{36}$/.test(p) && m === 'DELETE') {
     const r = await slskd('DELETE', p + '?remove=true'); return enviar(res, r.code, JT, r.bytes) }
   if (p === '/lib' && m === 'GET') { const b = await biblioteca(u.searchParams.get('nuevo') === '1'); return enviar(res, 200, JT, b, { ETag: libEtag }) }
@@ -513,7 +550,7 @@ async function atender(req, res) {
       await guardarLista(file, items);
       log(`Lista guardada: ${name} (${items.length})`); return enviarJson(res, 200, { ok: true, canciones: items.length }) }
     return enviarJson(res, 405, { error: 'no permitido' }); }
-  if (m === 'GET' && ESTATICOS[p]) { const f = path.join(WWW, ESTATICOS[p]), x = await estatico(f);
+  if (m === 'GET' && Object.hasOwn(ESTATICOS,p)) { const f = path.join(WWW, ESTATICOS[p]), x = await estatico(f);
     if (req.headers['if-none-match'] === x.etag) { res.writeHead(304, { ETag: x.etag, 'Cache-Control': 'no-cache' }); return res.end() }
     return enviar(res, 200, TIPOS[path.extname(f)], x.bytes, { ETag: x.etag, 'Cache-Control': 'no-cache' }) }
   return enviarJson(res, 404, { error: 'no existe' }); }
@@ -521,24 +558,23 @@ async function atender(req, res) {
 let n = 0;
 // Demasiado grande: lo que falta por llegar se tira sin guardarlo y, cuando termina de llegar, se contesta 413 con el motivo.
 // Asi el celular alcanza a leer el mensaje (antes la conexion se cortaba sin explicacion). Mas de 64 MB o de 20 s: se corta.
-function muyGrande(req, res) {
-  let tirado = 0, hecho = false;
-  const fin = cortar => { if (hecho) return; hecho = true; clearTimeout(t);
-    enviarJson(res, 413, { error: 'Eso es demasiado grande para guardarlo' }, { Connection: 'close' }); if (cortar) res.on('finish', () => req.destroy()) };
-  const t = setTimeout(() => fin(true), 20000);
-  req.removeAllListeners('data'); req.removeAllListeners('end'); req.on('data', c => { tirado += c.length; if (tirado > 64 * 1048576) fin(true) });
-  req.on('end', () => fin(false)); req.on('error', () => clearTimeout(t)); req.on('close', () => clearTimeout(t)); req.resume(); }
+function muyGrande(req,res){
+  req.removeAllListeners('data');req.removeAllListeners('end');
+  req.on('error',()=>{});req.pause();
+  res.once('finish',()=>req.destroy());enviarJson(res,413,{error:'Eso es demasiado grande para guardarlo'},{Connection:'close'});
+}
 // connectionsCheckingInterval: las conexiones que no terminan de pedir se cierran a los 10 s (se revisa cada 5 s; antes cada 30 s y quedaban colgadas)
 const srv = http.createServer({ connectionsCheckingInterval: 5000 }, (req, res) => {
   if (++n % 5000 === 0) log(`Atendidas ${n} peticiones (busquedas: ${activas} corriendo, ${cola.length} en cola)`);
-  aligerar(req, res);
+  cabecerasSeguras(res);aligerar(req, res);
   // Lo mas grande que se acepta son 2 MB (una lista); algo mayor se rechaza antes de leerlo
-  if (+req.headers['content-length'] > 3 * 1048576) return muyGrande(req, res);
+  if (+req.headers['content-length'] > (req.url.split('?')[0]==='/api/ordenar/sinportada/subir'?18:3)*1048576) return muyGrande(req, res);
   atender(req, res).catch(e => {
+    if(e&&e.abortado)return;
     if (e && e.code413) return muyGrande(req, res);
     log('Error: ' + (e && e.message)); try { enviarJson(res, 500, { error: 'error interno' }) } catch {} }); });
 // keepAliveTimeout 65 s: la pagina pide algo cada 4 a 30 s y asi reusa la misma conexion (antes 5 s: se abria otra casi en cada pedido)
-srv.requestTimeout = 30e3; srv.headersTimeout = 10e3; srv.keepAliveTimeout = 65e3;
+srv.requestTimeout=30e3;srv.headersTimeout=10e3;srv.keepAliveTimeout=30e3;srv.maxRequestsPerSocket=1000;
 let intentos = 0;
 srv.on('error', e => {
   if (e.code === 'EADDRINUSE' && ++intentos <= 20) { log(`Puerto ${PORT} ocupado, reintento (${intentos})`); setTimeout(() => srv.listen(PORT, HOST), 1500); return }

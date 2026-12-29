@@ -1,0 +1,33 @@
+name: Robustez TicoVibes
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Fallos controlados y regresiones
+        run: |
+          node app-listas/pruebas/robustez.js
+          node app-listas/pruebas/busquedas-segundo-plano.js
+  respaldo:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verificar sintaxis PowerShell
+        shell: pwsh
+        run: |
+          $errors = $null
+          $tokens = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'app-listas/servidor-ps.ps1'), [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { $errors; exit 1 }

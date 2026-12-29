@@ -23,6 +23,7 @@ const PUERTO_PRUEBA = +(E.TV_PUERTO_PRUEBA || 8779);
 const POR_DEFECTO = ['servidor.js', 'p2p.js', 'ordenar.js', 'escuchar.js', 'portadas.js', 'actualizar.js', 'www/index.html'];
 const PERMITIDO = /^(?:[a-z0-9-]+\.js|www\/[a-z0-9-]+\.(?:html|json|png))$/;
 const SHA = /^[0-9a-f]{40}$/;
+const ORIGENES=new Set([new URL(API).origin,new URL(RAW).origin]);
 
 let log = () => {}, ocupado = false, saliendo = false;
 const ARRANQUE = new Date().toISOString();   // la pagina lo usa para saber que el server ya se reinicio
@@ -36,7 +37,7 @@ const local = f => path.join(ROOT, ...f.split('/'));
 
 /* ---------- GitHub ---------- */
 function pedir(url, max, saltos = 0) {
-  return new Promise((ok, mal) => { const u = new URL(url), mod = u.protocol === 'http:' ? http : https;
+  return new Promise((ok, mal) => { const u=new URL(url);if(!ORIGENES.has(u.origin)||u.username||u.password)return mal(new Error('origen de actualización no permitido'));const mod=u.protocol==='http:'?http:https;
     const req = mod.get(u, { headers: { 'User-Agent': 'TicoVibes-Listas', 'Accept': 'application/vnd.github+json' }, timeout: 20000 }, r => {
       if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && saltos < 3) { r.resume(); return ok(pedir(new URL(r.headers.location, u).href, max, saltos + 1)) }
       const ch = []; let n = 0;
@@ -49,7 +50,14 @@ const huella = b => crypto.createHash('sha1').update(`blob ${b.length}\0`).updat
 const linea = c => { const m = String(c.commit && c.commit.message || '').split('\n').map(s => s.trim()).filter(Boolean);
   // En los "Merge pull request" lo que dice el cambio es la segunda linea
   return (/^Merge pull request/.test(m[0] || '') && m[1] ? m[1] : m[0] || '').slice(0, 160) };
-async function masNueva() { const c = await gh(`/commits/${RAMA}`); return { sha: c.sha, fecha: c.commit && c.commit.committer && c.commit.committer.date, mensaje: linea(c) } }
+let nuevaCache=null,nuevaT=0,nuevaEnCurso=null;
+function masNueva(fresca=false){
+  if(!fresca&&nuevaCache&&Date.now()-nuevaT<30000)return Promise.resolve(nuevaCache);
+  if(!nuevaEnCurso||fresca){
+    const p=gh(`/commits/${RAMA}`).then(c=>{if(!SHA.test(c?.sha||''))throw Error('commit no válido');nuevaT=Date.now();return nuevaCache={sha:c.sha,fecha:c.commit?.committer?.date,mensaje:linea(c)}}).finally(()=>{if(nuevaEnCurso===p)nuevaEnCurso=null});
+    nuevaEnCurso=p;return p
+  }return nuevaEnCurso
+}
 
 async function estado() {
   const instalada = await leerJson(VERSION), ultima = await leerJson(ULTIMA);
@@ -86,17 +94,17 @@ function reiniciar(motivo) { if (saliendo) return; saliendo = true;
   log(`Actualizar: ${motivo}; me reinicio para usar los archivos nuevos`); setTimeout(() => process.exit(0), 800) }
 
 async function aplicar(sha) {
-  const nueva = await masNueva();
+  const nueva = await masNueva(true);
   if (sha !== nueva.sha) return { code: 409, obj: { error: 'Salió otra versión mientras tanto. Toque «Buscar» otra vez.' } };
   const arbol = await gh(`/git/trees/${sha}?recursive=1`), mapa = new Map();
-  for (const x of arbol.tree || []) if (x.type === 'blob') mapa.set(x.path, x.sha);
+  for (const x of arbol.tree || []) if(x.type==='blob'&&x.mode!=='120000'&&typeof x.path==='string'&&SHA.test(x.sha||''))mapa.set(x.path,x.sha);
   const base = `${RAW}/${REPO}/${sha}/${CARPETA}/`;
   let lista = POR_DEFECTO;
   if (mapa.has(`${CARPETA}/pagina.json`)) {
     const b = await pedir(base + 'pagina.json', 65536);
     if (huella(b) !== mapa.get(`${CARPETA}/pagina.json`)) throw new Error('pagina.json no coincide con GitHub');
     lista = (JSON.parse(b.toString('utf8')) || {}).archivos; }
-  if (!Array.isArray(lista) || !lista.length || !lista.includes('servidor.js') || !lista.includes('www/index.html')) throw new Error('la lista de archivos de la version nueva no es valida');
+  if (!Array.isArray(lista) || !lista.length || lista.length>128 || new Set(lista).size!==lista.length || lista.some(f=>typeof f!=='string') || !lista.includes('servidor.js') || !lista.includes('www/index.html')) throw new Error('la lista de archivos de la version nueva no es valida');
   const malos = lista.filter(f => !PERMITIDO.test(f)); if (malos.length) throw new Error('la version nueva trae archivos que el boton no cambia: ' + malos.join(', ') + '. Esa vez hay que usar el bloque.');
   const nuevaDir = path.join(DIR, 'nueva'), prueba = path.join(DIR, 'prueba');
   await fsp.rm(nuevaDir, { recursive: true, force: true }); await fsp.rm(prueba, { recursive: true, force: true });
@@ -151,7 +159,7 @@ async function atender(req, res, u) {
         if (p.endsWith('/aplicar')) {
           const ch = []; let n = 0; for await (const c of req) { n += c.length; if (n > 4096) return enviarJson(res, 413, { error: 'muy grande' }); ch.push(c) }
           let o = {}; try { o = JSON.parse(Buffer.concat(ch).toString('utf8')) || {} } catch {}
-          if (!SHA.test(String(o.sha || ''))) return enviarJson(res, 400, { error: 'version no valida' });
+          if (typeof o.sha!=='string'||!SHA.test(o.sha)) return enviarJson(res, 400, { error: 'version no valida' });
           r = await aplicar(o.sha);
         } else r = await deshacer();
         enviarJson(res, r.code, r.obj);
